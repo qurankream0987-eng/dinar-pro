@@ -10,7 +10,7 @@ import { businessProfiles, db, markets, pool, users } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import type OpenAI from "openai";
 import app from "../src/app";
-import { createSlotListingPhotoSuggestionProvider } from "../src/ai/quick-sell";
+import { onlyPointsAtPhoto, createSlotListingPhotoSuggestionProvider } from "../src/ai/quick-sell";
 import { savePlace } from "../src/lib/my-place";
 import { areaChoices } from "../src/ai/places";
 import { uploadListingPhoto } from "./listing-photo-fixture";
@@ -145,6 +145,30 @@ test("QS-2 «أريد أن أبيع» asks for a photo; the photo fills the card
   const done = await turn(cookie, conv, "عمان");
   assert.equal(done.payload.draftStep, "review");
   assert.deepEqual(done.payload.draftReview.missingFields, []);
+});
+
+test("QS-7 «هذه هي» with the photo describes nothing: the photo fills the card and only the price is left", async () => {
+  on();
+  const cookie = await seller("pointing seller");
+  const conv = await newChat(cookie);
+  await turn(cookie, conv, "بدي أبيع");
+  seen = phone();
+  const card = await turn(cookie, conv, "هذه هي", [await uploadListingPhoto(`${origin}/api`, cookie)]);
+  assert.match(card.payload.draft.description, /بثلاث كاميرات/u, card.body);
+  assert.equal(card.payload.draft.sources.description, "IMAGE_INFERRED");
+  assert.doesNotMatch(card.body, /الوصف/u);
+  const priced = await turn(cookie, conv, "بـ30");
+  assert.equal(priced.payload.draft.unitPrice, "30", priced.body);
+  assert.doesNotMatch(priced.body, /صف العرض/u);
+  // Without a description in the reading, the item's name stands in for it.
+  const plain = await newChat(cookie);
+  await turn(cookie, plain, "بدي أبيع");
+  seen = phone().filter((item) => item.field !== "description");
+  const named = await turn(cookie, plain, "تفضل هاي صورته", [await uploadListingPhoto(`${origin}/api`, cookie)]);
+  assert.equal(named.payload.draft.description, "معروض للبيع: هاتف Samsung Galaxy S23 أسود.", named.body);
+  assert.equal(named.payload.draft.sources.description, "DINAR_DERIVED");
+  for (const words of ["هذه هي", "هاي صورتها يا جاسم", "تفضل"]) assert.equal(onlyPointsAtPhoto(words), true, words);
+  for (const words of ["طاولة خشب", "هذه طاولة", "بـ30", "مستعمل"]) assert.equal(onlyPointsAtPhoto(words), false, words);
 });
 
 test("QS-3 the saved area and the one business name are on the card; a photo alone with the sale is enough", async () => {

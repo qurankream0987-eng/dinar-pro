@@ -42,7 +42,7 @@ import {
   type ListingPhotoUncertainty,
 } from "./listing-photo-intelligence";
 import type { AiCallRecord } from "../lib/ai-spend";
-import { ASK_FOR_PHOTO, ASK_GUEST_FOR_PHOTO, quickSellEnabled } from "./quick-sell";
+import { ASK_FOR_PHOTO, ASK_GUEST_FOR_PHOTO, onlyPointsAtPhoto, quickSellEnabled } from "./quick-sell";
 import { priceProposal } from "./price-proposal";
 import { priceEdit } from "./context-intent";
 
@@ -864,6 +864,7 @@ function consumeDraftAnswer(
     draft.title = (cleanTitle(text) || text).slice(0, 120);
     return true;
   }
+  if (step === "description" && quickSellEnabled() && onlyPointsAtPhoto(text)) return false;
   if (step === "description" && text.length >= 10) {
     draft.description = text.slice(0, 5000);
     return true;
@@ -2126,6 +2127,9 @@ async function contactAndPaymentStep(
 export const OPTIONAL_PAYMENT_QUESTION =
   "سؤال اختياري: كيف تقبل أن يدفع لك المشتري مباشرة؟ مثلًا: كاش عند اللقاء، كليك، تحويل بنكي، أو محفظة إلكترونية (ويمكنك كتابة اسم كليك إن أردت إظهاره). الدفع يتم بينك وبين المشتري خارج جاسم. إن لم تحدد، سيظهر للمشترين أن يتفقوا معك مباشرة.";
 
+/** A photo with nothing said about it, in the words the draft already reads as a sale. */
+const PHOTO_ALONE = "أريد انشر إعلان";
+
 export async function listingDraft(
   conversationId: string,
   rawMessage: string,
@@ -2161,6 +2165,9 @@ export async function listingDraft(
   // An explicit field edit also reaches a draft that is not the last reply (another answer came in
   // between); bare answers keep the strict rule so they never hijack another conversation.
   const previous = latestDraft ?? (!guest && (draftFieldEdit(message) || (placeSaved(message) && myPlaceEnabled()) || (statedPrice(message) !== undefined && (await draftIsCurrentTask(conversationId)))) && !imageObjectPaths.length ? await resumableDraftPayload(conversationId) : undefined);
+  // «هذه هي» with the photo Jassim asked for is the photo alone, never the item's description.
+  if (quickSellEnabled() && imageObjectPaths.length && previous?.draft && !previous.draft.title && onlyPointsAtPhoto(originalMessage) && originalMessage !== PHOTO_ALONE)
+    return listingDraft(conversationId, PHOTO_ALONE, surface, imageObjectPaths, photoSuggestionProvider, actorId, guest, fromBatch);
   // «المنتج التالي» after a product of a multi-product message was published or cancelled.
   if (!guest && !fromBatch && isNextBatchProduct(message) && (!latestDraft || latestDraft.draftStep === "cancelled")) {
     const pending = await pendingSaleBatch(conversationId);
@@ -2549,6 +2556,13 @@ export async function listingDraft(
     filledFromPhoto = !isDeepStrictEqual(before, draft);
   }
   if (quick && step !== "cancelled" && step !== "published") {
+    // The photo was read and its item is named, but nothing described it: the name is the description
+    // until the seller writes a better one. The price stays the only thing that must be asked.
+    if (filledFromPhoto && draft.title && (draft.description?.trim().length ?? 0) < 10) {
+      const before = structuredClone(draft);
+      draft.description = `معروض للبيع: ${draft.title}.`;
+      markDraftSources(before, draft, "DINAR_DERIVED");
+    }
     applyQuickSellDefaults(draft, configured);
     if (filledFromPhoto || (previous?.draft && step === "quantity")) step = nextDraftStepWithSources(draft, configured);
   }
