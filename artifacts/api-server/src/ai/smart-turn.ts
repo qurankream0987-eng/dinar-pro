@@ -599,7 +599,10 @@ async function sellerListingInFocus(input: Input & { actorId: string }) {
  * The G2 discussion layer. Returns null for anything it does not own, so every
  * deterministic command keeps its existing handler and makes no model call.
  */
-export async function executeSmartTurn(input: Input): Promise<Turn | null> {
+/** A choice to help with is the model's to answer, with DINAR's search and comparison as its tools. Off: the fixed replies. */
+export const adviceByModel = () => process.env.DINAR_ADVICE_BY_MODEL !== "off";
+
+export async function executeSmartTurn(input: Input, adviseWithModel?: () => Promise<Turn | null>): Promise<Turn | null> {
   if (!input.actorId) return null;
   const actor = { ...input, actorId: input.actorId };
   const text = normalizeBuyerText(input.message);
@@ -828,6 +831,8 @@ export async function executeSmartTurn(input: Input): Promise<Turn | null> {
   if (UNSURE.test(text)) {
     const item = consultationItem(text);
     if (item) {
+      const told = await adviseWithModel?.();
+      if (told) return told;
       const state: Consultation = { kind: "CONSULTATION", ownerId: actor.actorId, goal: "BUY", item, preferences: preferencesIn(text) };
       const budgetMatch = text.match(BUDGET);
       if (budgetMatch) state.budget = Number(budgetMatch[1]);
@@ -835,7 +840,7 @@ export async function executeSmartTurn(input: Input): Promise<Turn | null> {
     }
   }
 
-  if (ADVISE_RESULTS.test(text) && !NOT_ADVICE.test(text)) return adviseOnResults(actor);
+  if (ADVISE_RESULTS.test(text) && !NOT_ADVICE.test(text)) return (await adviseWithModel?.()) ?? adviseOnResults(actor);
   return null;
 }
 
@@ -1605,8 +1610,11 @@ export function overBudgetNote(message: string, listings: readonly { unitPrice?:
   return prices.every((price) => price > limit) ? `المعروض الآن فوق ${limit} التي ذكرتها.` : `بعضها فوق ${limit} التي ذكرتها؛ راجع السعر في كل بطاقة.`;
 }
 
+const ADVICE_WORD = /نصح|قارن|نصيح|ترشح|تختار|راي|رأي|^و?(?:شو|ايش|وش|ماذا|ايهم|ايهما|اي|واحد|واحده|وحده|ال)?(?:افضل|احسن|انسب)?$|^و?(?:طيب|برايك|فيهم|منهم|بينهم|فيها|منها|بين|اول|ثاني|عرضين|منتجين|خيارين|اثنين|قل|قلي|لماذا|ليش|ليه)$/u;
 function answersNeed(message: string, listings: readonly { title: string; category?: string | null }[]) {
   const wanted = needTokens(message.replace(/[\d٠-٩]+/gu, " ")).filter((word) => word.length > 2 && !word.startsWith("لل"));
+  // «انصحني», «أيهم أفضل؟»: no item is named, so what the conversation is about stands.
+  if (!wanted.some((word) => !ADVICE_WORD.test(word))) return true;
   return listings.some((listing) => wanted.some((word) => needCoverage([word], `${listing.title} ${listing.category ?? ""}`) > 0));
 }
 

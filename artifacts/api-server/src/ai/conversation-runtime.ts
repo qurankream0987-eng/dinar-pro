@@ -46,6 +46,7 @@ import {
 import {
   clarificationPrompt,
   EXPLICIT_SEARCH_ACTION,
+  ASKS_ADVICE,
   hasExplicitMarketplaceSearchIntent,
   interpretMarketplaceTurn,
   needsMarketplaceCategoryContext,
@@ -110,6 +111,7 @@ import {
   SMART_STATE_KINDS,
   executeModelFallback,
   executeSellerEmployeeTurn,
+  adviceByModel,
   executeSmartTurn,
   isExplicitSellerEmployeeInvocation,
   sellerEmployeeFactResponse,
@@ -1391,8 +1393,19 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
       return ads;
     }
   }
-  const modelFallback = async () => {
+  // What the model said when it could not answer a request for advice: it is not asked a second time in this turn.
+  let unansweredAdvice: RuntimeTurn | undefined;
+  const adviseWithModel = async (): Promise<RuntimeTurn | null> => {
+    if (!adviceByModel() || options.noModel || modelStage) return null;
+    const turn = await modelFallback();
+    const status = turn?.result.advice as { modelStatus?: unknown } | undefined;
+    if (!turn || !status?.modelStatus) return turn;
+    unansweredAdvice = turn;
+    return null;
+  };
+  const modelFallback = async (): Promise<RuntimeTurn | null> => {
     if (options.noModel) return null;
+    if (unansweredAdvice) return unansweredAdvice;
     const turn = await executeModelFallback(
       {
         conversationId: context.conversationId,
@@ -2049,7 +2062,7 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
         message: context.message,
         market: context.market,
         actorId: context.actorId,
-      });
+      }, adviseWithModel);
   if (smart) {
     options.onToolSelected?.(smart.tool);
     return smart;
@@ -2380,6 +2393,11 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
   if (contextual) {
     options.onToolSelected?.(contextual.tool);
     return contextual;
+  }
+  // «بدي سماعات للرياضة، شو الأنسب؟»: the question decides, not the item in it. Without the model, the search below.
+  if (ASKS_ADVICE.test(context.message)) {
+    const told = await adviseWithModel();
+    if (told) return told;
   }
   // Buyer refinements, ranking, comparison and selection on the current list (Block F2).
   const buyer = await executeBuyerTurn({

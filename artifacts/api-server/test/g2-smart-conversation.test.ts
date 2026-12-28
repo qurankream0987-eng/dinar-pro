@@ -111,6 +111,8 @@ await new Promise<void>((resolve) => server.once("listening", resolve));
 const base = `http://127.0.0.1:${(server.address() as any).port}/api`;
 const runId = randomUUID().slice(0, 6);
 // A token no other fixture contains, so internal comparables are exact.
+// This suite measures the fixed replies: the ones a person gets when the model cannot answer (MS-01c has the model).
+process.env.DINAR_ADVICE_BY_MODEL = "off";
 const TOKEN = [...runId].map((char) => "قمزدلفنسعرطبكهوج"[parseInt(char, 16)]).join("");
 const CITY = `الزرقاء ${Date.now() % 100_000}`;
 let ipSequence = 0;
