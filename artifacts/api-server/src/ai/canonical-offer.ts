@@ -62,7 +62,9 @@ function said(texts: readonly string[]) {
       const fraction = FRACTIONS[bare];
       if (fraction !== undefined) numbers.add(fraction);
       const unit = UNITS.find(([pattern]) => pattern.test(word) || pattern.test(bare));
-      if (unit) durations.add(unit[2] ? unit[1] : (before ?? 1) * unit[1]);
+      // «كام يوم», «ايام»: some days, not one.
+      const vague = before === undefined && !unit?.[2] && (/^(?:كم|كام|كمن|بضع|عده|شويه|شويت|كل|اي|نفس|هال)$/u.test(words[index - 1] ?? "") || /^(?:ساعات|ايام|اسابيع)$/u.test(bare));
+      if (unit && !vague) durations.add(unit[2] ? unit[1] : (before ?? 1) * unit[1]);
     });
   }
   return { numbers, durations };
@@ -145,6 +147,16 @@ export function newAmountSaid(text: string): { price?: string; percent?: number 
   return {};
 }
 
+/** The one listing whose title carries a word of the message that no other title carries; nothing when two could be meant. */
+export function listingSaid<T extends { title?: unknown }>(message: string, listings: readonly T[]): T | undefined {
+  const bare = (text: string) => fold(text).split(" ").map((word) => word.replace(/^(?:وال|بال|لل|ال)/u, "")).filter((word) => word.length >= 3 && !/\d/u.test(word));
+  const words = new Set(bare(message));
+  const found = listings.map((item) => ({ item, hits: new Set(bare(String(item.title ?? "")).filter((word) => words.has(word))).size })).filter((entry) => entry.hits);
+  const most = Math.max(0, ...found.map((entry) => entry.hits));
+  const best = found.filter((entry) => entry.hits === most);
+  return best.length === 1 ? best[0]!.item : undefined;
+}
+
 const FILLER = /^(?:لمده|المده|مده|خليه|خليها|خله|خلها|اجعلها|اجعله|بس|يعني|السعر|سعره|سعرها|بسعر|خصم|ب|دينار|دنانير|ريال|درهم|جنيه|فقط)$/u;
 /** A message that is nothing but the missing part of an offer: a length, a price or a percentage. */
 export function offerAnswer(message: string): { price?: string; percent?: number; durationMs?: number } | undefined {
@@ -156,7 +168,7 @@ export function offerAnswer(message: string): { price?: string; percent?: number
     const after = words[read?.next ?? index];
     const unit = after === undefined ? undefined : UNITS.find(([pattern]) => pattern.test(after));
     if (unit && !(read && unit[2])) {
-      if (answer.durationMs !== undefined) return undefined;
+      if (answer.durationMs !== undefined || (!read && /^(?:ساعات|ايام|اسابيع)$/u.test(after!))) return undefined;
       answer.durationMs = unit[2] ? unit[1] : (read?.value ?? 1) * unit[1];
       index = (read?.next ?? index) + 1;
     } else if (read) {

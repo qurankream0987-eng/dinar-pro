@@ -377,13 +377,13 @@ function openListingPhrase(message: string) {
 }
 
 function isConfirmPhrase(message: string) {
-  return /^(?:(?:تمام|طيب|اوكي|خلاص)\s+)?(?:نعم|اكيد|اكد|تأكيد|تاكيد|موافق|أكد|أكد التعديل|تأكيد التعديل|نعم اكد|نعم تأكيد|نفذ|نفذه|نفذ التعديل|تمام)[!.؟]?$/i.test(
+  return /^(?:(?:تمام|طيب|اوكي|خلاص)\s+)?(?:نعم|اكيد|اكد|تأكيد|تاكيد|موافق|أكد|أكد التعديل|تأكيد التعديل|نعم اكد|نعم تأكيد|نفذ|نفذه|نفذ التعديل|فعله|فعل العرض|تمام)[!.؟]?$/i.test(
     normalizeSearch(message).trim(),
   );
 }
 
 function isCancelPhrase(message: string) {
-  return /^(?:الغاء|الغي|إلغاء|لا|الغاء التعديل|إلغاء التعديل|تراجع)[!.؟]?$/i.test(
+  return /^(?:الغاء|الغ|الغي|الغه|الغها|كنسل|إلغاء|لا|الغاء التعديل|إلغاء التعديل|تراجع)[!.؟]?$/i.test(
     normalizeSearch(message).trim(),
   );
 }
@@ -1182,8 +1182,10 @@ export async function executeSellerListingManagementTurn(input: {
         await expire();
         // The listing changed since the review: the old confirmation is void; review again
         // with the current values instead of applying what the seller saw before.
-        if (status === 409 && preview.request) {
-          const fresh = await createListingPreview(context, preview.listingId, preview.operation, preview.request);
+        if (status === 409 && (preview.request || preview.offer)) {
+          const fresh = preview.offer
+            ? await reviewTemporaryOffer(context, preview.listingId, preview.offer, "")
+            : await createListingPreview(context, preview.listingId, preview.operation, preview.request!);
           fresh.result.prompt = `تغيّر الإعلان منذ المعاينة، فألغيت التأكيد السابق. هذه معاينة جديدة بالقيم الحالية؛ أكّد أو ألغِ.`;
           return fresh;
         }
