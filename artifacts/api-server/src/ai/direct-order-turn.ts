@@ -11,6 +11,7 @@ import { setAutoAccept } from "../lib/order-preferences";
 import type { marketFor } from "../lib/markets";
 import { sellerContactTurn, type Turn } from "./contact-first-turns";
 import { resolveReference } from "./action-foundation";
+import { cardAnswer, openOrderCard, quantitySaid, quickBuyEnabled, withoutQuantity } from "./quick-buy";
 import { normalizeSearch } from "./search-context";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -22,11 +23,12 @@ export const buysShownItem = (message: string) => BUY.test(normalizeSearch(messa
 const AUTO = /^(?:جاسم\s+)?(شغل|فعل|اوقف|وقف|عطل|الغ|الغي)\s+(?:ال)?قبول\s+(?:ال)?(?:تلقائي|طلبات تلقائيا)(?:\s+لل?طلبات(?:ي)?)?$/u;
 const say = (prompt: string, surface: "CLARIFY" | "AUTH" = "CLARIFY"): Turn => ({ tool: "directOrder", version: 1, result: { kind: "SURFACE", surface, query: {}, listings: [], prompt } });
 
-export async function directOrderTurn(input: { conversationId: string; market: Market; actorId: string; listingId: string }): Promise<Turn> {
+export async function directOrderTurn(input: { conversationId: string; market: Market; actorId: string; listingId: string; quantity?: number }): Promise<Turn> {
   const found = await orderableListing(input.listingId, input.market, input.actorId);
   if (!found || found.offer.sellerId === input.actorId) return sellerContactTurn(input);
   const id = randomUUID();
-  await db.insert(aiResultSets).values({ id, conversationId: input.conversationId, marketId: input.market.id, query: { kind: "DIRECT_ORDER", listingId: input.listingId }, resourceIds: [input.listingId], expiresAt: new Date(Date.now() + 86_400_000) });
+  const query = { kind: "DIRECT_ORDER", listingId: input.listingId, ...(input.quantity ? { quantity: input.quantity } : {}) };
+  await db.insert(aiResultSets).values({ id, conversationId: input.conversationId, marketId: input.market.id, query, resourceIds: [input.listingId], expiresAt: new Date(Date.now() + 86_400_000) });
   return {
     tool: "directOrder",
     version: 1,
@@ -36,9 +38,11 @@ export async function directOrderTurn(input: { conversationId: string; market: M
       resultSetId: id,
       resourceId: input.listingId,
       resourceIds: [input.listingId],
-      query: { kind: "DIRECT_ORDER", listingId: input.listingId },
+      query,
       listings: [],
-      prompt: `هذه بطاقة طلبك لـ«${String(found.data.title ?? "")}»: تؤكده منها وتتابع فيها حالته حتى يكتمل. تدفع للبائع مباشرة، ولا يستلم جاسم أي مبلغ.`,
+      prompt: quickBuyEnabled()
+        ? `جهّزت طلبك لـ«${String(found.data.title ?? "")}». راجعه واضغط «أرسل الطلب إلى البائع». لا تدفع الآن؛ تدفع للبائع مباشرة بعد قبوله.`
+        : `هذه بطاقة طلبك لـ«${String(found.data.title ?? "")}»: تؤكده منها وتتابع فيها حالته حتى يكتمل. تدفع للبائع مباشرة، ولا يستلم جاسم أي مبلغ.`,
     },
   };
 }
@@ -53,9 +57,21 @@ export async function directOrderRequestTurn(input: { conversationId: string; ma
     await setAutoAccept(input.actorId, on);
     return say(on ? "فعّلت القبول التلقائي: أي طلب جديد على إعلاناتك يُقبل فورًا ما دامت الكمية متوفرة. لإيقافه قل «أوقف القبول التلقائي»." : "أوقفت القبول التلقائي؛ سأنتظر قبولك لكل طلب جديد.");
   }
-  if (!BUY.test(words)) return null;
-  const reference = input.actorId ? await resolveReference({ conversationId: input.conversationId, marketId: input.market.id, actorId: input.actorId, message: input.message }) : undefined;
+  const quick = quickBuyEnabled();
+  // «اشتري حبتين من الأول»: the pieces are read apart from which offer is meant.
+  const quantity = quick ? quantitySaid(input.message) : undefined;
+  const message = quantity ? withoutQuantity(input.message) : input.message;
+  const buys = BUY.test(quantity ? message : words);
+  if (quick && input.actorId && !buys) {
+    const answer = cardAnswer(input.message);
+    const listingId = answer && (await openOrderCard(input.conversationId));
+    if (!answer || !listingId) return null;
+    if (answer.kind === "QUANTITY") return directOrderTurn({ ...input, actorId: input.actorId, listingId, quantity: answer.quantity });
+    return say(answer.kind === "YES" ? "بقيت ضغطة واحدة: اضغط «أرسل الطلب إلى البائع» في بطاقة الطلب أعلاه. لا أرسله من الكلام حتى لا يُرسل بالخطأ." : "حسنًا، لم أرسل أي طلب.");
+  }
+  if (!buys) return null;
+  const reference = input.actorId ? await resolveReference({ conversationId: input.conversationId, marketId: input.market.id, actorId: input.actorId, message }) : undefined;
   if (!input.actorId) return say("سجّل الدخول لتطلب المنتج؛ يصل الطلب إلى البائع باسمك.", "AUTH");
   // Nothing named and nothing in focus («أريد أشتري»): an ordinary shopping sentence, not an order.
-  return reference ? directOrderTurn({ ...input, actorId: input.actorId, listingId: reference.resourceId }) : null;
+  return reference ? directOrderTurn({ ...input, actorId: input.actorId, listingId: reference.resourceId, quantity }) : null;
 }

@@ -8,6 +8,7 @@
  * from lib/order-closure. Jassim takes no money: cash on handover, or the seller's own CliQ.
  */
 import { openDirectOrder } from "./open-direct-order";
+import { cardQuantity, quickBuyEnabled } from "../ai/quick-buy";
 import { placeLine } from "../ai/places";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { checkoutRequests, db, offers, orders, orderFulfillments, transactionLocations, users } from "@workspace/db";
@@ -92,8 +93,12 @@ export async function directOrderForm(input: { actorId: string; listingId: strin
   const saved = await savedOrderDetails(input.actorId);
   const place = needsAddress(found.fulfilment) && !saved?.city ? await savedPlace(input.actorId) : undefined;
   const limits = [found.available, found.agreedQuantity].filter((limit): limit is number => limit !== null);
+  const quick = quickBuyEnabled();
+  const asked = quick ? await cardQuantity(input.ref, input.listingId, input.actorId) : undefined;
   return {
     kind: "FORM" as const,
+    // One review: what the account already knows is a line to check, and only what is missing is a field.
+    ...(quick ? { quick, quantity: Math.max(found.minQuantity, Math.min(asked ?? 1, ...limits)) } : {}),
     listing: {
       id: found.offer.id,
       title: String(found.data.title ?? ""),
