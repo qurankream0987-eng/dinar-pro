@@ -300,11 +300,13 @@ await test("MS-01 «ماذا تستطيع أن تفعل لي؟» is answered fro
 
 await test("MS-01b a comparison is offered once there is something to compare, and finds the latest results by itself", async () => {
   const user = await conversationFor(5);
-  script.unshift({ key: "قارن لي بكسل وريدمي", reply: "بكسل 7 أقوى بالكاميرا.", toolSequence: [
+  script.unshift({ key: "قارن لي بكسل وريدمي", reply: "بكسل 7 أقوى بالكاميرا بسعر 180. ريدمي نوت أوفر بسعر 120. الفرق بينهما 61 دينار.", toolSequence: [
     { name: "searchListings", arguments: { query: `جوال ${run}` } },
     { name: "compareListings", arguments: { resultSetId: "latest", positions: [1, 2, 2] } },
   ] });
-  await say(user.cookie, user.conv, "قارن لي بكسل وريدمي");
+  const compared = await say(user.cookie, user.conv, "قارن لي بكسل وريدمي");
+  assert.equal(compared.payload.surface, "COMPARISON");
+  assert.equal(compared.body.trim(), "بكسل 7 أقوى بالكاميرا بسعر 180. ريدمي نوت أوفر بسعر 120.", "the model's answer stands above the table; a number of its own does not");
   assert.deepEqual(succeeded(lastFeedback), ["searchListings", "compareListings"], lastFeedbackRaw.slice(0, 600));
   const empty = await conversationFor(6);
   script.unshift({ key: "قارن لي شيئين", reply: "MODEL_PROSE", toolSequence: [] });

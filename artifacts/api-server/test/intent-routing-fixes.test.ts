@@ -70,6 +70,9 @@ async function seller(name: string) {
 const route = (t: { payloads: any[] }) => t.payloads.map((p: any) => [p?.surface, p?.draftStep, p?.kind].filter(Boolean).join("/")).join(",");
 const CASES: Array<[message: string, expected: RegExp, why: string]> = [
   ["راويني شقق للبيع بالبصرة", /^(?!SELL)/u, "a show-me verb browses listings for sale; it is not the user's own sale"],
+  ["اعرض السماعات", /^(?!SELL)/u, "the things by name: a request to see them"],
+  ["اعرض الجوالات المتوفرة", /^(?!SELL)/u, "the same with a description"],
+  ["اعرض السيارة للبيع", /^SELL\//u, "«للبيع» keeps it a sale"],
   ["وريني سيارات للبيع", /^(?!SELL)/u, "the same with «وريني»"],
   ["أبيع شقة للبيع في عمان", /^SELL\//u, "the user's own sale stays a sale"],
   ["اعرض لابتوبي للبيع بـ300 دينار", /^SELL\//u, "«اعرض» with a price stays a sale"],
