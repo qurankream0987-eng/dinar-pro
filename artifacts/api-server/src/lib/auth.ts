@@ -1,4 +1,4 @@
-import { endWithTrialEntry, isTrialPerson, trialLinkPerson } from "./trial-accounts";
+import { isTrialPerson, trialLinkPerson } from "./trial-accounts";
 import { sandboxPaymentsEnabled } from "./sandbox-payments";
 import { myPlaceEnabled } from "../ai/my-place-instruction";
 import { clearGuestId } from "./guest-policy";
@@ -958,7 +958,6 @@ router.get("/auth/trial/:token", async (req, res): Promise<void> => {
   if (!user && req.actor) return void res.set("Cache-Control", "no-store").redirect(303, "/");
   if (!user || user.status !== "ACTIVE") return page(410, "انتهى هذا الرابط. اطلب رابطًا جديدًا من جاسم: «أعطني حسابات التجربة».");
   await startSession(res, user);
-  await endWithTrialEntry(user.id);
   res.set("Cache-Control", "no-store").set("Referrer-Policy", "no-referrer").redirect(303, "/");
 });
 router.post("/auth/logout", async (req, res) => {
