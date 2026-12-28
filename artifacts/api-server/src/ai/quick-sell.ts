@@ -19,6 +19,13 @@ export const quickSellEnabled = (env: NodeJS.ProcessEnv = process.env) => env.DI
 export const ASK_FOR_PHOTO = "أرسل صورة منتجك 📷 وأنا أجهّز بطاقة البيع بكل التفاصيل. إن لم تكن لديك صورة الآن فاكتب اسم المنتج.";
 export const ASK_GUEST_FOR_PHOTO = "سجّل الدخول ثم أرسل صورة منتجك 📷 وأنا أجهّز بطاقة البيع بكل التفاصيل. أو اكتب اسم المنتج الآن ونبدأ به.";
 
+const POINTING = /^(?:و?(?:هذا|هذه|هذي|هاي|هاد|هادا|هادي|هيدا|هيدي|هاذا|دا|ده|دي|هي|هو|هيه|هوه|هيها|هيو|تفضل|اتفضل|خذ|خد|شوف|شوفها|شوفه|يا|جاسم|تمام|طيب|اوك|اوكي|نعم|الصوره|صوره|صورته|صورتها|صورتو|الصور|صور|المنتج|منتجي|القطعه|بضاعتي|لل|ل|من|هنا|مرفقه|ارسلتها|ارسلته|بعتتها|لك|الك|اليك))+$/u;
+/** Words sent with a photo that only point at it («هذه هي», «تفضل صورته»): they describe nothing. */
+export function onlyPointsAtPhoto(message: string): boolean {
+  const words = message.normalize("NFKC").replace(/[\u064B-\u0652ـ]/gu, "").replace(/[أإآ]/gu, "ا").replace(/ة/gu, "ه").replace(/ى/gu, "ي").replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/u).filter(Boolean);
+  return words.length <= 8 && words.every((word) => POINTING.test(word));
+}
+
 const TOOL = "fillListingCard";
 
 /** Reads listing photos with the deployment's own image-capable model (the slot visual search uses). */
