@@ -67,6 +67,7 @@ import {
   type BirdView,
 } from "../lib/ads/jassim-bird";
 import { walletCopy } from "../lib/ads/ad-wallet";
+import { fillBirdDraft } from "../lib/ads/bird-suggestion";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
 
@@ -390,12 +391,12 @@ function merchantPrompt(card: BirdMerchantCard, lead: string) {
     else if (card.payment.mode === "PROVIDER")
       lines.push(
         card.canApprove
-          ? `قل «موافق» لفتح صفحة الدفع في ${card.payment.providerName} بالسعر أعلاه. لا يبدأ الطائر إلا بعد تأكيد الدفع.`
+          ? `${birdOnRequestEnabled() ? "اضغط «روّج»" : "قل «موافق»"} لفتح صفحة الدفع في ${card.payment.providerName} بالسعر أعلاه. لا يبدأ الطائر إلا بعد تأكيد الدفع.`
           : "أكمل الناقص، مثلًا «السؤال: ما لون الشعار؟ الجواب: أزرق» أو «الجائزة: كوبون خصم 20%» أو «عدد الفائزين 10».",
       );
     else lines.push(
       card.canApprove
-        ? walletCopy("قل «موافق» لاعتمادها، ويُخصم السعر مرة واحدة من محفظة الإعلانات التجريبية (بلا أموال حقيقية).")
+        ? walletCopy(`${birdOnRequestEnabled() ? "اضغط «روّج»" : "قل «موافق»"} لاعتمادها، ويُخصم السعر مرة واحدة من محفظة الإعلانات التجريبية (بلا أموال حقيقية).`)
         : "أكمل الناقص، مثلًا «السؤال: ما لون الشعار؟ الجواب: أزرق» أو «الجائزة: كوبون خصم 20%» أو «عدد الفائزين 10».",
     );
   } else {
@@ -684,7 +685,12 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
     const draft = mentions || latest || FIELD_LABEL.test(t) || CANCEL_DRAFT.test(t) ? await openBirdDraftFor(actorId, input.conversationId) : null;
     const creating = intent === "PROMOTE" || (mentions && CREATE_VERB.test(t));
     if (creating) {
-      if (draft) return await applyEdits(actorId, input, draft.id, "لديك مسودة حملة جاسم الطائر مفتوحة في هذه المحادثة؛ أكملها أو قل «ألغِ المسودة».");
+      if (draft) {
+        // The product's name on the card's own button is no field: «ساعة» in it is no duration.
+        const said = { ...input, message: input.message.replace(/لإعلاني\s*«[^»]*»/u, " ") };
+        const suggested = await suggestTerms(actorId, draft.id, parseBirdFields(said.message, input.market.minorUnitScale));
+        return await applyEdits(actorId, said, draft.id, suggested || "لديك مسودة حملة جاسم الطائر مفتوحة في هذه المحادثة؛ أكملها أو قل «ألغِ المسودة».");
+      }
       // Go/Pro only: said before a product is chosen, not after.
       if (!(await premiumAdsAllowed(actorId, input.market))) return await premiumPlansTurn(PREMIUM_ADS_REFUSAL.JASSIM_BIRD_CAMPAIGN, actorId, input.market);
       const listings = await sellerAdsListings(actorId, input.market);
@@ -714,7 +720,7 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
       return notice(actorId, "ألغيت مسودة حملة جاسم الطائر. لم يُخصم شيء.");
     }
 
-    if (inView && APPROVE.test(t)) {
+    if (inView && (APPROVE.test(t) || (t === "روج" && birdOnRequestEnabled()))) {
       const outcome = await approveBirdCampaign({ actorId, market: input.market, id: inView });
       if (outcome.status === "REFUSED") return await merchantTurn(actorId, input.market, inView, `لم أعتمد الحملة: ${outcome.message}`);
       if (outcome.status === "AWAITING_PAYMENT")
@@ -820,8 +826,15 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
 async function createFor(actorId: string, input: { conversationId: string; message: string; market: Market }, listingId: string) {
   const draft = await createBirdDraft({ actorId, market: input.market, listingId, conversationId: input.conversationId });
   const fields = parseBirdFields(input.message, input.market.minorUnitScale);
-  if (hasPatch(fields) && FIELD_CUE.test(normalizeBirdText(input.message))) return applyEdits(actorId, input, draft.id, "أنشأت مسودة حملة جاسم الطائر.", fields);
-  return merchantTurn(actorId, input.market, draft.id, "أنشأت مسودة حملة جاسم الطائر. لم يُخصم شيء بعد.");
+  const stated = hasPatch(fields) && FIELD_CUE.test(normalizeBirdText(input.message));
+  const suggested = await suggestTerms(actorId, draft.id, stated ? fields : { patch: {} });
+  if (stated) return applyEdits(actorId, input, draft.id, `أنشأت مسودة حملة جاسم الطائر.${suggested ? ` ${suggested}` : ""}`, fields);
+  return merchantTurn(actorId, input.market, draft.id, suggested ? `جهّزت حملة جاسم الطائر، ولم يُخصم شيء. ${suggested}` : "أنشأت مسودة حملة جاسم الطائر. لم يُخصم شيء بعد.");
+}
+
+/** With DINAR_BIRD_ON_REQUEST the draft arrives ready; without it the seller fills it, as before. */
+async function suggestTerms(actorId: string, id: string, fields: ParsedFields) {
+  return birdOnRequestEnabled() ? fillBirdDraft({ actorId, id, said: fields.patch, saidQuestion: Boolean(fields.stage) }) : "";
 }
 
 async function applyEdits(actorId: string, input: { message: string; market: Market }, id: string, lead: string, parsed?: ParsedFields) {

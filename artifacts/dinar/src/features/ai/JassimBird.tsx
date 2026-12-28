@@ -796,10 +796,63 @@ function Shell({ title, children, testId }: { title: string; children: ReactNode
   );
 }
 
+const TERMS = [
+  { id: "question", label: "السؤال" },
+  { id: "reward", label: "الجائزة" },
+  { id: "winners", label: "الفائزون" },
+  { id: "days", label: "المدة" },
+] as const;
+
+/** One term at a time: a tap opens its field, and saving says it in the conversation, where the server reads it. */
+function EditTerms({ card, send }: { card: MerchantCard; send: Send }) {
+  const [open, setOpen] = useState<(typeof TERMS)[number]["id"] | null>(null);
+  const [value, setValue] = useState("");
+  const [answer, setAnswer] = useState("");
+  const pick = (id: (typeof TERMS)[number]["id"]) => {
+    setOpen(open === id ? null : id);
+    setAnswer("");
+    setValue(id === "question" ? card.questions[0]?.prompt ?? "" : id === "reward" ? card.reward.label ?? "" : id === "winners" ? String(card.winners.total ?? 5) : "3");
+  };
+  const said = value.trim();
+  const ready = open === "question" ? Boolean(said && answer.trim()) : open === "winners" || open === "days" ? /^[1-9]\d*$/u.test(said) : Boolean(said);
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    if (!open || !ready) return;
+    send(open === "question" ? `السؤال: ${said} الجواب: ${answer.trim()}` : open === "reward" ? `الجائزة: ${said}` : open === "winners" ? `عدد الفائزين ${said}` : `المدة ${said} أيام`);
+    setOpen(null);
+  };
+  return (
+    <div className="jb-terms" data-testid="jassim-bird-terms">
+      <p className="jb-note">عدّل بضغطة:</p>
+      <div className="flex flex-wrap gap-2">
+        {TERMS.map((term) => (
+          <Button key={term.id} size="sm" variant="secondary" aria-expanded={open === term.id} onClick={() => pick(term.id)} data-testid={`jassim-bird-edit-${term.id}`}>{term.label}</Button>
+        ))}
+      </div>
+      {open && (
+        <form className="jb-contact-field mt-2" onSubmit={save}>
+          <label className="jb-contact-field">
+            {TERMS.find((term) => term.id === open)!.label}{open === "days" ? " (أيام)" : ""}
+            <input value={value} onChange={(event) => setValue(event.target.value)} maxLength={open === "question" ? 160 : 80} inputMode={open === "winners" || open === "days" ? "numeric" : undefined} data-testid="jassim-bird-edit-value" />
+          </label>
+          {open === "question" && (
+            <label className="jb-contact-field">
+              الإجابة الصحيحة
+              <input value={answer} onChange={(event) => setAnswer(event.target.value)} maxLength={60} data-testid="jassim-bird-edit-answer" />
+            </label>
+          )}
+          <Button size="sm" type="submit" disabled={!ready} data-testid="jassim-bird-edit-save">حفظ</Button>
+        </form>
+      )}
+    </div>
+  );
+}
+
 function MerchantCardView({ initial, stats: initialStats, send }: { initial: MerchantCard; stats: Stats | null; send?: Send }) {
   const [card, setCard] = useState(initial);
   const [stats, setStats] = useState(initialStats);
   const [paid, setPaid] = useState(false);
+  const { birdOnRequest } = useAccount();
   useEffect(() => setCard(initial), [initial]);
   // Newer figures from the conversation replace the ones shown; a card without figures keeps them.
   useEffect(() => {
@@ -920,9 +973,12 @@ function MerchantCardView({ initial, stats: initialStats, send }: { initial: Mer
         <div className="mt-2"><EmbeddedPayment url={card.payment.checkoutUrl} testId="bird-checkout-link" words={false} active={Boolean(send)} onPaid={() => setPaid(true)} /></div>
       )}
       {card.status === "DRAFT" && card.payment?.pending && !card.payment.checkoutUrl && <p className="jb-note">الدفع قيد الإتمام؛ يبدأ الطائر بعد تأكيده.</p>}
+      {send && birdOnRequest && card.status === "DRAFT" && !card.payment?.checkoutUrl && <EditTerms card={card} send={send} />}
       {send && (
         <div className="mt-2 flex flex-wrap gap-2">
-          {card.canApprove && !(card.status === "DRAFT" && card.payment?.checkoutUrl) && <Button size="sm" icon={<Check size={16} aria-hidden />} onClick={() => send("موافق")} data-testid="jassim-bird-approve">{card.payment?.mode === "PROVIDER" ? (card.payment.pending ? "فتح صفحة الدفع" : "موافق والدفع") : "موافق واعتماد"}</Button>}
+          {card.canApprove && !(card.status === "DRAFT" && card.payment?.checkoutUrl) && <Button size="sm" icon={<Check size={16} aria-hidden />} onClick={() => send("موافق")} data-testid="jassim-bird-approve">{card.payment?.mode === "PROVIDER" ? (card.payment.pending ? "فتح صفحة الدفع" : birdOnRequest ? "روّج" : "موافق والدفع") : birdOnRequest ? "روّج" : "موافق واعتماد"}</Button>}
+          {/* A draft opened before the suggestions: one tap lets Jassim complete it. */}
+          {birdOnRequest && card.status === "DRAFT" && card.missing.length > 0 && <Button size="sm" icon={<Check size={16} aria-hidden />} onClick={() => send(`روّج بالطائر لإعلاني «${card.productTitle}»`)} data-testid="jassim-bird-complete">روّج</Button>}
           {card.canPause && <Button size="sm" variant="secondary" icon={<Pause size={16} aria-hidden />} onClick={() => send("أوقف حملة جاسم الطائر")}>إيقاف مؤقت</Button>}
           {card.canResume && <Button size="sm" variant="secondary" icon={<Play size={16} aria-hidden />} onClick={() => send("استأنف حملة جاسم الطائر")}>استئناف</Button>}
           {card.status !== "DRAFT" && <Button size="sm" variant="ghost" onClick={() => send("إحصائيات حملة جاسم الطائر")}>الإحصائيات</Button>}

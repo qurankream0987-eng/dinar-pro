@@ -17,6 +17,7 @@ import { marketFor } from "../src/lib/markets";
 import { birdExposures, birdParticipations } from "@workspace/db";
 import { approveBirdCampaign, createBirdDraft, updateBirdCampaign } from "../src/lib/ads/jassim-bird";
 import { birdIntent, birdNamedStore } from "../src/ai/bird-phrases";
+import { suggestedQuestion } from "../src/lib/ads/bird-suggestion";
 import { isGuestJassimBirdMessage, normalizeBirdText } from "../src/ai/jassim-bird-turn";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
@@ -311,6 +312,38 @@ test("BR-06 the phrases follow the switch: a player gets a bird, a seller a camp
     assert.equal(made.bird.card.productTitle, "ساعة ذكية 2 ساعة");
     assert.equal(made.bird.card.status, "DRAFT", "nothing is paid or started");
     assert.doesNotMatch(made.body, /حدّثت/u, "the title is not read as a duration");
+    // The draft arrives ready, and says what was suggested; the seller's own words come first.
+    assert.deepEqual(made.bird.card.missing, []);
+    assert.equal(made.bird.card.reward.label, "خصم 10%");
+    assert.equal(made.bird.card.winners.total, 5);
+    assert.equal(made.bird.card.questions[0].prompt, "هل «ساعة ذكية 2 ساعة» جديد أم مستعمل؟");
+    assert.match(made.body, /اقترحت لك: السؤال «.+» وإجابته «جديد»، الجائزة «خصم 10%»، 5 فائزين/u);
+    const own = await chat(seller);
+    const stated = await turn(seller, own, "أنشئ حملة جاسم الطائر للأول، الجائزة: قهوة مجانية، عدد الفائزين 2");
+    assert.equal(stated.bird?.card.reward.label, "قهوة مجانية", stated.raw.slice(0, 600));
+    assert.equal(stated.bird.card.winners.total, 2);
+    assert.doesNotMatch(stated.body, /خصم 10%/u);
+    // Each edit the card sends changes that term alone.
+    const edited = await turn(seller, own, "السؤال: كم لونًا للساعة؟ الجواب: ثلاثة");
+    assert.equal(edited.bird.card.questions[0].prompt, "كم لونًا للساعة", edited.raw.slice(0, 600));
+    assert.equal((await turn(seller, own, "الجائزة: خصم 20%")).bird.card.reward.label, "خصم 20%");
+    assert.equal((await turn(seller, own, "عدد الفائزين 8")).bird.card.winners.total, 8);
+    const longer = await turn(seller, own, "المدة 7 أيام");
+    assert.match(longer.bird.card.duration.label, /7/u);
+    assert.equal(longer.bird.card.questions[0].prompt, "كم لونًا للساعة");
+    // A draft from before the suggestions is completed by the card's button; the title's «ساعة» is no duration.
+    await db.update(birdCampaigns).set({ rules: { stages: [] }, rewardKind: null, rewardLabel: null, inventoryTotal: null }).where(eq(birdCampaigns.id, longer.bird.card.id));
+    const completed = await turn(seller, own, "روّج بالطائر لإعلاني «ساعة ذكية 2 ساعة»");
+    assert.deepEqual([completed.bird.card.id, completed.bird.card.missing.length, completed.bird.card.duration.label], [longer.bird.card.id, 0, longer.bird.card.duration.label], completed.raw.slice(0, 600));
+    for (const [data, prompt, answer] of [
+      [{ title: "جاكيت", attributes: { color: "أسود", brand: "Zara" } }, "ما لون «جاكيت»؟", "أسود"],
+      [{ title: "جاكيت", attributes: { color: "أسود، أبيض، أحمر", brand: "Zara" } }, "ما ماركة «جاكيت»؟", "Zara"],
+      [{ title: "ان البيع جاكيتي" }, "ما المنتج الذي يحمله لك جاسم الطائر؟", "جاكيتي"],
+    ] as const) {
+      const question = suggestedQuestion(data);
+      assert.deepEqual([question?.prompt, question?.answers[0]], [prompt, answer]);
+    }
+    assert.equal(suggestedQuestion({ title: "12" }), undefined);
     // A seller with nothing published is told what to do first.
     assert.match((await turn(winner, await chat(winner), "روّج لي بالطائر")).body, /انشر منتجك أولًا/u);
   } finally {
