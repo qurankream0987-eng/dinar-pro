@@ -2,7 +2,7 @@ import { withoutVocabularyEcho } from "../lib/voice-dialect";
 import { createHash } from "node:crypto";
 import {resolveModelProfile, type AIModelProfile} from "./model-profiles";
 import OpenAI from "openai";
-import { fastCall, writtenStreaming } from "./fast-call";
+import { fastCall, OUTSIDE_ANSWER_MS, THOUGHTS_ONLY_MS, writtenStreaming } from "./fast-call";
 import { endsInLoop, withoutOpenRun, withoutStrayTags } from "./broken-answer";
 import type { AnswerProgress } from "./unfinished-answer";
 import { currentReplyDraftSink, extractReplyDraft, type ReplyDraftSink } from "./reply-draft-stream";
@@ -938,6 +938,8 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
     let content = "";
     let refusal: string | null = null;
     const calls = new Map<number, { id: string; name: string; args: string }>();
+    let outsideAt: number | undefined;
+    let thoughtsAt: number | undefined;
     let lastDraft = "";
     let lastSentAt = 0;
     const emit = (text: string, force = false) => {
@@ -962,6 +964,18 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
       // The opening chunk often names only the role: that is not an answer yet.
       if (onFirstWord && delta && Object.entries(delta).some(([key, value]) => key !== "role" && value && (!Array.isArray(value) || value.length))) onFirstWord();
       if (delta?.content) content += delta.content;
+      // Another model stands ready: words that are no answer are not waited for to their end.
+      if (onFirstWord && this.fallback && delta && !choice.finish_reason && !calls.size && !delta.tool_calls?.length) {
+        const now = Date.now();
+        if (delta.content?.trim()) outsideAt ??= now;
+        else if (Object.entries(delta).some(([key, value]) => key.startsWith("reasoning") && value)) thoughtsAt ??= now;
+        if ((outsideAt !== undefined && now - outsideAt >= OUTSIDE_ANSWER_MS) || (thoughtsAt !== undefined && now - thoughtsAt >= THOUGHTS_ONLY_MS)) {
+          stop.abort();
+          const error = new AIProviderError(this.providerInfo.provider, "INVALID_RESPONSE", this.providerInfo.requestedModel, now - startedAt, undefined, model || undefined);
+          error.detail = "NO_TOOL_CALL";
+          throw error;
+        }
+      }
       if (delta?.refusal) refusal = (refusal ?? "") + delta.refusal;
       for (const part of delta?.tool_calls ?? []) {
         const slot = calls.get(part.index) ?? { id: "", name: "", args: "" };

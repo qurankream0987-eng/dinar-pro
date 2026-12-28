@@ -83,3 +83,27 @@ test("a closing tag nothing opened becomes the line break it stood for; real HTM
   assert.equal(withoutStrayTags("المعالج i5 </bo"), "المعالج i5", "a draft cut inside the tag");
   for (const text of ["اكتب `</body>` في النهاية", "```html\n<p>أ</p>\n</body>\n```", "الوسم <p>نص</p> فقرة", "5 < 7 و 9 > 3", "سعر أقل"]) assert.equal(withoutStrayTags(text), text);
 });
+
+test("words outside the answer tool are cut early when a second model stands ready, and waited for when none does", async () => {
+  let pieces = 0;
+  const talking = (key: "content" | "reasoning_content", pauseMs: number, count: number) => ({ chat: { completions: { create: async (_params: any, options: { signal?: AbortSignal }) => (async function* () {
+    for (let i = 0; i < count; i += 1) {
+      await new Promise((done) => setTimeout(done, pauseMs));
+      if (options.signal?.aborted) return;
+      pieces += 1;
+      yield { id: "c", model: "m", choices: [{ index: 0, finish_reason: null, delta: { [key]: `كلمة${i} ` } }] };
+    }
+    yield { id: "c", model: "m", choices: [{ index: 0, finish_reason: "stop", delta: {} }] };
+  })() } } }) as any;
+  const first = (client: any, fallback?: any) => new OpenAICompatibleChatGateway(client, { provider: "OPENROUTER" as any, requestedModel: "google/gemma-4-31b-it" }, fallback);
+  const ask = (active: any) => withReplyDraftSink(() => {}, () => active.proposeToolCall([{ role: "user", content: "مرحبا" }], [MODEL_TOOL], { firstWordMs: 4000 }));
+  const startedAt = Date.now();
+  await assert.rejects(ask(first(talking("content", 100, 80), gateway(args(ANSWER)))) as Promise<unknown>, (error: any) => error.detail === "NO_TOOL_CALL");
+  assert.ok(Date.now() - startedAt < 4500 && pieces < 45, `${Date.now() - startedAt} ms, ${pieces} pieces`);
+  pieces = 0;
+  await assert.rejects(ask(first(talking("content", 100, 32))) as Promise<unknown>, (error: any) => error.detail === "NO_TOOL_CALL");
+  assert.equal(pieces, 32, "nothing else could answer: read to its end");
+  pieces = 0;
+  await assert.rejects(ask(first(talking("reasoning_content", 100, 40), gateway(args(ANSWER)))) as Promise<unknown>);
+  assert.equal(pieces, 40, "thoughts are given longer");
+});

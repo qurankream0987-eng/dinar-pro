@@ -15,7 +15,11 @@ export const writtenStreaming = (env: NodeJS.ProcessEnv = process.env) => !isSpo
 /** An answer usually begins well within this; a request still silent then is asked again. */
 export const FIRST_WORD_MS = 8_000;
 /** In a written turn a second model stands ready, so it is asked sooner: the first usually begins within three seconds. */
-export const WRITTEN_FIRST_WORD_MS = 5_000;
+export const WRITTEN_FIRST_WORD_MS = 4_000;
+/** Words outside the answer tool are thrown away at the end (NO_TOOL_CALL): given this long to turn into a call, no more. */
+export const OUTSIDE_ANSWER_MS = 2_500;
+/** The same for thoughts that never become an answer; some of them come before every answer of a thinking model. */
+export const THOUGHTS_ONLY_MS = 8_000;
 /** The caller hears that it did not work by then, instead of after the 25 seconds a written turn has. */
 export const CALL_ANSWER_MS = 18_000;
 
