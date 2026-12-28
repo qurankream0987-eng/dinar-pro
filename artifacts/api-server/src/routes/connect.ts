@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
-import { aiResultSets, conversations, db } from "@workspace/db";
+import { aiResultSets, connectOffers, conversations, db } from "@workspace/db";
 import {
   UniversalCardsPayloadSchema,
   ConnectOutboundInputSchema,
@@ -28,6 +28,7 @@ import * as agreements from "../connect/agreements";
 import * as apiConnector from "../connect/api-connector";
 import * as binding from "../connect/binding";
 import { connectEasyLinkEnabled } from "../connect/public-catalog";
+import { cachedStorePhoto, isStorePhoto, readStorePhoto } from "../connect/store-photo";
 import * as vault from "../connect/credential-vault";
 import * as manual from "../connect/manual-link";
 import { latestWebhookEvents } from "../connect/webhook-receiver";
@@ -368,6 +369,26 @@ router.post(
       ),
     ),
 );
+/** A store's own product photo, read by this server for a card (published items only; see store-photo.ts). */
+router.get("/connect/store-photo/:source/:id/:key", async (req, res) => {
+  const source = z.enum(["public", "offer"]).safeParse(req.params.source), id = z.string().uuid().safeParse(req.params.id), key = z.string().regex(/^[0-9a-f]{24}$/).safeParse(req.params.key);
+  const missing = () => void res.status(404).set("Cache-Control", "no-store").end();
+  if (!source.success || !id.success || !key.success) return missing();
+  let url: string | undefined;
+  if (source.data === "public") url = await (await import("../connect/public-catalog")).publicCatalogPhoto(id.data, key.data);
+  else {
+    const [offer] = await db.select({ imageUrl: connectOffers.imageUrl, status: connectOffers.status }).from(connectOffers).where(eq(connectOffers.id, id.data));
+    if (offer?.status === "PUBLISHED" && isStorePhoto(offer.imageUrl, key.data)) url = offer.imageUrl;
+  }
+  if (!url) return missing();
+  let photo = cachedStorePhoto(url);
+  if (!photo) {
+    if (await consumeRateLimit([{ scope: "connect-store-photo", value: req.ip ?? "unknown" }], 60, 120)) return void res.status(429).end();
+    try { photo = await readStorePhoto(url, connectNetworkFor(req)); } catch { photo = undefined; }
+  }
+  if (!photo) return missing();
+  res.set({ "Content-Type": photo.type, "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" }).send(photo.bytes);
+});
 router.get("/connect/catalog", requireAuth, async (req, res) =>
   res.json(
     await partners.discoverConnectCatalog(

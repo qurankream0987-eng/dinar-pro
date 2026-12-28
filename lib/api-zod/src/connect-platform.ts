@@ -152,6 +152,8 @@ export const ConnectCatalogItem = z
       .max(4)
       .refine((options) => new Set(options.map((option) => option.name)).size === options.length, "duplicate option name")
       .optional(),
+    /** Optional: the store's own photo of the item (https). */
+    imageUrl: z.string().max(1000).regex(/^https:\/\/[^\s"'<>\\]+$/).optional(),
     /** Search S3: optional; the regular price (same currency, higher than price), an end and a label. */
     deal: z
       .object({

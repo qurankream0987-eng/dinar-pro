@@ -178,6 +178,8 @@ export const connectOffers = pgTable(
     deal: jsonb("deal").$type<{ regularPriceMinor: number; endsAt: string | null; label: string | null } | null>(),
     /** Connect shopping P2 (0127): the store's own choices for the item (size, colour…); null when none. */
     options: jsonb("options").$type<{ name: string; values: string[] }[] | null>(),
+    /** 0139: the address of the store's own photo of the item; read by the server when a card shows it. */
+    imageUrl: text("image_url"),
     sourceVersion: integer("source_version").notNull(),
     sourceCheckedAt: timestamp("source_checked_at", {
       withTimezone: true,
@@ -211,6 +213,7 @@ export const connectOffers = pgTable(
       "connect_offers_money_valid",
       sql`(${t.priceMinor} IS NULL AND ${t.currencyCode} IS NULL AND ${t.minorUnitScale} IS NULL) OR (${t.priceMinor} BETWEEN 0 AND 9007199254740991 AND ${t.currencyCode} ~ '^[A-Z]{3}$' AND ${t.minorUnitScale} BETWEEN 0 AND 4)`,
     ),
+    check("connect_offers_image_url_https", sql`${t.imageUrl} IS NULL OR (${t.imageUrl} LIKE 'https://%' AND length(${t.imageUrl}) <= 1000)`),
   ],
 );
 export const connectAgreements = pgTable(
@@ -663,4 +666,6 @@ export type PublicCatalogItem = {
   /** WOO (DINAR_CONNECT_WOO_CART): the simple product's id for «?add-to-cart=». UCP (DINAR_CONNECT_UCP_AGENT): the
    *  variant id the store's UCP catalog gave, for its permalink or create_cart. Absent: Shopify. */
   cartKind?: "WOO" | "UCP";
+  /** The store's own photo of the item (https); read by the server when a card shows it. */
+  imageUrl?: string;
 };

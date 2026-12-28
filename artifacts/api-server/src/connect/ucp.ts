@@ -13,6 +13,7 @@
  * With DINAR_CONNECT_UCP_AGENT (below): Jassim's platform profile, catalog search and create_cart over
  * the store's UCP MCP endpoint. Not used: checkout, order and payment handlers.
  */
+import { storePhotoUrl } from "./store-photo";
 import { currencyScale } from "@workspace/global";
 import type { PublicCatalogItem } from "@workspace/db";
 import { ConnectNetwork } from "./network";
@@ -173,9 +174,11 @@ export function ucpCatalogItems(structured: unknown, hostname: string): PublicCa
     }
     const available = record(variant.availability) && typeof variant.availability.available === "boolean" ? variant.availability.available : undefined;
     const description = record(product.description) && typeof product.description.plain === "string" ? product.description.plain.slice(0, 300) : "";
+    const photo = storePhotoUrl(product.media ?? variant.media, hostname);
     items.push({
       title: product.title.trim().slice(0, 200), description, kind: "PRODUCT", targetPath: `${page.pathname}${page.search}`.slice(0, 500), price,
       availability: available === undefined ? "UNKNOWN" : available ? "AVAILABLE" : "UNAVAILABLE", cartRef: variant.id, cartKind: "UCP",
+      ...(photo ? { imageUrl: photo } : {}),
     });
   }
   return items;

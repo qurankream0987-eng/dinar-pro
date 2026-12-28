@@ -16,6 +16,7 @@ import { connectPublicCatalogs, db, users, type PublicCatalogItem } from "@works
 import type { UniversalCard } from "@workspace/api-zod/connect";
 import { consumeRateLimit } from "../lib/auth-rate-limiter";
 import { ConnectNetwork } from "./network";
+import { isStorePhoto, storePhotoPath } from "./store-photo";
 import { connectError } from "./provider-registry";
 import { connectWooCartEnabled, readWebsiteCatalog, shopifyCartRefs, wooCartRefs } from "./website-catalog";
 import { detectStoreFromUrlAndSignals } from "./url-auto-connect";
@@ -107,7 +108,7 @@ async function readPublicStore(input: { hostname: string; pageUrl: string; netwo
     readError = error;
   }
   let pageItems: PublicCatalogItem[] = (observation?.items ?? [])
-    .map((item) => ({ title: item.title, description: item.description.slice(0, 300), kind: item.kind, targetPath: item.targetPath, price: item.price ? { amountMinor: item.price.amountMinor, currency: item.price.currency, minorUnitScale: item.price.minorUnitScale } : null, availability: item.availability, ...(cartRefs[item.targetPath] ? { cartRef: cartRefs[item.targetPath] } : wooRefs[item.targetPath] ? { cartRef: wooRefs[item.targetPath], cartKind: "WOO" as const } : {}) }))
+    .map((item) => ({ title: item.title, description: item.description.slice(0, 300), kind: item.kind, targetPath: item.targetPath, price: item.price ? { amountMinor: item.price.amountMinor, currency: item.price.currency, minorUnitScale: item.price.minorUnitScale } : null, availability: item.availability, ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}), ...(cartRefs[item.targetPath] ? { cartRef: cartRefs[item.targetPath] } : wooRefs[item.targetPath] ? { cartRef: wooRefs[item.targetPath], cartKind: "WOO" as const } : {}) }))
     .filter((item) => publicItemUrl(input.hostname, item.targetPath) !== null)
     .slice(0, 100);
   const tried: string[] = [];
@@ -378,6 +379,7 @@ export async function publicCatalogCards(market: ConnectMarket, query: string, o
         commerceMode: "EXTERNAL_REFERRAL",
         title: item.title.slice(0, 180),
         ...(item.description ? { description: item.description.slice(0, 700) } : {}),
+        ...(item.imageUrl ? { photo: storePhotoPath("public", row.id, item.imageUrl) } : {}),
         providerId: `${PUBLIC_PREFIX}${row.id}`,
         facts: [{ label: "التوثيق", value: "متجر غير موثّق", source: "PROVIDER_RECORD" }],
         price: price ? { amountMinor: price.amountMinor, currency: price.currency, minorUnitScale: price.minorUnitScale } : null,
@@ -408,6 +410,13 @@ export async function publicCatalogDestination(market: ConnectMarket, cardId: st
   const url = row && item && row.marketId === market.id ? publicItemUrl(row.hostname, item.targetPath) : null;
   if (!row || !url) throw connectError(404, "CARD_UNAVAILABLE", "المتجر غير متاح حاليًا");
   return { url, host: row.hostname, providerId: `${PUBLIC_PREFIX}${row.id}` };
+}
+
+/** The photo's address for a card of a store that is still shown. */
+export async function publicCatalogPhoto(catalogId: string, key: string): Promise<string | undefined> {
+  if (!connectPublicPreviewEnabled()) return undefined;
+  const [row] = await db.select().from(connectPublicCatalogs).where(and(eq(connectPublicCatalogs.id, catalogId), liveRows()));
+  return row?.items.find((item) => isStorePhoto(item.imageUrl, key))?.imageUrl;
 }
 
 export type PublicCartLine = { cardId: string; quantity: number };

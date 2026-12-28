@@ -12,6 +12,7 @@
 import { currencyScale, decimalToMinor } from "@workspace/global";
 import type { PublicCatalogItem } from "@workspace/db";
 import { ConnectNetwork } from "./network";
+import { storePhotoUrl } from "./store-photo";
 import { parseBoundedConnectProviderJson } from "./catalog-document";
 import { readWebsiteCatalog } from "./website-catalog";
 
@@ -55,7 +56,7 @@ export function shopifyCurrency(html: string): string | undefined {
 }
 
 /** Pure: Shopify /products.json as snapshot items (one per product: its first available variant). */
-export function shopifyProductsJsonItems(json: unknown, currency: string | undefined): PublicCatalogItem[] {
+export function shopifyProductsJsonItems(json: unknown, currency: string | undefined, hostname = "cdn.shopify.com"): PublicCatalogItem[] {
   if (!record(json) || !Array.isArray(json.products)) return [];
   let scale: number | undefined;
   try { scale = currency ? currencyScale(currency) : undefined; } catch { scale = undefined; }
@@ -74,10 +75,12 @@ export function shopifyProductsJsonItems(json: unknown, currency: string | undef
       }
     }
     const description = typeof product.body_html === "string" ? product.body_html.replace(/<[^>]*>/gu, " ").replace(/\s+/gu, " ").trim().slice(0, 300) : "";
+    const photo = storePhotoUrl(product.images ?? product.image, hostname);
     items.push({
       title: product.title.trim().slice(0, 200), description, kind: "PRODUCT", targetPath: `/products/${product.handle}`, price,
       availability: typeof variant.available === "boolean" ? (variant.available ? "AVAILABLE" : "UNAVAILABLE") : "UNKNOWN",
       ...(/^\d{1,20}$/u.test(id) ? { cartRef: id } : {}),
+      ...(photo ? { imageUrl: photo } : {}),
     });
   }
   return items;
@@ -92,7 +95,7 @@ export async function readShopifyProductsJson(network: ConnectNetwork, hostname:
   try {
     const response = await getText(network, `https://${hostname}/products.json?limit=20`, hostname, "application/json");
     if (!/json/i.test(response.contentType)) return [];
-    return shopifyProductsJsonItems(parseBoundedConnectProviderJson(response.text), currency);
+    return shopifyProductsJsonItems(parseBoundedConnectProviderJson(response.text), currency, hostname);
   } catch {
     return [];
   }
@@ -114,7 +117,7 @@ export function sitemapLocations(xml: string, hostname: string): { products: str
 }
 
 /** Up to 5 product pages found through /sitemap.xml, each read for its own schema.org Product. */
-export async function readSitemapProducts(network: ConnectNetwork, hostname: string): Promise<{ title: string; description: string; kind: "PRODUCT" | "SERVICE"; targetPath: string; price: PublicCatalogItem["price"]; availability: PublicCatalogItem["availability"] }[]> {
+export async function readSitemapProducts(network: ConnectNetwork, hostname: string): Promise<{ title: string; description: string; kind: "PRODUCT" | "SERVICE"; targetPath: string; price: PublicCatalogItem["price"]; availability: PublicCatalogItem["availability"]; imageUrl?: string }[]> {
   try {
     const root = await getText(network, `https://${hostname}/sitemap.xml`, hostname, "application/xml");
     let found = sitemapLocations(root.text, hostname);
@@ -128,6 +131,7 @@ export async function readSitemapProducts(network: ConnectNetwork, hostname: str
       title: item.title, description: item.description.slice(0, 300), kind: item.kind, targetPath: item.targetPath,
       price: item.price ? { amountMinor: item.price.amountMinor, currency: item.price.currency, minorUnitScale: item.price.minorUnitScale } : null,
       availability: item.availability,
+      ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
     }));
   } catch {
     return [];
@@ -154,7 +158,7 @@ export function drawnByScript(html: string): boolean {
 }
 
 /** Pure: what the page's own script says about its products: the list address, and each product's page. */
-export function scriptCatalogHints(js: string): { lists: string[]; page?: { prefix: string; field: "handle" | "slug" | "id" } } {
+export function scriptCatalogHints(js: string): { lists: string[]; page?: { prefix: string; field: "handle" | "slug" | "id" }; photos?: { from: string; to: string }[] } {
   const lists = new Set<string>();
   for (const match of js.matchAll(/["'`](\/[A-Za-z0-9_\-/.]{0,120}\/(?:products|items|menu|listings|services))\/?(?=["'`?])/gu)) {
     const path = match[1]!;
@@ -164,16 +168,18 @@ export function scriptCatalogHints(js: string): { lists: string[]; page?: { pref
     if (lists.size >= 3) break;
   }
   const route = /`(\/(?:[a-z]{2}\/)?(?:products?|items?|p|shop|store|listings?|services?)\/)\$\{(?:encodeURIComponent\()?[\w$.]{1,60}\.(handle|slug|id)\)?\}`/u.exec(js);
-  return { lists: [...lists], ...(route ? { page: { prefix: route[1]!, field: route[2] as "handle" | "slug" | "id" } } : {}) };
+  // Where the script says a stored photo's path is served («/objects/…» at «/api/storage/objects/…»).
+  const photos = [...js.matchAll(/\.startsWith\(["'`](\/[A-Za-z0-9_-]{1,40}\/)["'`]\)\s*\?\s*`(?:\$\{[\w$.]{1,40}\})?(\/[A-Za-z0-9_\-/]{1,80})\$\{[\w$.]{1,40}\}`/gu)].slice(0, 4).map((match) => ({ from: match[1]!, to: match[2]! }));
+  return { lists: [...lists], ...(photos.length ? { photos } : {}), ...(route ? { page: { prefix: route[1]!, field: route[2] as "handle" | "slug" | "id" } } : {}) };
 }
 
 /** Pure: the first list of products in a JSON answer (at most 4 levels down), as snapshot items. */
-export function jsonProductItems(json: unknown, hostname: string, page?: { prefix: string; field: "handle" | "slug" | "id" }): PublicCatalogItem[] {
+export function jsonProductItems(json: unknown, hostname: string, page?: { prefix: string; field: "handle" | "slug" | "id" }, photos?: { from: string; to: string }[]): PublicCatalogItem[] {
   let level: unknown[] = [json];
   for (let depth = 0; depth < 5 && level.length; depth++) {
     for (const value of level) {
       if (!Array.isArray(value)) continue;
-      const items = listItems(value.filter(record).slice(0, LIST_MAX), hostname, page);
+      const items = listItems(value.filter(record).slice(0, LIST_MAX), hostname, page, photos);
       if (items.length) return items;
     }
     level = level.flatMap((value) => (Array.isArray(value) ? value.slice(0, 5) : record(value) ? Object.values(value) : [])).filter((value) => typeof value === "object" && value !== null).slice(0, 200);
@@ -181,7 +187,7 @@ export function jsonProductItems(json: unknown, hostname: string, page?: { prefi
   return [];
 }
 
-function listItems(rows: Record<string, unknown>[], hostname: string, page?: { prefix: string; field: "handle" | "slug" | "id" }): PublicCatalogItem[] {
+function listItems(rows: Record<string, unknown>[], hostname: string, page?: { prefix: string; field: "handle" | "slug" | "id" }, photos: { from: string; to: string }[] = []): PublicCatalogItem[] {
   const priceOf = (row: Record<string, unknown>) => {
     const raw = record(row.price) ? row.price.amount ?? row.price.value : row.price;
     const text = typeof raw === "number" || typeof raw === "string" ? String(raw).trim() : "";
@@ -204,10 +210,14 @@ function listItems(rows: Record<string, unknown>[], hostname: string, page?: { p
     seen.add(targetPath);
     const stock = ["availableForSale", "available", "inStock", "in_stock", "isAvailable"].map((key) => row[key]).find((value) => typeof value === "boolean");
     const description = (firstText(row, ["description", "shortDescription", "summary"]) ?? "").replace(/<[^>]*>/gu, " ").replace(/\s+/gu, " ").trim();
+    const picture = ["imageUrl", "image_url", "image", "images", "featuredImage", "mainImage", "thumbnail", "thumbnailUrl", "photo"].map((key) => row[key]).find((value) => (Array.isArray(value) ? value.length : value));
+    const served = typeof picture === "string" ? photos.find((rule) => picture.startsWith(rule.from)) : undefined;
+    const photo = storePhotoUrl(served ? `${served.to}${picture as string}` : picture, hostname);
     items.push({
       title: title.slice(0, 200), description: description.slice(0, 300), kind: "PRODUCT", targetPath,
       price: price?.currency && decimals ? exactPrice(price.text, price.currency) : null,
       availability: stock === undefined ? "UNKNOWN" : stock ? "AVAILABLE" : "UNAVAILABLE",
+      ...(photo ? { imageUrl: photo } : {}),
     });
   }
   return items;
@@ -254,23 +264,24 @@ export async function readScriptDrawnStore(network: ConnectNetwork, hostname: st
     const items = jsonProductItems(json, hostname);
     if (items.length) return items;
   }
-  const hints = { lists: [] as string[], page: undefined as ReturnType<typeof scriptCatalogHints>["page"] };
+  const hints = { lists: [] as string[], page: undefined as ReturnType<typeof scriptCatalogHints>["page"], photos: [] as { from: string; to: string }[] };
   for (const script of scripts) {
     try {
       const found = scriptCatalogHints((await getText(network, script, hostname, "text/javascript")).text);
       hints.lists.push(...found.lists);
       hints.page ??= found.page;
+      hints.photos.push(...(found.photos ?? []));
     } catch { /* the next script may still say */ }
   }
   if (hints.page) for (const json of embedded) {
-    const items = jsonProductItems(json, hostname, hints.page);
+    const items = jsonProductItems(json, hostname, hints.page, hints.photos);
     if (items.length) return items;
   }
   for (const list of [...new Set(hints.lists)].slice(0, 3)) {
     try {
       const response = await getText(network, `https://${hostname}${list}`, hostname, "application/json");
       if (!/json/i.test(response.contentType)) continue;
-      const items = jsonProductItems(JSON.parse(response.text), hostname, hints.page);
+      const items = jsonProductItems(JSON.parse(response.text), hostname, hints.page, hints.photos);
       if (items.length) return items;
     } catch { /* the next list */ }
   }
