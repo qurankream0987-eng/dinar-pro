@@ -17,7 +17,7 @@
  * on history reload (refreshBirdPayload), never from what the chat stored.
  */
 import { randomUUID } from "node:crypto";
-import { birdIntent as readBirdIntent, type BirdIntent } from "./bird-phrases";
+import { ANSWERS_PROMOTE, birdIntent as readBirdIntent, birdNamedStore, birdNameMatches, type BirdIntent } from "./bird-phrases";
 import { premiumPlansTurn } from "./commerce-turn";
 import { PREMIUM_ADS_REFUSAL, premiumAdsAllowed } from "../lib/premium-ads-gate";
 import { desc, eq } from "drizzle-orm";
@@ -540,6 +540,24 @@ function hubTurn(actorId: string) {
   );
 }
 
+const PROMOTE_QUESTION = "أم تريد أن تروّج لمنتجك بجاسم الطائر؟";
+
+/** «أريد جاسم الطائر»: the running campaigns, or the named store's, then the offer to promote. Nothing starts. */
+async function birdListTurn(actorId: string, market: Market, named?: string) {
+  const own = named ? await listManualBirdCampaigns({ userId: actorId, market, only: (facts) => birdNameMatches(named, normalizeBirdText(facts.advertiser), normalizeBirdText(facts.productTitle)) }) : [];
+  const campaigns = own.length ? own : await listManualBirdCampaigns({ userId: actorId, market });
+  const missing = named && !own.length ? `لم أجد حملة متاحة لك الآن لجاسم الطائر باسم «${named}».` : "";
+  if (!campaigns.length)
+    return notice(actorId, `${missing || "لا توجد حملات جاسم الطائر متاحة لك الآن."} إن أردت أن تروّج لمنتجك بجاسم الطائر فقل «روّج لي بالطائر».`);
+  const lead = missing ? `${missing} هذه حملات أخرى متاحة:` : named ? "هذا ما وجدته:" : "هذه حملات جاسم الطائر المتاحة لك الآن:";
+  return birdTurn(
+    { kind: "JASSIM_BIRD", ownerId: actorId, view: "MANUAL_LIST", campaignIds: campaigns.map((item) => item.id) },
+    { kind: "MANUAL_LIST", campaigns },
+    `${lead}\n${campaigns.map((item) => `${item.position}. ${item.advertiser} — «${item.productTitle}»: ${item.rewardLabel}`).join("\n")}\nاختر واحدة لتلعب، مثلًا «الأولى». ${PROMOTE_QUESTION}`,
+    campaigns.map((item) => item.listingId),
+  );
+}
+
 /**
  * PR-A9: asking for the bird gets one now, inside the cooldown too, and the cooldown starts again when
  * it ends. Asking for the list («حملات الطائر»), or with no bird to serve, shows the cards.
@@ -566,7 +584,7 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
   if (!jassimBirdEnabled() || !input.actorId) return null;
   const actorId = input.actorId;
   const t = normalizeBirdText(input.message);
-  const intent = birdIntentOf(t);
+  let intent = birdIntentOf(t);
   // One word («الطائر») may be the answer to the open question; a sentence that calls the bird is not.
   let mentions = BIRD_NAME.test(t) || (intent !== undefined && t.includes(" "));
   const latest = await latestBirdQuery(input.conversationId, actorId);
@@ -613,6 +631,9 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
     }
 
     if (intent === "HUB") return hubTurn(actorId);
+    if (intent === "LIST") return await birdListTurn(actorId, input.market, birdNamedStore(t));
+    // The list ended with «أم تريد أن تروّج لمنتجك؟»: this is its answer.
+    if (!intent && birdOnRequestEnabled() && latest?.view === "MANUAL_LIST" && ANSWERS_PROMOTE.test(t)) intent = "PROMOTE";
     if (intent === "PLAY") return await birdNowTurn(actorId, input.market);
     if (intent) mentions = true;
 
@@ -847,7 +868,7 @@ export async function refreshBirdPayload(
       // The listed campaigns that are still playable for this user, in their listed positions, so a
       // pick by number still means the same campaign. No new list view is counted.
       const ids = query.campaignIds ?? [];
-      const live = new Map((await listManualBirdCampaigns({ userId: context.actorId, market: context.market, record: false })).map((card) => [card.id, card]));
+      const live = new Map((await listManualBirdCampaigns({ userId: context.actorId, market: context.market, record: false, ids })).map((card) => [card.id, card]));
       const campaigns = ids.flatMap((id, index) => {
         const card = live.get(id);
         return card ? [{ ...card, position: index + 1 }] : [];

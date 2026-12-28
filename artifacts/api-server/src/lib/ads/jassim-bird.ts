@@ -1418,16 +1418,20 @@ export type BirdManualCard = {
 };
 
 /** The user asked Jassim for Bird campaigns: the real, playable ones. Nothing starts here. */
-export async function listManualBirdCampaigns(input: { userId: string; market: Market; now?: Date; record?: boolean }): Promise<BirdManualCard[]> {
+/** `only` keeps the campaigns of a named store or product; `ids` re-reads a list that was already shown. */
+export async function listManualBirdCampaigns(input: { userId: string; market: Market; now?: Date; record?: boolean; ids?: string[]; only?: (facts: { advertiser: string; productTitle: string }) => boolean }): Promise<BirdManualCard[]> {
   if (!jassimBirdEnabled()) return [];
   const now = input.now ?? new Date();
   await settleEnded(db, now);
-  const rows = await playableCampaigns(db, input.userId, input.market, now);
+  const playable = await playableCampaigns(db, input.userId, input.market, now);
+  const rows = input.ids ? playable.filter((row) => input.ids!.includes(row.id)) : playable;
   const cards: BirdManualCard[] = [];
-  for (const [index, row] of rows.slice(0, 6).entries()) {
+  for (const row of rows) {
+    if (cards.length === 6) break;
     const facts = await subjectFacts(db, row);
+    if (input.only && !input.only(facts)) continue;
     cards.push({
-      position: index + 1,
+      position: cards.length + 1,
       id: row.id,
       advertiser: facts.advertiser,
       productTitle: facts.productTitle,
