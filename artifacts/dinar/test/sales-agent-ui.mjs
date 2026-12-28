@@ -144,6 +144,25 @@ try {
   await other.getByTestId("negotiation-confirm").last().click();
   await other.getByText("تم الاتفاق على السعر بعد التحقق").first().waitFor({ timeout: 45_000 });
   steps.push("a counter was answered with a button, from its own card");
+
+  // The same among other offers: the list itself has the buttons.
+  await searcher.newConversation();
+  await searcher.say(`ابحث عن ${env.SA_PLAIN}`);
+  await searcher.say("بدي أقدم عرض 80 دينار على الأول");
+  await searcher.say("إرسال العرض");
+  await seller.newConversation();
+  await seller.say("شو في جديد عندي؟");
+  await seller.say("عرض مضاد 86");
+  await seller.say("نعم");
+  await searcher.newConversation();
+  await searcher.say("عروض أسعاري");
+  await other.locator('[data-testid^="negotiation-accept-"]').waitFor({ timeout: 45_000 });
+  assert.ok((await other.getByTestId("negotiation-item").count()) > 1, "more than one offer in the list");
+  await shot(other, "4f-counter-list");
+  await other.locator('[data-testid^="negotiation-reject-"]').click();
+  await other.getByText("تأكيد الرفض").last().click();
+  await other.getByText(/رُفض|رفضت/u).last().waitFor({ timeout: 45_000 });
+  steps.push("a counter among other offers was refused with the list's own button");
 } catch (error) {
   failure = String(error?.stack ?? error).slice(0, 2000);
   for (const [label, target] of Object.entries(pages)) await target.screenshot({ path: `${env.SA_SHOTS}/failure-${label}.png` }).catch(() => {});
