@@ -4,7 +4,7 @@
  * Nothing said here places an order: only the card's own button does, with the server's price.
  */
 import { and, desc, eq } from "drizzle-orm";
-import { aiResultSets, aiUiBlocks, conversations, db } from "@workspace/db";
+import { aiResultSets, aiUiBlocks, conversations, db, messages } from "@workspace/db";
 import { wordNumber } from "./canonical-offer";
 import { normalizeSearch } from "./search-context";
 
@@ -29,6 +29,9 @@ export const withoutQuantity = (message: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** The reply to «نعم»: the card above it is still the open one. */
+export const PRESS_TO_SEND = "بقيت ضغطة واحدة: اضغط «أرسل الطلب إلى البائع» في بطاقة الطلب أعلاه. لا أرسله من الكلام حتى لا يُرسل بالخطأ.";
+
 export type CardAnswer = { kind: "YES" } | { kind: "NO" } | { kind: "QUANTITY"; quantity: number };
 /** A short answer to the order card that is the conversation's last reply. */
 export function cardAnswer(message: string): CardAnswer | undefined {
@@ -40,10 +43,10 @@ export function cardAnswer(message: string): CardAnswer | undefined {
   return quantity && words.split(" ").length <= 5 ? { kind: "QUANTITY", quantity } : undefined;
 }
 
-/** The listing of the order card when it is the last reply of this conversation. */
+/** The listing of the order card when it is the last reply, or the one before a short «press the button» reply. */
 export async function openOrderCard(conversationId: string): Promise<string | undefined> {
-  const [last] = await db.select({ payload: aiUiBlocks.payload }).from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conversationId)).orderBy(desc(aiUiBlocks.createdAt)).limit(1);
-  const payload = last?.payload as { surface?: string; resourceId?: string; resultSetId?: string } | undefined;
+  const last = await db.select({ payload: aiUiBlocks.payload, said: messages.body }).from(aiUiBlocks).leftJoin(messages, eq(messages.id, aiUiBlocks.messageId)).where(eq(aiUiBlocks.conversationId, conversationId)).orderBy(desc(aiUiBlocks.createdAt)).limit(2);
+  const payload = (last[0]?.said === PRESS_TO_SEND ? last[1] : last[0])?.payload as { surface?: string; resultSetId?: string } | undefined;
   if (payload?.surface !== "CHECKOUT" || !payload.resultSetId) return undefined;
   // What the card stands for is read from the server's own row, not from the shown block.
   const [set] = await db.select({ query: aiResultSets.query }).from(aiResultSets).where(and(eq(aiResultSets.id, payload.resultSetId), eq(aiResultSets.conversationId, conversationId)));
