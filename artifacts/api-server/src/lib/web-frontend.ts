@@ -84,9 +84,15 @@ export function createWebFrontend(directory: string): Router {
     const page = publicPage(req.path);
     res.setHeader("Cache-Control", "no-cache");
     if (!page) return res.sendFile(shell);
+    const canonicalUrl = `https://${CANONICAL_HOST}${req.path === "/" ? "/" : req.path}`;
+    const seoTags = [
+      `<link rel="canonical" href="${escapeHtml(canonicalUrl)}" />`,
+      `<meta property="og:url" content="${escapeHtml(canonicalUrl)}" />`,
+    ].join("\n    ");
     res.type("html").send(
       shellHtml
         .replace(/<title>[^<]*<\/title>/u, `<title>${escapeHtml(page.title)}</title>`)
+        .replace("</head>", `    ${seoTags}\n  </head>`)
         .replace('<div id="root"></div>', `<div id="root">${page.body}</div>`),
     );
   });
