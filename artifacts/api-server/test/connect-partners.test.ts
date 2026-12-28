@@ -4047,21 +4047,29 @@ await test("easy link: a pasted store is in the search at once, unverified; reje
     assert.match(early.body, /لم أجد الرمز/u);
 
     // Taken out by its owner only, then shown again.
-    assert.match((await buyerSay(`أخفِ متجري ${hostname}`)).body, /غير ظاهر/u);
+    assert.match((await buyerSay(`أخفِ متجري ${hostname}`)).body, /ليس مربوطًا من حسابك/u);
     assert.ok(await find(), "a stranger cannot take it out");
     assert.match((await ownerSay(`أخفِ متجري ${hostname}`)).body, /أوقفت ظهور/u);
     assert.equal(await find(), undefined);
     await ownerSay(`اربط متجري https://${hostname}/shop`);
     assert.ok(await find());
 
+    // Two accounts, one page: each takes out its own, and the words say when it is still shown.
+    await buyerSay(`اربط متجري https://${hostname}/shop`);
+    assert.match((await ownerSay(`أخفِ متجري ${hostname}`)).body, /من حسابك، لكنه ما زال يظهر/u);
+    await ownerSay(`اربط متجري https://${hostname}/shop`);
+    const mine = async () => (await pool.query("select id, status, snapshot_digest, review_reason from connect_public_catalogs where hostname=$1 and owner_user_id=$2", [hostname, owner.id])).rows[0];
+
     // Rejected by the admin: out at once, and a changed page or a second link does not bring it back.
-    const now = await row();
+    const now = await mine();
     assert.equal((await call(`/admin/connect/public-catalogs/${now.id}/review`, admin, { decision: "REJECT", expectedDigest: now.snapshot_digest })).response.status, 200);
     assert.equal(await find(), undefined);
     price = "25.000";
     const again = await ownerSay(`اربط متجري https://${hostname}/shop`);
     assert.doesNotMatch(again.body, /ظاهرة الآن/u);
-    assert.equal((await row()).review_reason, "WAS_REJECTED");
+    assert.equal((await mine()).review_reason, "WAS_REJECTED");
+    await pool.query("delete from connect_public_catalogs where hostname=$1 and owner_user_id=$2", [hostname, other.id]);
+    assert.doesNotMatch((await buyerSay(`اربط متجري https://${hostname}/shop`)).body, /ظاهرة الآن/u, "not through another account either");
     await ownerSay(`اربط متجري https://${hostname}/shop`);
     assert.equal(await find(), undefined);
     assert.match((await ownerSay(`أخفِ متجري ${hostname}`)).body, /غير ظاهر/u, "taking it out cannot erase the rejection");
