@@ -163,6 +163,7 @@ test("ARO-05 quick promote: «روّج منتجي» proposes one product with it
     assert.equal(second.commerce.review?.listing?.id, older, second.body);
     assert.deepEqual(second.commerce.quickPromote, { chosen: false });
     assert.equal((await turn("غيّر")).commerce.view, "PROMOTION_TYPE_OPTIONS");
+    assert.match((await turn("منتج آخر")).body, /أي إعلان تريد ترويجه|غسالة/u, "from the options too, never a search");
     // Another wording of the same request opens the same offer, not a spot nobody asked for.
     const worded = await (await conversation(seller))(`بدي اعمل دعاية ل${"مكنسة"} ${run}`);
     assert.equal(worded.commerce.review?.listing?.id, older, worded.body);

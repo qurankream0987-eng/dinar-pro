@@ -72,6 +72,7 @@ export async function directOrderRequestTurn(input: { conversationId: string; ma
     const listingId = answer && (await openOrderCard(input.conversationId));
     if (!answer || !listingId) return null;
     if (answer.kind === "QUANTITY") return directOrderTurn({ ...input, actorId: input.actorId, listingId, quantity: answer.quantity });
+    if (answer.kind === "YES" && (await openDirectOrder(input.actorId, listingId))) return say("طلبك لهذا المنتج مرسل من قبل، وحالته في البطاقة أعلاه. لطلب آخر منه اضغط «أريد طلبًا آخر من هذا المنتج».");
     return say(answer.kind === "YES" ? PRESS_TO_SEND : "حسنًا، لم أرسل أي طلب.");
   }
   if (!buys) return null;
