@@ -25,6 +25,7 @@ import { startRenewalReminderSweep } from "./lib/subscription-reminders";
 import { sweepBirdRewardContacts } from "./lib/ads/jassim-bird";
 import { startConnectCatalogRefresh } from "./connect/catalog-refresh";
 import { ensureDemoMarket } from "./lib/demo-market";
+import { closeTrialAccounts } from "./lib/trial-accounts";
 import { sweepDealThreads } from "./lib/deal-thread";
 import { sweepDealReminders } from "./lib/deal-reminders";
 import { sweepPlanAdvisorState } from "./lib/plan-advisor";
@@ -168,6 +169,8 @@ let stopSearchIndexMaintenance: (() => void) | undefined;
 let stopNotificationEmailWorker: (() => void) | undefined;
 // Acceptance only: demo products with every kind of ad, after the ad prices exist (lib/demo-market.ts).
 void reportPaymentReadiness().then(() => ensureDemoMarket());
+// Acceptance only: trial accounts of an earlier test are closed (lib/trial-accounts.ts).
+void closeTrialAccounts();
 const server = app.listen(port, (err) => {
   if (err) {
     logger.error({ err }, "Error listening on port");

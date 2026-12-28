@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { db, users } from "@workspace/db";
 import { addDemoMarket, removeDemoMarket } from "../lib/demo-market";
 import { configuredAppOrigin } from "../lib/subscription-checkout";
-import { removeTrialAccounts, trialEntryUntil, trialSignInLinks } from "../lib/trial-accounts";
+import { removeTrialAccounts, trialSignInLinks } from "../lib/trial-accounts";
 import { sandboxPaymentsEnabled } from "../lib/sandbox-payments";
 import { normalizeSearch } from "./search-context";
 import type { ToolResult } from "./tool-registry";
@@ -29,21 +29,15 @@ const advice = (tool: string, prompt: string) => ({
 
 const ownerAccount = (actorId: string) => (process.env.OWNER_IDS ?? "").split(",").map((id) => id.trim()).filter(Boolean).includes(actorId);
 
-async function trialLinks(until?: Date) {
+async function trialLinks() {
   const origin = configuredAppOrigin();
   if (!origin) return advice("trialAccounts", "عنوان الموقع (APP_ORIGIN) غير مضبوط على هذا الخادم، فلا أستطيع إنشاء روابط الدخول.");
-  const links = await trialSignInLinks(origin, new Date(), process.env, until);
+  const links = await trialSignInLinks(origin);
   return advice("trialAccounts", [
     "حسابات التجربة جاهزة. انسخ كل رابط وافتحه في نافذة خاصة أو متصفح آخر، حتى يبقى حسابك مفتوحًا هنا. كل رابط يعمل ساعة، ولو سجّلت الخروج:",
     ...links.map((link) => `- [ادخل كـ${link.role}](${link.url})`),
     "من حساب المشتري ابحث عن «طاولة يوصلها البائع» واطلبها، ثم اقبلها من حساب البائع واختر السائق.",
   ].join("\n"));
-}
-
-/** A live test's open window (lib/trial-accounts.ts): links only, and only for a visitor: no signed-in account, trial ones included. */
-export async function trialEntryTurn(message: string) {
-  const until = trialAccountsIntent(message) === "LINKS" ? trialEntryUntil() : undefined;
-  return until ? trialLinks(until) : null;
 }
 
 export async function executeDemoMarketTurn(input: { actorId?: string; message: string }) {
