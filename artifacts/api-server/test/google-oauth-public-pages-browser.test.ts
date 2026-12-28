@@ -128,4 +128,18 @@ test("SEO robots.txt and sitemap.xml: only the canonical host is indexable, and 
     assert.equal(blocked.text, "User-agent: *\nDisallow: /\n", host);
     assert.equal((await as("/sitemap.xml", host)).status, 404, host);
   }
+  const home = await as("/", "jassimai.com");
+  assert.equal(home.status, 200);
+  assert.ok(home.text.includes('<link rel="canonical" href="https://jassimai.com/" />'));
+  assert.ok(home.text.includes('<meta property="og:url" content="https://jassimai.com/" />'));
+  assert.ok(home.text.includes('<meta property="og:site_name" content="JassimAI" />'));
+  assert.ok(home.text.includes('<meta property="og:image" content="https://jassimai.com/brand/jassimai-mark.png" />'));
+  assert.ok(home.text.includes('<meta name="twitter:image" content="https://jassimai.com/brand/jassimai-mark.png" />'));
+  assert.ok(home.text.includes('<script type="application/ld+json">'));
+  assert.ok(home.text.includes('"@type":"WebSite"'));
+  const privacy = await as("/privacy", "jassimai.com");
+  assert.equal(privacy.status, 200);
+  assert.ok(privacy.text.includes('<link rel="canonical" href="https://jassimai.com/privacy" />'));
+  assert.ok(privacy.text.includes('<meta property="og:url" content="https://jassimai.com/privacy" />'));
+  assert.ok(!privacy.text.includes('<script type="application/ld+json">'));
 });

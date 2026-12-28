@@ -93,9 +93,43 @@ export function createWebFrontend(directory: string, sharePage?: (kind: "listing
     const page = publicPage(req.path);
     res.setHeader("Cache-Control", "no-cache");
     if (!page) return res.sendFile(shell);
+    const canonicalUrl = `https://${CANONICAL_HOST}${req.path === "/" ? "/" : req.path}`;
+    const imageUrl = `https://${CANONICAL_HOST}/brand/jassimai-mark.png`;
+    const seoTags = [
+      `<link rel="canonical" href="${escapeHtml(canonicalUrl)}" />`,
+      `<meta property="og:url" content="${escapeHtml(canonicalUrl)}" />`,
+      `<meta property="og:site_name" content="JassimAI" />`,
+      `<meta property="og:image" content="${escapeHtml(imageUrl)}" />`,
+      `<meta property="og:image:width" content="512" />`,
+      `<meta property="og:image:height" content="512" />`,
+      `<meta name="twitter:image" content="${escapeHtml(imageUrl)}" />`,
+    ];
+    if (req.path === "/") {
+      const jsonLd = JSON.stringify({
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            name: "JassimAI",
+            alternateName: "جاسم",
+            url: `https://${CANONICAL_HOST}/`,
+            logo: imageUrl,
+          },
+          {
+            "@type": "WebSite",
+            name: "JassimAI — جاسم، مساعدك الذكي",
+            alternateName: "جاسم",
+            url: `https://${CANONICAL_HOST}/`,
+            inLanguage: "ar",
+          },
+        ],
+      });
+      seoTags.push(`<script type="application/ld+json">${jsonLd}</script>`);
+    }
     res.type("html").send(
       shellHtml
         .replace(/<title>[^<]*<\/title>/u, `<title>${escapeHtml(page.title)}</title>`)
+        .replace("</head>", `    ${seoTags.join("\n    ")}\n  </head>`)
         .replace('<div id="root"></div>', `<div id="root">${page.body}</div>`),
     );
   });
