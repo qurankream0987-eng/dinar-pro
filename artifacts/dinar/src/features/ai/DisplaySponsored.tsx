@@ -4,6 +4,7 @@ import { commerceV2Ui } from "@/lib/commerce-mode";
 import { Link } from "wouter";
 import { ChevronLeft, ChevronRight, Crown, MapPin, ShoppingCart, Store, Tag } from "lucide-react";
 import { SmartImage } from "@/ui/Media";
+import { rememberVisitorAd, sendAdClick } from "@/lib/visitor-ad";
 import { reportAdSeen, useAdSeen } from "./ad-seen";
 import "./DisplaySponsored.css";
 
@@ -78,7 +79,9 @@ function usePlacement(slot: Slot, conversationId?: string, refreshKey?: string, 
 /** A click on a paid card is recorded by the server (never who clicked, only a keyed count). */
 function recordClick(slot: Slot, card: Card) {
   if (!card.promotionId) return;
-  void fetch("/api/ads/placements/engagement", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slot, promotionId: card.promotionId, kind: card.kind ?? "LISTING" }), keepalive: true }).catch(() => undefined);
+  const click = { slot, promotionId: card.promotionId, kind: card.kind ?? "LISTING" } as const;
+  void sendAdClick(click);
+  rememberVisitorAd(click);
 }
 
 /** Commerce v2: at most 3 slides; a touch pauses rotation, which resumes after 10 s without touch. */

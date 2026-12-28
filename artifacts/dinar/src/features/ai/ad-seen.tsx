@@ -55,6 +55,11 @@ export const reportAdSeen = (slot: string, card: { promotionId?: string; kind?: 
 /** A paid result or suggestion in the conversation, named only by the server's own signed token. */
 export const reportPaidResultSeen = (token: string) => send("/api/commercial/attribution", { token, event: "IMPRESSION" });
 
+/** A paid result was opened, or its buy button pressed: the click its order is traced to. */
+export const reportPaidResultOpened = (listing: { isSponsored?: boolean; sponsoredToken?: string }) => {
+  if (listing.isSponsored && listing.sponsoredToken) send("/api/commercial/attribution", { token: listing.sponsoredToken, event: "DETAIL_OPENED" });
+};
+
 /** Lies over a paid result, without taking space or touches, and counts it once it has been seen. */
 export function PaidResultSeen({ id, token }: { id: string; token: string }) {
   const seen = useAdSeen(id, () => reportPaidResultSeen(token));

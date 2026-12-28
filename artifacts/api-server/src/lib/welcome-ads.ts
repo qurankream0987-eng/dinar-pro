@@ -492,18 +492,20 @@ export async function displayPlacementEngagement(input: {
   viewerId?: string;
   /** The click's own facts, hashed before storage; used only to decide whether it qualifies. */
   click?: { ip?: string | null; userAgent?: string | null };
+  /** Not a new click: the visitor who clicked this ad has now signed in, so an order can be traced to it. */
+  resumed?: boolean;
 }) {
   if (input.kind === "STORE") {
     const { storeEngagement } = await import("./promotion-campaigns");
-    return storeEngagement(input.promotionId, input.viewerId, { marketId: input.market.id, placement: input.placement }, input.click);
+    return storeEngagement(input.promotionId, input.viewerId, { marketId: input.market.id, placement: input.placement }, input.click, input.resumed);
   }
   const campaign = await displayedCampaign(input);
   const path = `/listings/${encodeURIComponent(campaign.listingId)}`;
   if (input.viewerId && campaign.sellerId === input.viewerId) return { path };
   // Every click is recorded with its facts and a verdict first. A rejected click is stored, not
   // counted, and never charged: only qualified clicks enter attribution and campaign totals.
-  const { recordAdClick } = await import("./ads/ad-click-store");
-  const verdict = await recordAdClick({
+  const { recordAdClick, visitorClicked } = await import("./ads/ad-click-store");
+  const verdict = input.resumed ? { qualified: await visitorClicked(campaign.id, input.click) } : await recordAdClick({
     campaignId: campaign.campaignId ?? campaign.id,
     promotionId: campaign.id,
     listingId: campaign.listingId,

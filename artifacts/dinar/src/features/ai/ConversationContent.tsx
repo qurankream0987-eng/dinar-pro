@@ -152,7 +152,7 @@ import { useCart } from "@/cart/CartContext";
 import { offerDirectPurchase, offerRepresentation, placeOf, stockOf } from "@/lib/marketplace";
 import { MarketChip } from "@/features/MarketSelector";
 import { ActionReceiptList } from "./ActionReceipts";
-import { PaidResultSeen } from "./ad-seen";
+import { PaidResultSeen, reportPaidResultOpened } from "./ad-seen";
 
 const CheckoutSurface = lazy(() => import("@/pages/Checkout"));
 const PoliciesSurface = lazy(() =>
@@ -1443,7 +1443,7 @@ function ResultBlock({
                 conversational
                 offer={listing}
                 eager={activeResults && index < 2}
-                onOpen={() => setSelected(listing.id)}
+                onOpen={() => { reportPaidResultOpened(listing); setSelected(listing.id); }}
               />
               {showSellerOfferBadge && universalCard.pricing && (
                 <div
@@ -1464,9 +1464,10 @@ function ResultBlock({
                 <Button
                   className="min-w-0"
                   variant="secondary"
-                  onClick={() =>
-                    setSelected(selected === listing.id ? undefined : listing.id)
-                  }
+                  onClick={() => {
+                    if (selected !== listing.id) reportPaidResultOpened(listing);
+                    setSelected(selected === listing.id ? undefined : listing.id);
+                  }}
                   data-opens-details
                   data-testid={`button-open-result-${listing.id}`}
                 >
@@ -1499,7 +1500,7 @@ function ResultBlock({
                   <Button
                     className="min-w-0"
                     variant="gold"
-                    onClick={() => onSend(`${ordersHere ? "اشتري العرض" : "تواصل مع بائع العرض"} ${resultIndex + 1}`)}
+                    onClick={() => { reportPaidResultOpened(listing); onSend(`${ordersHere ? "اشتري العرض" : "تواصل مع بائع العرض"} ${resultIndex + 1}`); }}
                     data-testid={`button-contact-seller-${listing.id}`}
                     aria-label={ordersHere ? `شراء ${listing.title}` : `${buyLabel}: ${listing.title}، تواصل مع البائع`}
                     title={ordersHere ? "اطلبه من البائع" : "الشراء مباشرة من البائع"}
@@ -1513,7 +1514,7 @@ function ResultBlock({
                   <Button
                     className="min-w-0"
                     variant="gold"
-                    onClick={() => (!ordersHere ? setSelected(listing.id) : user ? setOrdering({ id: listing.id, ref: crypto.randomUUID() }) : requestListing({ action: "BUY", listingId: listing.id, title: listing.title }))}
+                    onClick={() => { reportPaidResultOpened(listing); return !ordersHere ? setSelected(listing.id) : user ? setOrdering({ id: listing.id, ref: crypto.randomUUID() }) : requestListing({ action: "BUY", listingId: listing.id, title: listing.title }); }}
                     data-testid={`button-contact-seller-${listing.id}`}
                     aria-label={ordersHere ? `شراء ${listing.title}` : `${buyLabel}: ${listing.title}، تواصل مع البائع`}
                   >

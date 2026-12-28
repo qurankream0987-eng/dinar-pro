@@ -220,6 +220,8 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   { tag: "0136_sales_agent", sha256: "3cf7d405a7f089e4d7fcf42e87abffdf1ef8205f0fc70fa472eec94f2eecf5d0" },
   // 0137 (2026-12-26, store package): two more products in the account_extra_purchases check.
   { tag: "0137_sales_store_package", sha256: "16dbdaa5ead1c39d2a714e140893f715dccf083d926567c24062653f71d4eabe" },
+  // 0138 (2026-12-28, orders from store ads): one nullable column and two more event types; additive.
+  { tag: "0138_store_ad_orders", sha256: "c300f62c97abc7588371261ea3533a1c3efca85155206b0e3ab1c2dcfe55a775" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;
