@@ -1225,6 +1225,23 @@ export function BirdPromoteButton({ title, onSend }: { title: string; onSend?: S
   );
 }
 
+const EXPLAINS_PROMOTING = /روّ?ج|ترويج/u;
+const NAMES_BIRD = /جاسم\s+(?:ال)?طا[ئيء]ر|بالطا[ئيء]ر/u;
+/** The bird's own cards that already carry the way to promote. */
+const HAS_ITS_BUTTONS = new Set(["MERCHANT", "PICK_LISTING", "MERCHANT_LIST", "HUB", "PLAY"]);
+
+/** Under any reply that explains promoting with the bird: one tap starts it, in this conversation. */
+export function BirdReplyButton({ body, cards, onSend }: { body: string; cards: (string | undefined)[]; onSend?: Send }) {
+  const { birdOnRequest } = useAccount();
+  if (!birdOnRequest || !onSend || !NAMES_BIRD.test(body) || !EXPLAINS_PROMOTING.test(body) || cards.some((kind) => kind && HAS_ITS_BUTTONS.has(kind))) return null;
+  return (
+    <button type="button" className="jb-call" onClick={() => onSend("روّج لي بالطائر")} aria-label="روّج منتجي بجاسم الطائر" data-testid="jassim-bird-reply-button">
+      <JassimFalcon size={24} still />
+      جاسم الطائر
+    </button>
+  );
+}
+
 export function BirdSurface({ card, onSend }: { card: BirdCardPayload; onSend?: Send }) {
   switch (card.kind) {
     case "MERCHANT":

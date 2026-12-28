@@ -227,3 +227,13 @@
 .jb-contact-consent input { margin-top: 0.2rem; min-width: 18px; min-height: 18px; }
 .jb-contacts { margin-top: 0.75rem; }
 .jb-staff-campaign + .jb-staff-campaign { margin-top: 0.75rem; }
+
+/* The button under a reply that explains promoting with the bird: blue by day, gold by night. */
+.jb-call {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 10px; padding: 11px 18px;
+  border: 1px solid #0b4fb3; border-radius: 999px; background: linear-gradient(135deg, #1c74e8, #0d55c0); color: #fff;
+  font-weight: 700; font-size: 15px; box-shadow: 0 8px 18px -12px rgb(13 85 192 / 0.8); cursor: pointer;
+}
+.dark .jb-call { border-color: #ffe09a; background: linear-gradient(135deg, #ffd977, #dca22c); color: #14274a; box-shadow: 0 8px 18px -12px rgb(242 184 75 / 0.7); }
+.jb-call:hover { filter: brightness(1.06); }
+.jb-call:focus-visible { outline: 3px solid hsl(var(--ring)); outline-offset: 2px; }

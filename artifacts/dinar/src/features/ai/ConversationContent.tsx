@@ -33,6 +33,7 @@ import {
   type Listing,
 } from "@workspace/api-client-react";
 import { isMarketAvailable, useAccount } from "@/account/Account";
+import { BirdReplyButton } from "./JassimBird";
 import { cn } from "@/lib/utils";
 import { friendlyError } from "@/lib/errors";
 import { Button, buttonClass } from "@/ui/Button";
@@ -1876,6 +1877,13 @@ const MessageTurn = memo(function MessageTurn({
             );
           })}
         {cardsFirst && words}
+        {assistant && !message.id.startsWith("local-") && message.body && (
+          <BirdReplyButton
+            body={message.body}
+            cards={(message.blocks ?? []).map((block) => (block.payload as { promotion?: { jassimBird?: { kind?: string } } } | undefined)?.promotion?.jassimBird?.kind)}
+            onSend={onSend && !busy ? (text) => onSend(text) : undefined}
+          />
+        )}
         {assistant && !message.id.startsWith("local-") && message.blocks?.some((block) => block.type === "LISTING_RESULTS" && (block.payload.resourceIds?.length ?? 0) > 0) && (
           <BlockBoundary>
             <Suspense fallback={<SurfaceLoading />}>
