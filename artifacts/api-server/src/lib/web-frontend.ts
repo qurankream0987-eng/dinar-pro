@@ -2,13 +2,16 @@ import express, { type Router } from "express";
 import { existsSync, readFileSync } from "node:fs";
 import { currentPolicy, withPolicyContact } from "./policies";
 import path from "node:path";
+import type { SharePage } from "./share-pages";
+import { GUEST_MARKET_COOKIE, guestDefaultMarket } from "./markets";
+import { logger } from "./logger";
 
 /**
  * Serves the built web app (artifacts/dinar/dist/public) from the API's own origin, so the
  * relative /api calls, the Origin check on writes and the SameSite=Lax session cookie all
  * see one origin. Enabled only when DINAR_WEB_DIST names that directory; mounted after /api.
  */
-export function createWebFrontend(directory: string): Router {
+export function createWebFrontend(directory: string, sharePage?: (kind: "listings" | "business", id: string) => Promise<SharePage | undefined>): Router {
   const root = path.resolve(directory);
   const shell = path.join(root, "index.html");
   if (!existsSync(shell))
@@ -90,6 +93,26 @@ export function createWebFrontend(directory: string): Router {
         .replace('<div id="root"></div>', `<div id="root">${page.body}</div>`),
     );
   });
+  // The public page of one product or store. The app draws it; the title, the description and the photo
+  // are written into the page itself, because the chat apps that show a shared link run no JavaScript.
+  if (sharePage)
+    router.get(["/listings/:id", "/business/:id"], async (req, res) => {
+      const kind = req.path.startsWith("/listings/") ? "listings" : "business";
+      res.setHeader("Cache-Control", "no-cache");
+      const id = String(req.params.id);
+      let page: SharePage | undefined;
+      try {
+        page = PUBLIC_ID.test(id) ? await sharePage(kind, id) : undefined;
+      } catch (error) {
+        // The app still opens and reports the problem itself; the link is not declared missing.
+        logger.error({ err: error }, "share page unavailable");
+        return res.sendFile(shell);
+      }
+      // A first visit through a link opens in the item's own market; a market the visitor chose is kept.
+      if (page && !req.cookies?.[GUEST_MARKET_COOKIE] && page.marketId !== guestDefaultMarket())
+        res.cookie(GUEST_MARKET_COOKIE, page.marketId, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 30 * 86_400_000 });
+      return res.status(page ? 200 : 404).type("html").send(sharedShell(shellHtml, page, req.path));
+    });
   // Client-side routes: extension-less GET/HEAD paths get the SPA shell; a missing file
   // (anything with an extension) stays a 404 instead of masquerading as the app.
   router.get(/^\/(?!api(?:\/|$))[^.]*$/, (_req, res) => {
@@ -101,6 +124,37 @@ export function createWebFrontend(directory: string): Router {
 
 /** The public production hostname; anything else (staging, *.up.railway.app) is not indexed. */
 const CANONICAL_HOST = (process.env.PUBLIC_CANONICAL_HOST ?? "jassimai.com").trim().toLowerCase();
+
+const PUBLIC_ID = /^[A-Za-z0-9_-]{1,80}$/u;
+/** Where shared links and their photos live: the configured origin, never the request's own Host header. */
+const publicOrigin = () => (process.env.APP_ORIGIN ?? `https://${CANONICAL_HOST}`).replace(/\/$/u, "");
+
+/** The app's page with one item's own title, description and photo; `undefined` is the missing-item page. */
+export function sharedShell(shellHtml: string, page: SharePage | undefined, pathname: string): string {
+  const title = page ? `${page.title} — JassimAI` : "هذا الرابط غير متاح — JassimAI";
+  const description = page?.description || "قد يكون العرض أُزيل أو توقف نشره في جاسم.";
+  const tag = (kind: "name" | "property", key: string, value: string) => `<meta ${kind}="${key}" content="${escapeHtml(value)}" />`;
+  const head = [
+    `<title>${escapeHtml(title)}</title>`,
+    tag("name", "description", description),
+    // Not in search engines yet: products and stores still run on test data.
+    tag("name", "robots", "noindex"),
+    tag("property", "og:type", "website"),
+    tag("property", "og:site_name", "JassimAI"),
+    tag("property", "og:locale", "ar_AR"),
+    tag("property", "og:title", title),
+    tag("property", "og:description", description),
+    tag("property", "og:url", `${publicOrigin()}${pathname}`),
+    ...(page?.imagePath ? [tag("property", "og:image", `${publicOrigin()}${page.imagePath}`), tag("property", "og:image:alt", page.title)] : []),
+    tag("name", "twitter:card", page?.imagePath ? "summary_large_image" : "summary"),
+  ].join("\n    ");
+  const body = `<main dir="rtl" lang="ar"><h1>${escapeHtml(page?.title ?? "هذا الرابط غير متاح")}</h1><p>${escapeHtml(description)}</p><p><a href="/">الصفحة الرئيسية</a></p></main>`;
+  return shellHtml
+    .replace(/<title>[^<]*<\/title>\s*/u, "")
+    .replace(/<meta (?:name="(?:description|robots|twitter:[a-z]+)"|property="og:[a-z:_]+")[^>]*>\s*/gu, "")
+    .replace("</head>", () => `${head}\n  </head>`)
+    .replace('<div id="root"></div>', () => `<div id="root">${body}</div>`);
+}
 
 const escapeHtml = (value: string) =>
   value.replace(/[&<>"']/gu, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);

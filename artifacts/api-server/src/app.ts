@@ -17,6 +17,7 @@ import { createDevelopmentListingPhotoSuggestionProvider } from "./ai/groq-listi
 import { createSlotListingPhotoSuggestionProvider } from "./ai/quick-sell";
 import { ListingImagePolicyReviewError } from "./ai/listing-image-policy-review";
 import { createWebFrontend } from "./lib/web-frontend";
+import { sharePage } from "./lib/share-pages";
 import { googleClientId } from "./lib/google-identity";
 import { uploadBucketUrl } from "./lib/s3ObjectStorage";
 import { UPLOAD_RELAY_PATH, UPLOAD_RELAY_TYPES } from "./lib/upload-relay";
@@ -335,7 +336,7 @@ app.use("/api", sessionMiddleware, router);
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "Not found" });
 });
-if (process.env.DINAR_WEB_DIST) app.use(createWebFrontend(process.env.DINAR_WEB_DIST));
+if (process.env.DINAR_WEB_DIST) app.use(createWebFrontend(process.env.DINAR_WEB_DIST, sharePage));
 /** The single API error boundary; exported so its reporting can be exercised in isolation. */
 export function apiErrorHandler(error: any, req: any, res: any, _next: any) {
   const imageReviewError =

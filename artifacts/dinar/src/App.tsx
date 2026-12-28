@@ -119,7 +119,10 @@ const CHAT_ONLY_ACCOUNT_ROUTES = new Set([
 const isPolicyRoute = (location: string) =>
   location === "/privacy" || location === "/terms" || location === "/policies" || location.startsWith("/policies/");
 // D3-A: a business's public storefront is a DINAR-hosted page, reachable from the conversation.
-const isBusinessRoute = (location: string) => /^\/business\/[A-Za-z0-9_-]{1,64}$/u.test(location) || /^\/connect\/manual\/[A-Za-z0-9_-]{43}$/u.test(location);
+// A product has its own public page too: it is what a shared link opens.
+const isPublicPage = (location: string) => /^\/(?:business|listings)\/[A-Za-z0-9_-]{1,80}$/u.test(location) || /^\/connect\/manual\/[A-Za-z0-9_-]{43}$/u.test(location);
+// A seller's "edit" link opens their listings in the conversation, where editing happens.
+const isListingEdit = (location: string) => /^\/seller\/offers\/[A-Za-z0-9_-]{1,80}\/edit$/u.test(location);
 function PageFallback() {
   return (
     <div
@@ -138,7 +141,8 @@ const guard = (node: ReactNode) => <Protected>{node}</Protected>;
 
 function Routes() {
   const [location, setLocation] = useLocation();
-  const searchQuery = new URLSearchParams(window.location.search).get("q")?.trim() ?? "";
+  const searchParams = new URLSearchParams(window.location.search);
+  const searchQuery = (searchParams.get("q") ?? searchParams.get("category") ?? "").trim();
   useEffect(() => {
     if (
       CHAT_ONLY_MODE &&
@@ -150,7 +154,8 @@ function Routes() {
       !CHAT_ONLY_SELLER_ROUTES.has(location) &&
       !CHAT_ONLY_ACCOUNT_ROUTES.has(location) &&
       !isPolicyRoute(location) &&
-      !isBusinessRoute(location)
+      !isPublicPage(location) &&
+      !isListingEdit(location)
     ) {
       setLocation("/", { replace: true });
     }
@@ -166,6 +171,7 @@ function Routes() {
       {SmartStorePreview && <Route path="/dev/smart-store"><SmartStorePreview /></Route>}
       <Route path="/cart"><Redirect replace to="/ai?openSurface=cart" /></Route>
       <Route path="/seller/offers"><Redirect to="/ai?openSurface=listings" /></Route>
+      <Route path="/seller/offers/:id/edit"><Redirect to="/ai?openSurface=listings" /></Route>
       <Route path="/seller/dues"><Redirect to="/ai?openSurface=dues" /></Route>
       <Route path="/seller"><Redirect to="/ai?sell=1" /></Route>
       <Route path="/discover"><Redirect to={`/ai?ask=${encodeURIComponent("ابحث عن ")}`} /></Route>
@@ -193,6 +199,7 @@ function Routes() {
       <Route path="/seller/payouts">{guard(<PayoutsPage />)}</Route>
       <Route path="/policies" component={PoliciesIndexPage} />
       <Route path="/policies/:key" component={PolicyPage} />
+      <Route path="/listings/:id"><OfferDetails /></Route>
       <Route path="/business/:id" component={PublicBusinessPage} />
       <Route path="/connect/manual/:token" component={ConnectManualLinkPage} />
       <Route component={AiPage} />

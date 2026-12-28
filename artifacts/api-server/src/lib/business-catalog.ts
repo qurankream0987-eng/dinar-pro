@@ -6,7 +6,7 @@
  * `changeOwnedListingStatus` and `archiveOwnedListing`. This module only adds the business
  * scope, capability rechecks, association and audit — it never writes listings itself.
  */
-import { and, count, desc, eq, gte, inArray, ne, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, ne, or, sql } from "drizzle-orm";
 import type { z } from "zod";
 import type { UpdateListingBody } from "@workspace/api-zod";
 import {
@@ -92,7 +92,7 @@ export async function businessListings(business: BusinessProfile, marketId: stri
 }
 
 /** The listing ids a storefront may show: published listings of one business in one market. */
-export async function businessPublicListingIds(business: BusinessProfile, marketId: string) {
+export async function businessPublicListingIds(business: Pick<BusinessProfile, "d2BusinessId">, marketId: string) {
   const rows = await businessListingRows(business.d2BusinessId, marketId);
   return rows.filter((row) => row.offer.status === "PUBLISHED").map((row) => row.offer.id);
 }
@@ -536,4 +536,36 @@ export async function publicBusiness(businessId: string, marketId: string) {
   const [card] = await db.select({ categoryKey: businessProfiles.categoryKey, contact: businessProfiles.contact, photos: businessProfiles.photos }).from(businessProfiles).where(eq(businessProfiles.id, row.d2BusinessId)).limit(1);
   if (!card || publicationRequirements(card).length) return undefined;
   return businessWithD2Identity(row);
+}
+
+export type PublicStore = Pick<BusinessProfile, "id" | "d2BusinessId" | "displayName" | "description" | "businessType" | "operatingMode" | "profile">;
+
+/**
+ * The store a public address names. The conversation's own profile has one id and the verified business
+ * another; a store ad links to the second, so both open the same page. A verified, published business
+ * that never set up a conversation profile has a page too. Everything else is not found.
+ */
+export async function publicStore(id: string, marketId: string): Promise<PublicStore | undefined> {
+  const [operating] = await db
+    .select({ id: businessOperatingProfiles.id })
+    .from(businessOperatingProfiles)
+    .where(and(eq(businessOperatingProfiles.marketId, marketId), or(eq(businessOperatingProfiles.id, id), eq(businessOperatingProfiles.d2BusinessId, id))))
+    .limit(1);
+  if (operating) return publicBusiness(operating.id, marketId);
+  const [row] = await db
+    .select({ business: businessProfiles })
+    .from(businessProfiles)
+    .innerJoin(users, eq(users.id, businessProfiles.ownerUserId))
+    .where(and(eq(businessProfiles.id, id), eq(businessProfiles.marketId, marketId), eq(businessProfiles.publicationStatus, "PUBLISHED"), eq(businessProfiles.verificationStatus, "VERIFIED"), eq(users.status, "ACTIVE")))
+    .limit(1);
+  if (!row || publicationRequirements(row.business).length) return undefined;
+  return { id: row.business.id, d2BusinessId: row.business.id, displayName: row.business.displayName, description: row.business.description, businessType: "OTHER", operatingMode: "INTERNAL_DINAR", profile: {} };
+}
+
+/** The market of the store an address names, whichever of its two ids is used. */
+export async function storeMarketId(id: string): Promise<string | undefined> {
+  const [operating] = await db.select({ marketId: businessOperatingProfiles.marketId }).from(businessOperatingProfiles).where(or(eq(businessOperatingProfiles.id, id), eq(businessOperatingProfiles.d2BusinessId, id))).limit(1);
+  if (operating) return operating.marketId;
+  const [business] = await db.select({ marketId: businessProfiles.marketId }).from(businessProfiles).where(eq(businessProfiles.id, id)).limit(1);
+  return business?.marketId;
 }
