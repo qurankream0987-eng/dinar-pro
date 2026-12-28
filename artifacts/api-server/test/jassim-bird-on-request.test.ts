@@ -17,7 +17,7 @@ import { marketFor } from "../src/lib/markets";
 import { birdExposures, birdParticipations } from "@workspace/db";
 import { approveBirdCampaign, createBirdDraft, updateBirdCampaign } from "../src/lib/ads/jassim-bird";
 import { birdIntent } from "../src/ai/bird-phrases";
-import { isGuestJassimBirdMessage, normalizeBirdText, readsAsAnswer } from "../src/ai/jassim-bird-turn";
+import { isGuestJassimBirdMessage, normalizeBirdText } from "../src/ai/jassim-bird-turn";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
 process.env.DINAR_JASSIM_ADS = "true";
@@ -248,11 +248,6 @@ test("BR-05 many ways to call the bird, and a pet bird or a gift is none of them
     for (const said of sentences) assert.equal(birdIntent(normalizeBirdText(said)) ?? "NONE", intent, said);
 });
 
-test("BR-09 an open round takes an answer, never a request or a question said to Jassim", () => {
-  for (const said of ["أزرق", "الأزرق", "لونها أزرق", "في عمان", "خمس", "اثنين وعشرين", "ساعة ذكية سوداء"]) assert.equal(readsAsAnswer(normalizeBirdText(said)), true, said);
-  for (const said of ["كيف حالك؟", "شو هذا", "بدي سماعات", "أريد أن أبيع سيارتي", "قارن بين اللابتوبات", "لماذا لم تفهمني؟", "اعرض السماعات", "شكرا", "مرحبا", "كم سعر التوصيل؟", "أنا قلت لك قبل قليل إن الذي أحتاجه شيء آخر تمامًا"]) assert.equal(readsAsAnswer(normalizeBirdText(said)), false, said);
-});
-
 test("BR-06 the phrases follow the switch: a player gets a bird, a seller a campaign on the named product", async () => {
   on(false);
   assert.equal(isGuestJassimBirdMessage("بدي أربح"), false);
@@ -313,4 +308,10 @@ test("BR-07 a Free seller who asks for a campaign gets the plan's words, and a l
     if (gate === undefined) delete process.env.DINAR_PREMIUM_ADS_GATE; else process.env.DINAR_PREMIUM_ADS_GATE = gate;
     on(false);
   }
+});
+
+test("BR-09 an open round takes an answer, never a request or a question said to Jassim", async () => {
+  const { readsAsAnswer } = await import("../src/ai/jassim-bird-turn");
+  for (const said of ["أزرق", "الأزرق", "لونها أزرق", "في عمان", "خمس", "اثنين وعشرين", "ساعة ذكية سوداء"]) assert.equal(readsAsAnswer(normalizeBirdText(said)), true, said);
+  for (const said of ["كيف حالك؟", "شو هذا", "بدي سماعات", "أريد أن أبيع سيارتي", "قارن بين اللابتوبات", "لماذا لم تفهمني؟", "اعرض السماعات", "شكرا", "مرحبا", "كم سعر التوصيل؟", "أنا قلت لك قبل قليل إن الذي أحتاجه شيء آخر تمامًا"]) assert.equal(readsAsAnswer(normalizeBirdText(said)), false, said);
 });
