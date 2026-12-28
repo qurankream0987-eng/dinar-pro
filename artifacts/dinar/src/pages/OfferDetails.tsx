@@ -191,25 +191,72 @@ function OfferView({
     }
   };
 
+  const delivery = (
+    <>
+      <section className="rounded-2xl border border-border/85 bg-card/95 p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_14px_34px_-14px_rgba(0,0,0,0.22)] backdrop-blur-sm md:p-5">
+        <h2 className="mb-3 text-md font-bold">طريقة التنفيذ</h2>
+        <div className="flex gap-3">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-primary-soft text-primary-soft-foreground">
+            <HowIcon size={21} aria-hidden />
+          </span>
+          <div>
+            <p className="text-md font-semibold">{how.label}</p>
+            <p className="mt-0.5 text-base text-muted-foreground">
+              {how.buyer}
+            </p>
+          </div>
+        </div>
+        {place && offer.fulfilmentType !== "DIGITAL" && (
+          <div className="mt-4 flex gap-3 border-t border-border pt-4">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-muted text-text-secondary">
+              <MapPin size={20} aria-hidden />
+            </span>
+            <div>
+              <p className="text-md font-semibold">{place}</p>
+              <p className="mt-0.5 text-base text-muted-foreground">
+                المنطقة العامة فقط. العنوان الدقيق يُشارك داخل الطلب عند
+                الحاجة.
+              </p>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section className="grid gap-3 sm:grid-cols-2">
+        <TrustItem
+          icon={MessageCircle}
+          title="تواصل داخل الطلب"
+          body="كل الرسائل مرتبطة بالطلب ومحفوظة للطرفين."
+        />
+        <TrustItem
+          icon={Lock}
+          title="تأكيد قبل الإكمال"
+          body="لا يكتمل الطلب قبل أن تؤكد الاستلام بنفسك."
+        />
+      </section>
+    </>
+  );
   return (
     <div className="container-app @container pt-0 md:pt-6">
-      <nav
-        aria-label="مسار التصفح"
-        className="hidden items-center gap-1.5 pb-4 text-sm text-muted-foreground md:flex"
-      >
-        <Link href="/" className="hover:text-foreground">
-          الرئيسية
-        </Link>
-        <span aria-hidden>/</span>
-        <Link
-          href={`/search?category=${encodeURIComponent(offer.category)}`}
-          className="hover:text-foreground"
+      {!onBack && (
+        <nav
+          aria-label="مسار التصفح"
+          className="hidden items-center gap-1.5 pb-4 text-sm text-muted-foreground md:flex"
         >
-          {offer.category}
-        </Link>
-        <span aria-hidden>/</span>
-        <span className="truncate text-foreground">{offer.title}</span>
-      </nav>
+          <Link href="/" className="hover:text-foreground">
+            الرئيسية
+          </Link>
+          <span aria-hidden>/</span>
+          <Link
+            href={`/search?category=${encodeURIComponent(offer.category)}`}
+            className="hover:text-foreground"
+          >
+            {offer.category}
+          </Link>
+          <span aria-hidden>/</span>
+          <span className="truncate text-foreground">{offer.title}</span>
+        </nav>
+      )}
 
       {/* Columns follow the space this detail actually has (a page, or a chat column beside panels). */}
       <div className="grid gap-5 @4xl:grid-cols-[minmax(0,1fr)_400px] @4xl:gap-10">
@@ -653,47 +700,13 @@ function OfferView({
             </p>
           </section>
 
-          <section className="rounded-2xl border border-border/85 bg-card/95 p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_14px_34px_-14px_rgba(0,0,0,0.22)] backdrop-blur-sm md:p-5">
-            <h2 className="mb-3 text-md font-bold">طريقة التنفيذ</h2>
-            <div className="flex gap-3">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-primary-soft text-primary-soft-foreground">
-                <HowIcon size={21} aria-hidden />
-              </span>
-              <div>
-                <p className="text-md font-semibold">{how.label}</p>
-                <p className="mt-0.5 text-base text-muted-foreground">
-                  {how.buyer}
-                </p>
-              </div>
-            </div>
-            {place && offer.fulfilmentType !== "DIGITAL" && (
-              <div className="mt-4 flex gap-3 border-t border-border pt-4">
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-muted text-text-secondary">
-                  <MapPin size={20} aria-hidden />
-                </span>
-                <div>
-                  <p className="text-md font-semibold">{place}</p>
-                  <p className="mt-0.5 text-base text-muted-foreground">
-                    المنطقة العامة فقط. العنوان الدقيق يُشارك داخل الطلب عند
-                    الحاجة.
-                  </p>
-                </div>
-              </div>
-            )}
-          </section>
-
-          <section className="grid gap-3 sm:grid-cols-2">
-            <TrustItem
-              icon={MessageCircle}
-              title="تواصل داخل الطلب"
-              body="كل الرسائل مرتبطة بالطلب ومحفوظة للطرفين."
-            />
-            <TrustItem
-              icon={Lock}
-              title="تأكيد قبل الإكمال"
-              body="لا يكتمل الطلب قبل أن تؤكد الاستلام بنفسك."
-            />
-          </section>
+          {/* In a conversation the product is read at a glance; the general lines open on a tap. */}
+          {onBack ? (
+            <details className="offer-more">
+              <summary data-testid="offer-more">الاستلام والضمانات</summary>
+              <div className="mt-3 space-y-4">{delivery}</div>
+            </details>
+          ) : delivery}
         </div>
       </div>
     </div>

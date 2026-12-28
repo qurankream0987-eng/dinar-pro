@@ -3328,45 +3328,40 @@ body:has(.dinar-chatgpt) {
 
 /* P5 (Batch 1): the TOP_BAR strip above an open conversation. The region becomes a column only while
    the strip is present, so the thread keeps its full height otherwise and nothing overlaps. */
-.ai-thread-region:has(> .ai-top-bar-ad) { display: flex; flex-direction: column; }
-.ai-thread-region:has(> .ai-top-bar-ad) > .ai-thread { flex: 1 1 auto; height: auto; min-height: 0; }
-.ai-top-bar-ad { flex: none; margin: 8px auto 0; width: min(780px, calc(100% - 32px)); border: 1px solid rgb(252 211 77 / 0.6); border-radius: 14px; background: hsl(var(--card)); }
-.ai-top-bar-ad__link { display: flex; min-height: 44px; align-items: center; gap: 10px; padding: 6px 10px; min-width: 0; }
-.ai-top-bar-ad__image { width: 32px; height: 32px; flex: none; overflow: hidden; border-radius: 8px; background: hsl(var(--muted)); }
-.ai-top-bar-ad__label { flex: none; border-radius: 999px; background: #fef3c7; color: #78350f; padding: 2px 8px; font-size: 11px; font-weight: 600; }
-.ai-top-bar-ad__title { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-.ai-top-bar-ad__price { flex: none; font-size: 12px; font-weight: 600; color: #b45309; }
+.ai-thread-region:has(> :is(.ai-top-bar-ad, .ai-notices:not([hidden]))) { display: flex; flex-direction: column; }
+.ai-thread-region:has(> :is(.ai-top-bar-ad, .ai-notices:not([hidden]))) > .ai-thread { flex: 1 1 auto; height: auto; min-height: 0; }
+.ai-top-bar-ad { flex: none; margin: 6px auto 0; width: min(780px, calc(100% - 24px)); border: 1px solid rgb(var(--chat-gold) / .5); border-radius: 18px; background: linear-gradient(100deg, rgb(var(--chat-gold) / .12), transparent 60%), hsl(var(--card)); box-shadow: 0 6px 20px -14px rgb(var(--chat-gold) / .9); }
+.ai-top-bar-ad__link { display: flex; min-width: 0; align-items: center; gap: 12px; padding: 7px 10px 7px 8px; }
+.ai-top-bar-ad__link:dir(rtl) { padding: 7px 8px 7px 10px; }
+.ai-top-bar-ad__image { width: 52px; height: 52px; flex: none; overflow: hidden; border-radius: 13px; background: hsl(var(--muted)); }
+.ai-top-bar-ad__body { display: grid; min-width: 0; flex: 1 1 auto; gap: 3px; }
+.ai-top-bar-ad__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14.5px; font-weight: 700; }
+.ai-top-bar-ad__meta { display: flex; overflow: hidden; align-items: center; gap: 8px; white-space: nowrap; font-size: 12px; color: hsl(var(--muted-foreground)); }
+.ai-top-bar-ad__label { flex: none; border-radius: 999px; background: #fef3c7; color: #78350f; padding: 1px 8px; font-size: 11px; font-weight: 600; }
+.ai-top-bar-ad__price { flex: none; border-radius: 999px; background: linear-gradient(135deg, #f7dc8f, #d6a43a); color: #2b1c02; padding: 4px 12px; font-size: 13px; font-weight: 700; }
 
-/* One sponsored shelf inside the conversation, four shapes (owner decision 2026-12-13). */
-.ai-thread-region:has(> .ai-shelf) { display: flex; flex-direction: column; }
-.ai-thread-region:has(> .ai-shelf) > .ai-thread { flex: 1 1 auto; height: auto; min-height: 0; }
-.ai-shelf { flex: none; margin: 8px auto 0; width: min(780px, calc(100% - 32px)); border: 1px solid rgb(252 211 77 / 0.6); border-radius: 14px; background: hsl(var(--card)); padding: 8px 10px; }
-.ai-shelf__heading { margin: 0 0 6px; font-size: 11px; font-weight: 700; color: #92400e; }
-.ai-shelf__row { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: thin; }
-.ai-shelf__row--wide { overflow-x: visible; }
-.ai-shelf__card { display: flex; flex: 1 1 0; min-width: 0; align-items: center; gap: 8px; border-radius: 10px; padding: 4px; text-decoration: none; color: inherit; }
-.ai-shelf__card:hover, .ai-shelf__card:focus-visible { background: hsl(var(--muted) / 0.6); }
-.ai-shelf__card--hero { gap: 12px; padding: 8px; }
-.ai-shelf__card--banner { gap: 10px; padding: 6px; }
-.ai-shelf__image { width: 36px; height: 36px; flex: none; overflow: hidden; border-radius: 8px; background: hsl(var(--muted)); }
-.ai-shelf__card--hero .ai-shelf__image { width: 72px; height: 72px; }
-.ai-shelf__card--banner .ai-shelf__image { width: 48px; height: 48px; }
-.ai-shelf__body { display: flex; min-width: 0; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 6px; }
-.ai-shelf__card--hero .ai-shelf__body { flex-direction: column; align-items: flex-start; gap: 2px; }
-.ai-shelf__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-.ai-shelf__card--hero .ai-shelf__title { font-size: 15px; white-space: normal; }
-.ai-shelf__meta { font-size: 12px; color: hsl(var(--muted-foreground)); }
-@media (max-width: 640px) {
-  .ai-shelf__row { flex-direction: column; }
-  .ai-shelf__card--hero .ai-shelf__image { width: 56px; height: 56px; }
-}
+/* What waits for this person: the most urgent line, the others behind «+N». */
+.ai-notices { display: flex; flex: none; width: min(780px, calc(100% - 24px)); align-items: flex-start; gap: 8px; margin: 6px auto 0; }
+.ai-notices[hidden] { display: none; }
+.ai-notices__list { display: grid; min-width: 0; flex: 1 1 auto; gap: 6px; }
+.ai-notices__list > aside { width: 100%; max-width: none; margin: 0; padding: 7px 12px; }
+.ai-notices:not([data-all]) .ai-notices__list > aside ~ aside { display: none; }
+.ai-notices__more { flex: none; min-width: 44px; min-height: 44px; margin-top: 6px; padding-inline: 10px; border: 1px solid hsl(var(--border)); border-radius: 999px; background: hsl(var(--card)); color: hsl(var(--foreground)); font-size: 13px; font-weight: 700; }
+.ai-home-stack > .ai-notices { width: min(780px, 100%); margin-top: 0; }
+
+/* In a conversation a product is seen at a glance: a lower picture, the general lines folded. */
+.ai-workflow [data-testid="img-offer"] { object-fit: contain; }
+.ai-workflow .aspect-square:has(> * > [data-testid="img-offer"]) { aspect-ratio: auto; height: clamp(180px, 30dvh, 260px); }
+.offer-more > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; padding-inline: 14px; border: 1px solid hsl(var(--border)); border-radius: 14px; font-size: 14px; font-weight: 600; }
+.offer-more > summary::before { content: "＋"; margin-inline-end: 8px; }
+.offer-more[open] > summary::before { content: "－"; }
 
 /* Batch 2 (A2): the optional "send the transcript at once" switch under the composer. */
 .ai-composer-voice-option { display: flex; align-items: center; gap: 6px; padding: 0 12px 6px; font-size: 12px; color: var(--chat-ink-3); }
 .ai-composer-voice-option input { inline-size: 14px; block-size: 14px; }
 
 /* What scrolls under a line above the conversation fades out: the line never looks laid over the words. */
-.ai-thread-region > :is(aside, .ai-top-bar-ad, .ai-shelf) + .ai-thread { mask-image: linear-gradient(transparent, #000 14px); }
+.ai-thread-region > :is(aside, .ai-notices:not([hidden])) + .ai-thread { mask-image: linear-gradient(transparent, #000 14px); }
 
 /* Sidebar (owner design 2026-12-27): actions on top, conversations take the room, one ad, one bottom row. */
 .ai-sidebar-top { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) 44px; gap: 8px; }

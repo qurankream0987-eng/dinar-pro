@@ -20,34 +20,43 @@ try {
     executablePath: env.CHROMIUM_PATH ?? env.REPLIT_PLAYWRIGHT_CHROMIUM_EXECUTABLE,
   });
 
-  // 1. Viewer: empty start screen has NO HeroSponsored; active conversation shows HeroSponsored + ADS_PREFERENCES toggle + reload persistence
+  // 1. Viewer (owner design 2026-12-28): one featured banner at the top of the home screen; in a conversation the same
+  // campaign is the one line above the thread; ADS_PREFERENCES turns both off, and that survives a reload.
   const viewer = await openUser(browser, { webBase, apiOrigin, cookie: F.viewer.cookie, label: "viewer", recorder });
   await viewer.page.goto("/", { waitUntil: "domcontentloaded", timeout: 60_000 });
   await viewer.page.getByTestId("input-ai-composer").waitFor({ timeout: 60_000 });
-  assert.equal(await viewer.page.getByTestId("hero-sponsored").count(), 0, "empty start screen stays ad-free");
-  checks.push("empty start screen has no HeroSponsored");
+  const hero = viewer.page.getByTestId("hero-sponsored");
+  await hero.waitFor({ state: "visible", timeout: 30_000 });
+  assert.equal((await hero.getByTestId("hero-sponsored-label").innerText()).trim(), "إعلان ممول");
+  assert.ok((await hero.innerText()).includes(F.heroTitle));
+  assert.equal(await viewer.page.locator('[data-testid="top-bar-sponsored"], [data-testid="conversation-ad-shelf"]').count(), 0, "the banner is the only ad of the home column");
+  const banner = await hero.boundingBox();
+  assert.ok(banner.height <= viewer.page.viewportSize().height / 4, `the banner stays low (${banner.height})`);
+  checks.push("the home screen has one labelled banner");
 
   const prefReply = await viewer.say("إعدادات إعلاناتي");
   const prefCard = prefReply.getByTestId("ads-preferences-card");
   await prefCard.waitFor({ state: "visible", timeout: 30_000 });
   assert.equal(await prefCard.locator('[data-testid^="ads-pref-toggle-"]').count(), 12, "all 12 ad placement switches rendered");
 
-  const hero = viewer.page.getByTestId("hero-sponsored");
+  const strip = viewer.page.getByTestId("top-bar-sponsored");
   // A phone has room for one paid thing at a time: while the bird is out, the other ads wait.
   const phone = viewer.page.viewportSize();
   if (await viewer.page.getByTestId("jassim-bird-sky").isVisible())
-    for (const other of ["hero-sponsored", "top-bar-sponsored", "conversation-ad-shelf"])
+    for (const other of ["top-bar-sponsored", "conversation-ad-shelf"])
       assert.equal(await viewer.page.locator(`[data-testid="${other}"]:visible`).count(), 0, `${other} waits while the bird is out`);
   await viewer.page.setViewportSize({ width: 1280, height: 900 });
-  await hero.waitFor({ state: "visible", timeout: 30_000 });
-  assert.equal((await hero.getByTestId("hero-sponsored-label").innerText()).trim(), "إعلان ممول");
-  assert.ok((await hero.innerText()).includes(F.heroTitle));
-  checks.push("HeroSponsored renders in active conversation thread with sponsored label");
+  if (await viewer.page.getByTestId("jassim-bird-sky").isVisible()) await viewer.page.getByTestId("jassim-bird-sky").locator(".jb-close").click();
+  await strip.waitFor({ state: "visible", timeout: 30_000 });
+  assert.equal((await strip.getByTestId("top-bar-sponsored-label").innerText()).trim(), "إعلان ممول");
+  assert.ok((await strip.innerText()).includes(F.heroTitle));
+  assert.equal(await hero.count(), 0, "the banner belongs to the home screen only");
+  checks.push("the promoted ad is the one line above the conversation");
   await viewer.page.setViewportSize(phone);
 
   await viewer.widths("ads preferences card", prefCard, [320, 390, 1280]);
 
-  // Toggle HERO off -> persists across reload and hides HeroSponsored
+  // Toggle HERO off -> persists across reload and hides it in both places
   await prefCard.getByTestId("ads-pref-toggle-HERO").click();
   await viewer.page.waitForFunction(
     () => document.querySelector('[data-testid="ads-pref-HERO"]')?.getAttribute("data-visible") === "false",
@@ -58,8 +67,12 @@ try {
   await viewer.page.getByTestId("ads-preferences-card").waitFor({ state: "visible", timeout: 30_000 });
   assert.equal(await viewer.page.getByTestId("ads-pref-HERO").getAttribute("data-visible"), "false", "reloaded conversation reflects live HERO=false");
   await viewer.page.waitForTimeout(800);
-  assert.equal(await viewer.page.getByTestId("hero-sponsored").count(), 0, "HeroSponsored hidden after viewer toggled HERO off");
-  checks.push("toggling HERO preference persists across reload and hides HeroSponsored");
+  assert.equal(await strip.count(), 0, "no line after the viewer turned HERO off");
+  await viewer.page.goto("/", { waitUntil: "domcontentloaded" });
+  await viewer.page.getByTestId("input-ai-composer").waitFor({ timeout: 60_000 });
+  await viewer.page.waitForTimeout(1_500);
+  assert.equal(await hero.count(), 0, "no banner after the viewer turned HERO off");
+  checks.push("toggling HERO preference persists across reload and hides the ad in both places");
   await viewer.context.close();
 
   // 2. Seller: ADS_OPTIONS, ADS_GO_SELL, and ADS_CAMPAIGN cards inside PromotionSurface
@@ -137,12 +150,19 @@ try {
     assert.ok(panel.x >= 0 && panel.x + panel.width <= width && panel.y >= 0, `${name}: the usage panel is on the screen`);
     await page.screenshot({ path: `${resultPath.replace(/\.json$/, "")}-sidebar-${name}-plan.png` });
     await page.getByTestId("sidebar-account-usage").locator("summary").click();
-    // From the empty start on the phone, from an open conversation on the desktop.
-    if (name === "desktop") await page.getByTestId(`conversation-${F.sideChats["اليوم"]}`).click();
-    await card.click();
+    // From the empty start on the phone; in an open conversation the line above it is the only ad.
+    let opened = card;
+    if (name === "desktop") {
+      await page.getByTestId(`conversation-${F.sideChats["اليوم"]}`).click();
+      opened = page.getByTestId("top-bar-sponsored-card");
+      await opened.waitFor({ state: "visible", timeout: 30_000 });
+      await card.waitFor({ state: "detached", timeout: 10_000 });
+    }
+    const [listingId, title] = [await opened.getAttribute("data-listing-id"), name === "desktop" ? F.heroTitle : F.sideTitle];
+    await opened.click();
     const product = page.getByTestId("sponsored-product");
-    await product.getByRole("heading", { name: F.sideTitle }).first().waitFor({ state: "visible", timeout: 30_000 });
-    assert.equal(await product.getAttribute("data-listing-id"), F.sideListingId);
+    await product.getByRole("heading", { name: title }).first().waitFor({ state: "visible", timeout: 30_000 });
+    assert.equal(await product.getAttribute("data-listing-id"), listingId);
     assert.ok(!page.url().includes("/listings/"), "it opens inside the conversation");
     await page.waitForTimeout(600);
     await page.screenshot({ path: `${resultPath.replace(/\.json$/, "")}-sidebar-${name}-product.png` });

@@ -700,6 +700,15 @@ function takeBirdResume(): string | null {
   }
 }
 
+/** A visitor chose a round before signing in: it opens without waiting for its turn. */
+export function birdResumeWaiting(): boolean {
+  try {
+    return UUID_RE.test(window.sessionStorage.getItem(BIRD_RESUME_KEY) ?? "");
+  } catch {
+    return false;
+  }
+}
+
 type GuestTeaser = { campaignId: string; advertiser: string; productTitle: string; rewardLabel: string; sponsoredLabel: string; invite: string; message: string; signupMessage: string };
 
 /**

@@ -37,7 +37,14 @@ function setDismissed(userId: string) {
  * - Also listens for foreground FCM messages and renders a compact RTL banner
  *   that opens the relevant unified chat surface without creating a new page.
  */
-export function ChatPushPromptCard({ userId }: { userId: string }) {
+export function ChatPushPromptCard({ userId, quiet = false, all = false, onLines }: {
+  userId: string;
+  /** Something more urgent waits above the conversation: these lines wait behind its «+N». */
+  quiet?: boolean;
+  /** Everything that waits was asked for. */
+  all?: boolean;
+  onLines?: (lines: number) => void;
+}) {
   const [, setLocation] = useLocation();
   const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -157,7 +164,13 @@ export function ChatPushPromptCard({ userId }: { userId: string }) {
     void api("/push/updates/read", "POST", {}).catch(() => {});
   }
 
-  if (!visible && !notice && !showSettings && shownCount === 0) return null;
+  const lines = (shownCount > 0 ? 1 : 0) + (visible ? 1 : 0);
+  useEffect(() => { onLines?.(lines); }, [lines]);
+  useEffect(() => () => onLines?.(0), []);
+  const showUpdates = !showSettings && shownCount > 0 && !quiet;
+  // One line at a time: the offer to turn notifications on comes when there is no news to tell.
+  const showPrompt = visible && !quiet && (all || !showUpdates);
+  if (!showPrompt && !showUpdates && !notice && !showSettings) return null;
 
   return (
     <div dir="rtl" className="px-3 pb-2 space-y-2" data-testid="chat-push-container">
@@ -165,7 +178,7 @@ export function ChatPushPromptCard({ userId }: { userId: string }) {
         <ChatNotificationSettingsCard onClose={() => setShowSettings(false)} />
       )}
 
-      {!showSettings && shownCount > 0 && (
+      {showUpdates && (
         <ChatUpdatesSummaryCard
           count={shownCount}
           items={shown}
@@ -208,7 +221,7 @@ export function ChatPushPromptCard({ userId }: { userId: string }) {
         </div>
       )}
 
-      {visible && (
+      {showPrompt && (
         <div
           role="region"
           aria-label="تفعيل الإشعارات"

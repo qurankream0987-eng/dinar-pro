@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { useAccount } from "@/account/Account";
 import { commerceV2Ui } from "@/lib/commerce-mode";
 import { Link } from "wouter";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Crown, MapPin, ShoppingCart, Store, Tag } from "lucide-react";
 import { SmartImage } from "@/ui/Media";
+import "./DisplaySponsored.css";
 
 /**
  * Jassim Ads Phase 1 display placements: the welcome hero carousel (paid VIP campaigns) and the
@@ -99,110 +100,87 @@ const slides = <T,>(cards: T[]) => (commerceV2Ui ? cards.slice(0, MAX_CAROUSEL_S
 
 const reducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
-/**
- * The main ad sits above the first message. It is asked for (and so counted as shown) only once its
- * place is on the screen: opening a long conversation at its end counts no view for the seller.
- */
-export function HeroSponsored({ onScreen, onEmpty }: { onScreen?: OnScreen; onEmpty?: () => void } = {}) {
-  const place = useRef<HTMLDivElement>(null);
-  const [seen, setSeen] = useState(false);
-  useEffect(() => {
-    if (seen || !place.current) return;
-    if (typeof IntersectionObserver === "undefined") return setSeen(true);
-    const watch = new IntersectionObserver((entries) => entries.some((entry) => entry.isIntersecting) && setSeen(true));
-    watch.observe(place.current);
-    return () => watch.disconnect();
-  }, [seen]);
-  return seen ? <HeroCarousel onScreen={onScreen} onEmpty={onEmpty} /> : <div ref={place} className="h-px" aria-hidden />;
-}
-
-/**
- * A conversation has room for one paid space: the main ad or the strip, by turns between conversations.
- * When the one whose turn it is has nothing, the other is asked instead. A wide screen adds the sidebar's.
- */
-export function useAdTurn(conversationId?: string, resultsKey = "") {
-  const [visitor] = useState(() => Math.floor(Math.random() * 2));
-  const [emptyFor, setEmptyFor] = useState<Record<string, string>>({});
-  const key = `${conversationId ?? "guest"}:${resultsKey}`;
-  const first = (conversationId ? conversationId.charCodeAt(conversationId.length - 1) : visitor) % 2 ? "HERO" : "STRIP";
-  const empty = emptyFor.key === key ? emptyFor.space : undefined;
-  const turn = empty === first ? (first === "HERO" ? "STRIP" : "HERO") : first;
-  return {
-    hero: turn === "HERO",
-    strip: turn === "STRIP",
-    onEmpty: (space: "HERO" | "STRIP") => { if (space === first) setEmptyFor({ key, space }); },
-  };
-}
-
-function HeroCarousel({ onScreen, onEmpty }: { onScreen?: OnScreen; onEmpty?: () => void }) {
-  // Results on screen: the main ad is about them, or the space is empty.
-  const placement = usePlacement("HERO", undefined, undefined, onScreen);
-  useEmpty(placement.settled && !placement.cards.length, () => onEmpty?.());
-  // A product that is in the results already leaves the main space at once.
-  const cards = slides(placement.cards.filter((card) => !onScreen?.listingIds.includes(card.listingId)));
+/** Which of the cards is shown: they take turns, and wait while a finger, a pointer or the keyboard is on them. */
+function useRotation(count: number, every: number) {
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const touch = useTouchPause(setPaused);
   useEffect(() => {
-    if (cards.length < 2 || paused || reducedMotion()) return;
-    const timer = window.setInterval(() => setIndex((value) => (value + 1) % cards.length), 6000);
+    if (count < 2 || paused || reducedMotion()) return;
+    const timer = window.setInterval(() => setIndex((value) => (value + 1) % count), every);
     return () => window.clearInterval(timer);
-  }, [cards.length, paused]);
-  if (!cards.length) return null;
-  const card = cards[index % cards.length]!;
-  const go = (step: number) => setIndex((value) => (value + step + cards.length) % cards.length);
+  }, [count, paused, every]);
+  const hold = { ...touch, onMouseEnter: () => setPaused(true), onMouseLeave: () => setPaused(false), onFocus: () => setPaused(true), onBlur: () => setPaused(false) };
+  return { index: count ? index % count : 0, setIndex, go: (step: number) => setIndex((value) => (value + step + count) % count), hold };
+}
+
+type Opens = { /** Opens the product inside the conversation; a store keeps its own page. */ onOpenListing?: (listingId: string, label: string) => void };
+/** A plain tap opens the product in the chat; a new tab or window stays the link's own. */
+function openCard(slot: Slot, card: Card, event: MouseEvent, onOpenListing: Opens["onOpenListing"]) {
+  recordClick(slot, card);
+  if (card.kind === "STORE" || !onOpenListing || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  event.preventDefault();
+  onOpenListing(card.listingId, card.label);
+}
+
+export type AdPlace = "PENDING" | "SHOWN" | "NONE";
+/** Tells the page whether this space holds an ad, so that the screen never carries two. */
+function useReport(settled: boolean, shown: boolean, onState?: (state: AdPlace) => void) {
+  useEffect(() => { if (settled) onState?.(shown ? "SHOWN" : "NONE"); }, [settled, shown]);
+}
+
+/**
+ * The one featured ad of the home screen (owner design, 2026-12-28): a wide banner above the greeting with
+ * the product's picture, its price and one button. Only what the server says of the product is written on it.
+ */
+export function HomeBanner({ onOpenListing, onState }: Opens & { onState?: (state: AdPlace) => void }) {
+  const placement = usePlacement("HERO");
+  const cards = slides(placement.cards);
+  const { index, setIndex, go, hold } = useRotation(cards.length, 6000);
+  useReport(placement.settled, cards.length > 0, onState);
+  const card = cards[index];
+  if (!card) return null;
+  const store = card.kind === "STORE";
   return (
-    <section
-      className={`relative mx-auto mb-4 w-full max-w-3xl overflow-hidden rounded-2xl border border-amber-300/60 shadow-sm ${commerceV2Ui ? "glass-card" : "bg-card"}`}
-      {...touch}
-      aria-roledescription="carousel"
-      aria-label="عروض ممولة"
-      data-testid="hero-sponsored"
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
-      onFocus={() => setPaused(true)}
-      onBlur={() => setPaused(false)}
+    <section className="ad-banner" {...hold} aria-roledescription="carousel" aria-label="إعلان ممول" data-testid="hero-sponsored"
       onKeyDown={(event) => {
         if (event.key === "ArrowLeft") go(1);
         if (event.key === "ArrowRight") go(-1);
-      }}
-    >
-      <Link href={card.path} className="flex min-h-32 items-center gap-4 p-4" data-testid="hero-sponsored-card" data-kind={card.kind ?? "LISTING"} data-listing-id={card.listingId} onClick={() => recordClick("HERO", card)}>
-        <span className="h-28 w-28 shrink-0 overflow-hidden rounded-xl bg-muted sm:h-36 sm:w-36" data-testid="hero-sponsored-image">
-          {card.imagePath ? <SmartImage src={card.imagePath} alt="" /> : null}
-        </span>
-        <span className="min-w-0 flex-1 space-y-1">
-          <span className="inline-block rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900" data-testid="hero-sponsored-label">{card.label}</span>
-          <strong className="block truncate text-base">{card.title}</strong>
-          <span className="block text-sm text-muted-foreground">
-            {card.kind === "STORE" ? "متجر على جاسم — تصفّح منتجاته" : card.price ? <span dir="ltr" className="num font-semibold text-foreground">{card.price} {card.currency}</span> : "السعر بالاتفاق"}
-            {card.city ? ` · ${card.city}` : ""}
+      }}>
+      <Link href={card.path} className="ad-banner__card" data-testid="hero-sponsored-card" data-kind={card.kind ?? "LISTING"} data-listing-id={card.listingId} onClick={(event) => openCard("HERO", card, event, onOpenListing)}>
+        <span className="ad-banner__image" data-testid="hero-sponsored-image">{card.imagePath ? <SmartImage key={card.listingId} src={card.imagePath} alt="" eager /> : null}</span>
+        <span className="ad-banner__ribbon" aria-hidden><Crown size={16} />عرض مميز</span>
+        <span className="ad-banner__label" data-testid="hero-sponsored-label">{card.label}</span>
+        <span className="ad-banner__body">
+          <strong className="ad-banner__title">{card.title}</strong>
+          <span className="ad-banner__facts">
+            {card.city ? <span><MapPin size={15} aria-hidden />{card.city}</span> : null}
+            {store ? <span><Store size={15} aria-hidden />متجر على جاسم</span> : card.sellerName ? <span><Store size={15} aria-hidden />{card.sellerName}</span> : null}
+            {!store && card.offer ? <span data-testid="sponsored-offer"><Tag size={15} aria-hidden />{card.offer.label}</span> : null}
           </span>
-          {card.kind !== "STORE" ? <OfferLine offer={card.offer} /> : null}
-          <span className="mt-1 inline-flex h-8 items-center rounded-full bg-amber-400 px-3 text-xs font-semibold text-amber-950">{card.kind === "STORE" ? "زيارة المتجر" : "عرض التفاصيل والشراء"}</span>
+          <span className="ad-banner__actions">
+            {store ? null : <span className="ad-banner__price">{card.price ? <bdi dir="ltr" className="num">{card.price} {card.currency}</bdi> : "السعر بالاتفاق"}</span>}
+            <span className="ad-banner__cta"><ShoppingCart size={17} aria-hidden />{store ? "زيارة المتجر" : <span>عرض التفاصيل<span className="ad-banner__wide"> والشراء</span></span>}</span>
+          </span>
         </span>
       </Link>
-      {cards.length > 1 && (
-        <div className="flex items-center justify-center gap-2 pb-3">
-          <button type="button" className="grid h-9 w-9 place-items-center rounded-full border" aria-label="العرض السابق" onClick={() => go(-1)}><ChevronRight size={16} aria-hidden /></button>
-          {cards.map((item, i) => (
-            <span key={item.listingId} className={`h-2 w-2 rounded-full ${i === index % cards.length ? "bg-amber-500" : "bg-muted-foreground/30"}`} aria-hidden />
-          ))}
-          <button type="button" className="grid h-9 w-9 place-items-center rounded-full border" aria-label="العرض التالي" onClick={() => go(1)}><ChevronLeft size={16} aria-hidden /></button>
+      {cards.length > 1 && (<>
+        <button type="button" className="ad-banner__arrow is-back" aria-label="الإعلان السابق" onClick={() => go(-1)}><ChevronRight size={18} aria-hidden /></button>
+        <button type="button" className="ad-banner__arrow is-next" aria-label="الإعلان التالي" onClick={() => go(1)}><ChevronLeft size={18} aria-hidden /></button>
+        <div className="ad-banner__dots">
+          {cards.map((item, i) => <button key={item.listingId} type="button" aria-label={`الإعلان ${i + 1} من ${cards.length}`} aria-current={i === index} onClick={() => setIndex(i)}><span aria-hidden /></button>)}
         </div>
-      )}
+      </>)}
     </section>
   );
 }
 
-type SidebarProps = {
+type SidebarProps = Opens & {
   conversationId?: string;
   refreshKey?: string;
   onScreen?: OnScreen;
   /** The wide layout's sidebar is folded away. */
   collapsed?: boolean;
-  /** Opens the product inside the conversation; a store keeps its own page. */
-  onOpenListing?: (listingId: string, label: string) => void;
 };
 
 /**
@@ -228,26 +206,14 @@ function SidebarCarousel({ conversationId, refreshKey, onScreen, onOpenListing }
   const placement = usePlacement("SIDEBAR", conversationId, refreshKey, onScreen);
   const { context } = placement;
   const cards = slides(placement.cards);
-  const [index, setIndex] = useState(0);
-  const [paused, setPaused] = useState(false);
-  const touch = useTouchPause(setPaused);
-  useEffect(() => setIndex(0), [cards]);
-  useEffect(() => {
-    if (cards.length < 2 || paused || reducedMotion()) return;
-    const timer = window.setInterval(() => setIndex((value) => (value + 1) % cards.length), 7000);
-    return () => window.clearInterval(timer);
-  }, [cards.length, paused]);
+  const { index, setIndex, hold } = useRotation(cards.length, 7000);
+  useEffect(() => setIndex(0), [placement.cards]);
   if (!cards.length) return null;
-  const card = cards[index % cards.length]!;
+  const card = cards[index]!;
   return (
-    <aside className={`mt-2 shrink-0 rounded-2xl border border-amber-300/60 p-2.5 ${commerceV2Ui ? "glass-card" : "bg-card"}`} aria-label="إعلان ممول" aria-roledescription="carousel" data-testid="sidebar-sponsored" data-count={cards.length} data-context={context} {...touch}
-      onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}>
-      <Link href={card.path} className="flex items-center gap-3" data-testid="sidebar-sponsored-card" data-kind={card.kind ?? "LISTING"} data-listing-id={card.listingId} data-slot={card.slot} onClick={(event) => {
-        recordClick("SIDEBAR", card);
-        if (card.kind === "STORE" || !onOpenListing || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        event.preventDefault();
-        onOpenListing(card.listingId, card.label);
-      }}>
+    <aside className={`mt-2 shrink-0 rounded-2xl border border-amber-300/60 p-2.5 ${commerceV2Ui ? "glass-card" : "bg-card"}`} aria-label="إعلان ممول" aria-roledescription="carousel" data-testid="sidebar-sponsored" data-count={cards.length} data-context={context}
+      {...hold}>
+      <Link href={card.path} className="flex items-center gap-3" data-testid="sidebar-sponsored-card" data-kind={card.kind ?? "LISTING"} data-listing-id={card.listingId} data-slot={card.slot} onClick={(event) => openCard("SIDEBAR", card, event, onOpenListing)}>
         <span className="h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-muted" data-testid="sidebar-sponsored-image">{card.imagePath ? <SmartImage src={card.imagePath} alt="" /> : null}</span>
         <span className="min-w-0 flex-1 space-y-0.5">
           <span className="inline-block rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">{card.label}</span>
@@ -262,8 +228,8 @@ function SidebarCarousel({ conversationId, refreshKey, onScreen, onOpenListing }
       {cards.length > 1 && (
         <div className="-mb-2.5 flex items-center justify-center" data-testid="sidebar-sponsored-dots">
           {cards.map((item, i) => (
-            <button key={`${item.kind}-${item.listingId}`} type="button" className="grid w-6 place-items-center" aria-label={`الإعلان ${i + 1} من ${cards.length}`} aria-current={i === index % cards.length} onClick={() => setIndex(i)}>
-              <span aria-hidden className={`h-2 w-2 rounded-full ${i === index % cards.length ? "bg-amber-500" : "bg-muted-foreground/30"}`} />
+            <button key={`${item.kind}-${item.listingId}`} type="button" className="grid w-6 place-items-center" aria-label={`الإعلان ${i + 1} من ${cards.length}`} aria-current={i === index} onClick={() => setIndex(i)}>
+              <span aria-hidden className={`h-2 w-2 rounded-full ${i === index ? "bg-amber-500" : "bg-muted-foreground/30"}`} />
             </button>
           ))}
         </div>
@@ -272,116 +238,59 @@ function SidebarCarousel({ conversationId, refreshKey, onScreen, onOpenListing }
   );
 }
 
-/**
- * P5 (Batch 1): the strip above an open conversation (TOP_BAR). One server-chosen card or nothing at
- * all — never an empty slot. It sits outside the scrolling thread, so it never covers a message or
- * the composer, and it is not shown on the welcome screen (the hero is there).
- */
-/**
- * The shared sponsored shelf (owner decision 2026-12-13): ONE surface inside the conversation with
- * four shapes. The server decides everything — which campaigns are eligible, the order, the count
- * and the label; this component only picks a layout from the placement. It renders nothing at all
- * when a placement has no eligible campaign, so an empty slot never shows filler.
- */
-const SHELF_SLOTS = ["FEATURED_STORE", "STORE_BOOST", "CATEGORY_SPONSORSHIP", "SEASONAL"] as const;
-type ShelfSlot = (typeof SHELF_SLOTS)[number];
+/** Every space sold for a conversation. The product or store promoted there is at the top, one at a time. */
+const STRIP_SLOTS = ["HERO", "TOP_BAR", "FEATURED_STORE", "STORE_BOOST", "CATEGORY_SPONSORSHIP", "SEASONAL"] as const;
+type StripSlot = (typeof STRIP_SLOTS)[number];
+const HEADINGS: Partial<Record<StripSlot, string>> = { FEATURED_STORE: "متجر مميز", STORE_BOOST: "متاجر في سوقك", CATEGORY_SPONSORSHIP: "رعاية فئة", SEASONAL: "موسم" };
 
-const SHELF_HEADINGS: Record<ShelfSlot, string> = {
-  FEATURED_STORE: "متجر مميز",
-  STORE_BOOST: "متاجر في سوقك",
-  CATEGORY_SPONSORSHIP: "رعاية فئة",
-  SEASONAL: "موسم",
-};
-
-type StripProps = { conversationId?: string; onScreen?: OnScreen; onEmpty: () => void };
-/** Tells the strip that this space has nothing, so the next one is asked (and only then counted). */
-function useEmpty(empty: boolean, onEmpty: () => void) {
-  useEffect(() => { if (empty) onEmpty(); }, [empty]);
-}
-
-function ShelfBlock({ placement, conversationId, onScreen, onEmpty }: StripProps & { placement: ShelfSlot }) {
-  const { cards, settled } = usePlacement(placement, conversationId, undefined, onScreen);
-  useEmpty(settled && !cards.length, onEmpty);
-  if (!cards.length) return null;
-  const hero = placement === "FEATURED_STORE";
-  const banner = placement === "SEASONAL";
-  const header = placement === "CATEGORY_SPONSORSHIP";
-  return (
-    <section
-      className="ai-shelf"
-      aria-label={`${SHELF_HEADINGS[placement]} — إعلان ممول`}
-      data-testid="conversation-ad-shelf"
-      data-placement={placement}
-      data-shape={hero ? "STORE_HERO" : banner ? "SEASONAL_BANNER" : header ? "CATEGORY_HEADER" : "STORE_CARD"}
-    >
-      <p className="ai-shelf__heading">{SHELF_HEADINGS[placement]}</p>
-      <div className={hero || banner ? "ai-shelf__row ai-shelf__row--wide" : "ai-shelf__row"}>
-        {cards.map((card) => (
-          <Link
-            key={`${card.kind ?? "LISTING"}-${card.promotionId ?? card.listingId}`}
-            href={card.path}
-            className={hero ? "ai-shelf__card ai-shelf__card--hero" : banner ? "ai-shelf__card ai-shelf__card--banner" : "ai-shelf__card"}
-            data-testid="conversation-ad-shelf-card"
-            data-kind={card.kind ?? "LISTING"}
-            data-listing-id={card.listingId}
-            onClick={() => recordClick(placement, card)}
-          >
-            <span className="ai-shelf__image" aria-hidden>{card.imagePath ? <SmartImage src={card.imagePath} alt="" /> : null}</span>
-            <span className="ai-shelf__body">
-              <span className="ai-top-bar-ad__label">{card.label}</span>
-              <strong className="ai-shelf__title">{card.title}</strong>
-              {card.connectOfferId ? (
-                <span className="ai-shelf__meta" data-testid="conversation-ad-shelf-connect">
-                  {card.price ? <span dir="ltr" className="num">{card.price} {card.currency}</span> : null} · {card.sellerName}
-                </span>
-              ) : card.kind === "STORE" ? (
-                <span className="ai-shelf__meta">متجر على جاسم</span>
-              ) : card.price ? (
-                <span dir="ltr" className="num ai-shelf__meta">{card.price} {card.currency}</span>
-              ) : null}
-              {card.kind !== "STORE" ? <OfferLine offer={card.offer} className="ai-shelf__meta" /> : null}
-            </span>
-          </Link>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-const STRIP_SLOTS = ["TOP_BAR", ...SHELF_SLOTS] as const;
+type StripProps = Opens & { conversationId?: string; onScreen?: OnScreen; onState?: (state: AdPlace) => void };
 
 /**
- * One paid strip above the conversation, never a stack of them. Its turn starts at a different space
- * for each conversation, so every space that was sold is seen; an empty one passes to the next.
- * Results that already carry a labelled ad need no strip above them.
+ * The promoted ad above the conversation: one line outside the scrolling thread, so it never covers a message.
+ * Its turn starts at a different space for each conversation, so every space that was sold is seen; an empty
+ * one passes to the next. Results that already carry a labelled ad need none above them.
  */
-export function SponsoredStrip({ conversationId, onScreen, resultsHaveAd, onNone }: { conversationId?: string; onScreen?: OnScreen; resultsHaveAd?: boolean; onNone?: () => void }) {
-  return resultsHaveAd ? null : <StripTurn key={onScreen?.key ?? ""} conversationId={conversationId} onScreen={onScreen} onNone={onNone} />;
+export function SponsoredStrip({ resultsHaveAd, ...props }: StripProps & { resultsHaveAd?: boolean }) {
+  useReport(Boolean(resultsHaveAd), true, props.onState);
+  return resultsHaveAd ? null : <StripTurn key={props.onScreen?.key ?? ""} {...props} />;
 }
 
-function StripTurn({ conversationId, onScreen, onNone }: { conversationId?: string; onScreen?: OnScreen; onNone?: () => void }) {
-  const [start] = useState(() => (conversationId ? [...conversationId].reduce((sum, char) => sum + char.charCodeAt(0), 0) : Math.floor(Math.random() * STRIP_SLOTS.length)) % STRIP_SLOTS.length);
+function StripTurn({ onState, ...props }: StripProps) {
+  const [start] = useState(() => (props.conversationId ? [...props.conversationId].reduce((sum, char) => sum + char.charCodeAt(0), 0) : Math.floor(Math.random() * STRIP_SLOTS.length)) % STRIP_SLOTS.length);
   const [passed, setPassed] = useState(0);
-  useEmpty(passed >= STRIP_SLOTS.length, () => onNone?.());
-  if (passed >= STRIP_SLOTS.length) return null;
+  const none = passed >= STRIP_SLOTS.length;
+  useEffect(() => onState?.("PENDING"), []);
+  useReport(none, false, onState);
+  if (none) return null;
   const slot = STRIP_SLOTS[(start + passed) % STRIP_SLOTS.length]!;
-  const props = { conversationId, onScreen, onEmpty: () => setPassed((value) => value + 1) };
-  return slot === "TOP_BAR" ? <TopBarSponsored key={slot} {...props} /> : <ShelfBlock key={slot} placement={slot} {...props} />;
+  return <PromotedLine key={slot} slot={slot} {...props} onState={(state) => (state === "NONE" ? setPassed((value) => value + 1) : onState?.(state))} />;
 }
 
-function TopBarSponsored({ conversationId, onScreen, onEmpty }: StripProps) {
-  const { cards, settled } = usePlacement("TOP_BAR", conversationId, undefined, onScreen);
-  useEmpty(settled && !cards.length, onEmpty);
-  const card = cards[0];
+function PromotedLine({ slot, conversationId, onScreen, onOpenListing, onState }: StripProps & { slot: StripSlot }) {
+  const placement = usePlacement(slot, slot === "HERO" ? undefined : conversationId, undefined, onScreen);
+  // A product that is in the results already leaves the line at once.
+  const cards = placement.cards.filter((card) => !onScreen?.listingIds.includes(card.listingId));
+  const { index, hold } = useRotation(cards.length, 7000);
+  useReport(placement.settled, cards.length > 0, onState);
+  const card = cards[index];
   if (!card) return null;
+  const heading = HEADINGS[slot];
+  const id = heading ? "conversation-ad-shelf" : "top-bar-sponsored";
   return (
-    <aside className="ai-top-bar-ad" aria-label="إعلان ممول" data-testid="top-bar-sponsored">
-      <Link href={card.path} className="ai-top-bar-ad__link" data-testid="top-bar-sponsored-card" data-kind={card.kind ?? "LISTING"} data-listing-id={card.listingId} onClick={() => recordClick("TOP_BAR", card)}>
-        <span className="ai-top-bar-ad__image" aria-hidden>{card.imagePath ? <SmartImage src={card.imagePath} alt="" /> : null}</span>
-        <span className="ai-top-bar-ad__label" data-testid="top-bar-sponsored-label">{card.label}</span>
-        <strong className="ai-top-bar-ad__title">{card.title}</strong>
-        {card.kind !== "STORE" && card.price ? <span dir="ltr" className="num ai-top-bar-ad__price">{card.price} {card.currency}</span> : null}
-        {card.kind !== "STORE" ? <OfferLine offer={card.offer} className="ai-top-bar-ad__offer" /> : null}
+    <aside className="ai-top-bar-ad" aria-label={heading ? `${heading} — إعلان ممول` : "إعلان ممول"} data-testid={id} data-placement={slot} {...hold}>
+      <Link href={card.path} className="ai-top-bar-ad__link" data-testid={`${id}-card`} data-kind={card.kind ?? "LISTING"} data-listing-id={card.listingId} onClick={(event) => openCard(slot, card, event, onOpenListing)}>
+        <span className="ai-top-bar-ad__image" aria-hidden>{card.imagePath ? <SmartImage key={card.listingId} src={card.imagePath} alt="" eager /> : null}</span>
+        <span className="ai-top-bar-ad__body">
+          <strong className="ai-top-bar-ad__title">{card.title}</strong>
+          <span className="ai-top-bar-ad__meta">
+            <span className="ai-top-bar-ad__label" data-testid={`${id}-label`}>{card.label}</span>
+            {heading ? <span>{heading}</span> : null}
+            {card.connectOfferId ? <span data-testid="conversation-ad-shelf-connect">{card.sellerName}</span> : card.kind === "STORE" ? <span>متجر على جاسم</span> : null}
+            {card.kind !== "STORE" && card.offer ? <span data-testid="sponsored-offer">{card.offer.label}</span> : null}
+          </span>
+        </span>
+        {card.kind !== "STORE" && card.price ? <bdi dir="ltr" className="num ai-top-bar-ad__price">{card.price} {card.currency}</bdi> : null}
+        <ChevronLeft size={18} className="shrink-0" aria-hidden />
       </Link>
     </aside>
   );

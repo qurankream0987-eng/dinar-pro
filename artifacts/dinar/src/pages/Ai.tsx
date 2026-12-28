@@ -43,11 +43,12 @@ import {
 import { retireWelcomeKey } from "@/features/ai/WelcomeSponsored";
 import { InteractiveCircuitBg } from "@/features/ai/InteractiveCircuitBg";
 import { LISTING_REQUEST, type ListingRequest } from "@/lib/listing-request";
-import { HeroSponsored, SidebarSponsored, SponsoredStrip, useAdTurn } from "@/features/ai/DisplaySponsored";
+import { HomeBanner, SidebarSponsored, SponsoredStrip, type AdPlace } from "@/features/ai/DisplaySponsored";
 import { DemandAlertStrip } from "@/features/ai/DemandAlertStrip";
-import { NewOrderStrip, OfferStrip, useStripWaiting } from "@/features/ai/DirectOrderCard";
+import { NewOrderStrip, OfferStrip } from "@/features/ai/DirectOrderCard";
+import { BirdTurn, NoticeSlot } from "@/features/ai/NoticeSlot";
 import { DeliveryJobs } from "@/features/ai/OrderCarrier";
-import { JassimBirdGuestStrip, JassimBirdStrip } from "@/features/ai/JassimBird";
+import { JassimBirdGuestStrip, JassimBirdStrip, birdResumeWaiting } from "@/features/ai/JassimBird";
 import {
   lazy,
   Suspense,
@@ -460,8 +461,11 @@ export default function AiPage() {
       }
     return undefined;
   }, [messages]);
-  const adTurn = useAdTurn(activeId ?? undefined, onScreen?.key);
-  const stripWaiting = useStripWaiting();
+  // Above a conversation there is one thing at a time: what waits for this person, else the bird, else one ad.
+  const [topAd, setTopAd] = useState<AdPlace>("PENDING");
+  const [notices, setNotices] = useState(0);
+  const [allNotices, setAllNotices] = useState(false);
+  const [updateLines, setUpdateLines] = useState(0);
   const showWelcome =
     messages.length === 0 && !detail.isLoading && !detail.isError;
   const visibleMessages = messages.slice(-visibleMessageCount);
@@ -952,6 +956,44 @@ export default function AiPage() {
     }
   }, [activeConversation, activeId, streaming, verifyingTurn?.messageId]);
 
+  // What is read from its first line, not from its last: cards taller than the screen, and details opened by a
+  // tap. It is held there while it loads; the reader's own hand ends the hold at once.
+  const HOLD_MS = 4000;
+  const held = useRef<{ place: () => Element | null; until: number } | null>(null);
+  const holdStart = (viewport: HTMLElement) => {
+    if (!held.current) return false;
+    if (Date.now() > held.current.until) {
+      held.current = null;
+      return false;
+    }
+    shouldAutoFollow.current = false;
+    follower.stop();
+    const place = held.current.place();
+    if (place?.isConnected) viewport.scrollTop += place.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 16;
+    return true;
+  };
+  // Written text keeps its end in view, and a reader who moved is left where they are.
+  const freshAnswer = useRef(false);
+  const startOfLongAnswer = (viewport: HTMLElement) => {
+    if (!freshAnswer.current || !shouldAutoFollow.current || !messages.at(-1)?.blocks.length) return false;
+    const answer = [...viewport.querySelectorAll<HTMLElement>('[data-testid^="message-assistant-"]')].at(-1);
+    if (!answer || answer.offsetHeight <= viewport.clientHeight) return false;
+    const written = [...answer.querySelectorAll<HTMLElement>(".ai-assistant-text")].reduce((sum, text) => sum + text.offsetHeight, 0);
+    if (written > viewport.clientHeight / 2) return false;
+    freshAnswer.current = false;
+    const id = answer.dataset.testid;
+    held.current = { place: () => viewport.querySelector(`[data-testid="${id}"]`), until: Date.now() + HOLD_MS };
+    return holdStart(viewport);
+  };
+  // Another conversation opens at its end; the first answer of a new one gives it its id and is still fresh.
+  const lastOpen = useRef(activeId);
+  useEffect(() => {
+    if (lastOpen.current) {
+      freshAnswer.current = false;
+      held.current = null;
+    }
+    lastOpen.current = activeId;
+  }, [activeId]);
   useLayoutEffect(() => {
     const viewport = conversationViewportRef.current;
     if (!viewport) return;
@@ -961,7 +1003,11 @@ export default function AiPage() {
       previousScrollHeight.current = null;
       return;
     }
-    if (streaming) glideUntil.current = Date.now() + 1500;
+    if (streaming) {
+      glideUntil.current = Date.now() + 1500;
+      freshAnswer.current = true;
+      held.current = null;
+    } else if (startOfLongAnswer(viewport)) return;
     if (shouldAutoFollow.current) {
       follower.follow(viewport, Date.now() < glideUntil.current);
       setShowJumpToBottom(false);
@@ -982,6 +1028,8 @@ export default function AiPage() {
     const content = threadContentRef.current;
     if (!viewport || !content) return;
     const observer = new ResizeObserver(() => {
+      holdStart(viewport);
+      if (!streaming) startOfLongAnswer(viewport);
       const distanceFromBottom =
         viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
       if (shouldAutoFollow.current) {
@@ -995,7 +1043,7 @@ export default function AiPage() {
     observer.observe(content);
     observer.observe(viewport);
     return () => observer.disconnect();
-  }, [messages.length, visibleMessages.length]);
+  }, [messages.length, visibleMessages.length, streaming]);
 
   const refreshConversationData = (conversationId: string) => {
     void queryClient.invalidateQueries({ queryKey: ["offers-awaiting"] });
@@ -1989,6 +2037,7 @@ export default function AiPage() {
   const jumpToTopOrMessageStart = () => {
     const viewport = conversationViewportRef.current;
     if (!viewport) return;
+    held.current = null;
     shouldAutoFollow.current = false;
     follower.stop();
     userScrollUntil.current = Date.now() + 3000;
@@ -2014,6 +2063,7 @@ export default function AiPage() {
   const jumpToLatest = () => {
     const viewport = conversationViewportRef.current;
     if (!viewport) return;
+    held.current = null;
     shouldAutoFollow.current = true;
     userScrollUntil.current = 0;
     setShowJumpToBottom(false);
@@ -2023,6 +2073,10 @@ export default function AiPage() {
 
   const handleConversationScroll = (event: UIEvent<HTMLDivElement>) => {
     const viewport = event.currentTarget;
+    if (held.current && Date.now() < held.current.until) {
+      setCanScrollUp(viewport.scrollTop > 72);
+      return;
+    }
     const current = {
       top: viewport.scrollTop,
       height: viewport.scrollHeight,
@@ -2196,6 +2250,19 @@ export default function AiPage() {
   const [openedOrder, setOpenedOrder] = useState("");
   // «طلب توصيل جديد» opens the driver's deliveries the same way.
   const [deliveriesOpen, setDeliveriesOpen] = useState(false);
+  const noticeSlot = user && (
+    <NoticeSlot all={allNotices} onAll={setAllNotices} also={updateLines} onCount={setNotices}>
+      <OfferStrip onOpen={runCommand} busy={streaming || !online} />
+      {directOrders && <><NewOrderStrip onOpen={runCommand} busy={streaming || !online} /><DeliveryJobs open={deliveriesOpen} onOpenChange={setDeliveriesOpen} /></>}
+      <DemandAlertStrip onOpen={runCommand} busy={streaming || !online} />
+    </NoticeSlot>
+  );
+  const bird = (home: boolean) => (
+    // At home the banner is seen first; a round chosen before signing in opens at once.
+    <BirdTurn ready={!user || birdResumeWaiting() || !notices} after={home && topAd !== "NONE" ? 15_000 : user && !birdResumeWaiting() ? 1_200 : 0}>
+      {user ? <JassimBirdStrip /> : <JassimBirdGuestStrip />}
+    </BirdTurn>
+  );
   // An update opened while the conversation is already on screen arrives as an event: the page does not load again.
   const [surfaceRequest, setSurfaceRequest] = useState(0);
   useEffect(() => {
@@ -2744,7 +2811,7 @@ export default function AiPage() {
       )}
       {user && (
         <Suspense fallback={null}>
-          <ChatPushPromptCard userId={user.id} />
+          <ChatPushPromptCard userId={user.id} quiet={notices > 0 && !allNotices} all={allNotices} onLines={setUpdateLines} />
         </Suspense>
       )}
       {chatComposer}
@@ -3086,7 +3153,7 @@ export default function AiPage() {
                 </button>
               )}
             </div>
-            <SidebarSponsored collapsed={sidebarCollapsed} onOpenListing={openAdProduct} conversationId={activeId} onScreen={onScreen} refreshKey={`${messages.length}:${String((messages.at(-1) as { id?: unknown } | undefined)?.id ?? "")}`} />
+            {(messages.length === 0 ? topAd !== "PENDING" : notices > 0 ? !onScreen?.hasAd : topAd === "NONE") && <SidebarSponsored collapsed={sidebarCollapsed} onOpenListing={openAdProduct} conversationId={activeId} onScreen={onScreen} refreshKey={`${messages.length}:${String((messages.at(-1) as { id?: unknown } | undefined)?.id ?? "")}`} />}
             <div className="ai-sidebar-footer">
               <button
                 type="button"
@@ -3177,10 +3244,11 @@ export default function AiPage() {
                       // Login and registration inside the conversation (approved interface): same ground, sidebar, composer.
                       <AuthPage register={authRoute === "register"} frame="chat" />
                     ) : (<>
-                    {user && <OfferStrip onOpen={runCommand} busy={streaming || !online} />}
-                    {user && directOrders && <><NewOrderStrip onOpen={runCommand} busy={streaming || !online} /><DeliveryJobs open={deliveriesOpen} onOpenChange={setDeliveriesOpen} /></>}
-                    {user && <DemandAlertStrip onOpen={runCommand} busy={streaming || !online} />}
-                    {user ? <JassimBirdStrip /> : <JassimBirdGuestStrip />}
+                    {noticeSlot}
+                    <div className="ai-home-top">
+                      {!accountLoading && <HomeBanner key={user?.id ?? "guest"} onOpenListing={openAdProduct} onState={setTopAd} />}
+                      {bird(true)}
+                    </div>
                     {user && !activeId && (
                       <UnfinishedOperations
                         userId={user.id}
@@ -3205,19 +3273,22 @@ export default function AiPage() {
               </>
             ) : (
               <div className="ai-thread-region">
-                {/* Jassim Bird: signed-in users only, in the page flow so it never covers the composer. */}
-                {user && <OfferStrip onOpen={runCommand} busy={streaming || !online} />}
-                    {user && directOrders && <><NewOrderStrip onOpen={runCommand} busy={streaming || !online} /><DeliveryJobs open={deliveriesOpen} onOpenChange={setDeliveriesOpen} /></>}
-                    {user && <DemandAlertStrip onOpen={runCommand} busy={streaming || !online} />}
-                    {user ? <JassimBirdStrip /> : <JassimBirdGuestStrip />}
-                {/* One paid strip at most: the top bar or one shape of the shelf. It waits while the bird is out. */}
-                {adTurn.strip && (onScreen || !streaming) && !(user && stripWaiting) && <SponsoredStrip key={activeId ?? "guest"} conversationId={activeId ?? undefined} onScreen={onScreen} resultsHaveAd={onScreen?.hasAd} onNone={() => adTurn.onEmpty("STRIP")} />}
+                {noticeSlot}
+                {bird(false)}
+                {(onScreen || !streaming) && !notices && <SponsoredStrip key={activeId ?? "guest"} conversationId={activeId ?? undefined} onScreen={onScreen} resultsHaveAd={onScreen?.hasAd} onOpenListing={openAdProduct} onState={setTopAd} />}
                 <div
                   ref={conversationViewportRef}
                   role="log"
                   aria-live="off"
                   onScroll={handleConversationScroll}
+                  onClickCapture={(event) => {
+                    const target = event.target as Element;
+                    const results = target.closest("[data-opens-details]")?.closest('[data-testid^="ai-results-"]:is(section)');
+                    held.current = results ? { place: () => results.querySelector("[data-shown-details]"), until: Date.now() + HOLD_MS } : null;
+                    if (results) shouldAutoFollow.current = false;
+                  }}
                   onWheel={(event) => {
+                    held.current = null;
                     if (event.deltaY)
                       userScrollUntil.current = Date.now() + 1500;
                   }}
@@ -3234,6 +3305,7 @@ export default function AiPage() {
                       };
                   }}
                   onTouchMove={(event) => {
+                    held.current = null;
                     const touch = event.touches[0];
                     const origin = touchOrigin.current;
                     if (
@@ -3273,8 +3345,6 @@ export default function AiPage() {
                     ref={threadContentRef}
                     className="mx-auto flex w-full max-w-[960px] flex-col gap-6"
                   >
-                    {/* The first answer decides what an ad may be about; until it arrives there is none. */}
-                    {adTurn.hero && (onScreen || !streaming) && <HeroSponsored onScreen={onScreen} onEmpty={() => adTurn.onEmpty("HERO")} />}
                     {hasOlderMessages && (
                       <button
                         type="button"
