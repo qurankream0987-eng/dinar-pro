@@ -25,6 +25,7 @@ import {
   MODEL_TOOL_CAPABILITIES,
 } from "../src/ai/capability-registry";
 import { comparisonRequest } from "../src/ai/buyer-turn";
+import { advisedSearches } from "../src/ai/smart-turn";
 import { marketFor } from "../src/lib/markets";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
@@ -328,6 +329,24 @@ await test("MS-01c a request for advice is the model's to answer, with the searc
     assert.equal(told.listingIds.length, 2, text);
     assert.match(told.body, /48 ميجابكسل[\s\S]*المواصفات في النصيحة عامة/u, `${text}: general figures stay, said to be general`);
   }
+  // The item is looked up before the model is asked: cards come with advice that searched for nothing, in one model call.
+  const first = await conversationFor(12);
+  const named = `بدي جوال ${run} للسفر، شو الأنسب؟`;
+  script.unshift({ key: named, reply: "ركّز على البطارية. لا تقبل أقل من 5000 مللي أمبير." });
+  calls = 0;
+  const shown = await say(first.cookie, first.conv, named);
+  assert.equal(calls, 1);
+  assert.equal(shown.listingIds.length, 2, shown.body);
+  assert.match(shown.body, /5000 مللي أمبير[\s\S]*المواصفات في النصيحة عامة/u);
+  // A question about no item in the market gets its answer alone.
+  const time = "شو أفضل وقت للرياضة؟";
+  script.unshift({ key: time, reply: "الصباح الباكر أو قبل المغرب." });
+  const plain = await say(first.cookie, first.conv, time);
+  assert.match(plain.body, /الصباح الباكر/u);
+  assert.equal(plain.listingIds.length, 0, plain.body);
+  assert.deepEqual(advisedSearches("بدي سماعات للرياضة، شو الأنسب؟"), ["سماعات رياضة", "سماعات"]);
+  assert.deepEqual(advisedSearches("انصحني بلابتوب للدراسة تحت 300"), ["لابتوب دراسة", "لابتوب"]);
+  for (const none of ["انصحني", "أيهم أفضل؟", "آيفون ولا سامسونج، شو الأفضل؟", "قارن لي بين أول عرضين وقل لي أيهما أفضل ولماذا", "بدي جوال"]) assert.deepEqual(advisedSearches(none), [], none);
   // The same search asked for twice is run once, and the model answers from it; one that keeps asking is stopped.
   const again = { name: "searchListings", arguments: { query: `جوال ${run}` } };
   for (const [slot, times] of [[10, 2], [11, 6]] as const) {
