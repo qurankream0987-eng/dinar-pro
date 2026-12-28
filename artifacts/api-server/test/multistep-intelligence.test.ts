@@ -327,6 +327,21 @@ await test("MS-01c a request for advice is the model's to answer, with the searc
     assert.match(told.body, /للتصوير بكسل 7 أقوى/u, `${text}: ${told.body}`);
     assert.equal(told.listingIds.length, 2, text);
   }
+  // The same search asked for twice is run once, and the model answers from it; one that keeps asking is stopped.
+  const again = { name: "searchListings", arguments: { query: `جوال ${run}` } };
+  for (const [slot, times] of [[10, 2], [11, 6]] as const) {
+    const repeats = await conversationFor(slot);
+    const text = `انصحني بجوال ${run} ${slot}`;
+    script.unshift({ key: text, reply: "للتصوير بكسل 7 أقوى، وريدمي نوت أوفر.", toolSequence: Array.from({ length: times }, () => again) });
+    toolSequenceCalls.delete(text);
+    calls = 0;
+    const told = await say(repeats.cookie, repeats.conv, text);
+    assert.equal(calls, 3, `${times}: one search, one repeat, one last call`);
+    assert.equal(told.listingIds.length, 2, told.body);
+    if (times === 2) assert.match(told.body, /للتصوير بكسل 7 أقوى/u, told.body);
+    else assert.match(told.body, /النتائج التي تحققت منها، ولم أصل إلى جواب أدق/u, told.body);
+  }
+  calls = 0;
   process.env.DINAR_ADVICE_BY_MODEL = "off";
   try {
     const quiet = await conversationFor(8);

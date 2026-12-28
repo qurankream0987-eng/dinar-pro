@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { askedByModel, cardBoundModelProse, keptModelProse, overBudgetNote, resultFacts } from "../src/ai/smart-turn";
+import { askedByModel, cardBoundModelProse, keptModelProse, numbersIn, overBudgetNote, resultFacts } from "../src/ai/smart-turn";
 
 const pixel = { id: "p", title: "جوال بكسل 7 مستعمل", unitPrice: "180.000" };
 const redmi = { id: "r", title: "جوال ريدمي نوت 12", unitPrice: "120.000" };
@@ -71,4 +71,9 @@ test("what the model asked follows the facts, and the facts name the nearest fiv
   assert.match(facts, /^وجدت 23 من العروض/u);
   assert.equal(facts.match(/«/gu)?.length, 5);
   assert.ok(!facts.includes("«سماعة 0»"), "an ad is not named as a nearest result");
+});
+
+test("digits of an id, a time or an address are not the listing's numbers", () => {
+  const known = numbersIn([{ ...pixel, id: "0b61d9aa-61ab-4c61-9961-61aa61bb61cc", createdAt: "2026-12-28T13:47:59.061Z", imageUrl: "/api/storage/61/x61.jpg", photo: "https://cdn.example/61.png", note: "مستعمل 3 أشهر، 1/2 السعر" }]);
+  assert.deepEqual([...known].sort((a, b) => a - b), [1, 2, 3, 7, 180]);
 });
