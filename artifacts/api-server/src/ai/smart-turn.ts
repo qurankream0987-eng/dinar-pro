@@ -1610,6 +1610,20 @@ export function overBudgetNote(message: string, listings: readonly { unitPrice?:
   return prices.every((price) => price > limit) ? `المعروض الآن فوق ${limit} التي ذكرتها.` : `بعضها فوق ${limit} التي ذكرتها؛ راجع السعر في كل بطاقة.`;
 }
 
+const asksAdvice = (message: string) => ASKS_ADVICE.test(message) || /محتار/u.test(message);
+/**
+ * «بدي سماعات للرياضة، شو الأنسب؟» → «سماعات رياضة», then «سماعات» alone. Nothing when no item is named, or when two
+ * things are weighed against each other: which to look up, and how, is then the model's to say.
+ */
+export function advisedSearches(message: string): string[] {
+  if (!asksAdvice(message) || /(?:^|\s)(?:ولا|والا|او|أو|بين|قارن\S*)(?=\s|$)/u.test(message)) return [];
+  const words = needTokens(message.replace(/(نصح\S*|رأيك|رايك|رشح\S*)\s+ب(?=\S{3,})/gu, "$1 ").replace(/[\d٠-٩]+/gu, " "))
+    .filter((word) => word.length > 2 && !ADVICE_WORD.test(word) && !/^(?:انا|محتار\S*|رايك|حلو|حلوه|منيح|منيحه|كويس|كويسه|مناسب|مناسبه|ميزانيتي|هل|ممكن)$/u.test(word));
+  if (!words.length) return [];
+  const whole = words.slice(0, 4).map((word) => word.replace(/^لل(?=\S{3,})/u, "")).join(" ");
+  return [...new Set([whole, words[0]!])];
+}
+
 const NO_BETTER_ANSWER = "هذه النتائج التي تحققت منها، ولم أصل إلى جواب أدق من بياناتها.";
 const ADVICE_WORD = /نصح|قارن|نصيح|ترشح|تختار|راي|رأي|^و?(?:شو|ايش|وش|ماذا|ايهم|ايهما|اي|واحد|واحده|وحده|ال)?(?:افضل|احسن|انسب)?$|^و?(?:طيب|برايك|فيهم|منهم|بينهم|فيها|منها|بين|اول|ثاني|عرضين|منتجين|خيارين|اثنين|قل|قلي|لماذا|ليش|ليه)$/u;
 function answersNeed(message: string, listings: readonly { title: string; category?: string | null }[]) {
@@ -2407,6 +2421,7 @@ export async function executeModelFallback(
   let drafted: Awaited<ReturnType<typeof draftWithClaimGuard>> | undefined;
   let context: ModelContext;
   let usageNote: string | undefined = premiumTrialFallbackNote;
+  let searchedFirst: ToolResult | undefined;
   let lastSearchResult: ToolResult | undefined;
   let lastResourceResult: ToolResult | undefined;
   let lastComparisonResult: ToolResult | undefined;
@@ -2506,6 +2521,27 @@ export async function executeModelFallback(
       currentReservationSettled = false;
       return true;
     };
+    // Advice about a named item starts from what the market has, so its cards come with the advice whatever the model does.
+    // The item itself must be in what was found: «شو أفضل وقت للرياضة؟» brings no cards. The model may still search.
+    if (adviceByModel() && !resumedContinuation && availableTools.some((tool) => tool.name === "searchListings"))
+      try {
+        const searches = advisedSearches(input.message);
+        for (const query of searches) {
+          const there = await searchMarketplaceListings(input.market, { search: query, viewerId: input.actorId, limit: 6 });
+          if (!there.some((listing) => needCoverage([searches.at(-1)!], `${listing.title} ${listing.category ?? ""}`) > 0)) continue;
+          input.onToolSelected?.("searchListings");
+          const read = await executeModelTool("searchListings", JSON.stringify({ query }), toolContext);
+          if (read.result.kind !== "SEARCH" || !read.result.listings.length) continue;
+          seenToolCalls.add(`searchListings:${createHash("sha256").update(stableJson({ query })).digest("hex")}`);
+          lastSearchResult = searchedFirst = read.result;
+          toolFeedback.push({ tool: read.tool, status: "SUCCEEDED", result: compactModelToolResult(read.result) });
+          input.onAdviceResults?.(read.result);
+          break;
+        }
+      } catch (error) {
+        // The advice does not wait for it: the model has the same search among its tools.
+        logger.info({ event: "dinar_advice_search_failed", conversationId: input.conversationId, code: error instanceof ToolRejectedError ? error.code : "READ_FAILED" }, "search before advice failed");
+      }
     for (let round = 0; round <= limits.maxToolCalls; round += 1) {
       throwIfTurnCancelled();
       drafted = await draftWithClaimGuard(gateway, input.message, loopContext, tiering, deadlineAt);
@@ -2761,7 +2797,8 @@ export async function executeModelFallback(
     }
     // A provider outage after a verified read must not discard what DINAR already established.
     const partialRead = lastComparisonResult ?? lastSearchResult ?? lastResourceResult;
-    if (partialRead) {
+    // The search made before the model was asked is no answer of its: without the model, the help that needs none stands.
+    if (partialRead && partialRead !== searchedFirst) {
       const note = outcome.reason === "TIMEOUT"
         ? "انتهى وقت الرد قبل اكتماله؛ هذه النتائج التي تحققت منها، ولم أغيّر شيئًا."
         // A model that still asks for a read in the answer round, where none is offered.
@@ -2915,7 +2952,7 @@ export async function executeModelFallback(
     // Advice that was asked for is kept whole when it can be, general figures («IPX4») included, before it is cut.
     const prose = result.listings.length && !outcome.replyFiltered ? outcome.turn.conversationalReply : undefined;
     const whole = cardBoundModelProse(prose, toolFeedback, result.listings);
-    const guidance = !whole && (ASKS_ADVICE.test(input.message) || /محتار/u.test(input.message))
+    const guidance = !whole && asksAdvice(input.message)
       ? cardBoundModelProse(prose, toolFeedback, result.listings, input.message)
       : undefined;
     const bound = whole ?? (guidance ? undefined : keptModelProse(prose, toolFeedback, result.listings));
