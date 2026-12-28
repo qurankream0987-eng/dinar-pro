@@ -116,8 +116,12 @@ async function readyOffer(campaign: AdsTurnOutcome, actorId: string, market: Mar
   return (await import("./commerce-turn")).readyPromotionTurn({ actorId, market, listingId: card.subject.id });
 }
 
-export async function executeAdsAssistantTurn(input: { conversationId: string; message: string; market: Market; actorId?: string }) {
+export async function executeAdsAssistantTurn(input: { conversationId: string; message: string; market: Market; actorId?: string; /** Their own listing, already named (command-reader.ts). */ focusListingId?: string }) {
   if (!jassimAdsEnabled() || !input.actorId) return null;
+  if (input.focusListingId) {
+    const opened = await adsCampaignConversationTurn({ ...input, actorId: input.actorId, forced: { kind: "OPEN", campaignType: "PRODUCT" }, subjectId: input.focusListingId });
+    return opened ? (await readyOffer(opened, input.actorId, input.market)) ?? storedAdsTurn(opened) : null;
+  }
   // A product named by its own name (مميز، VIP، روح بيع لي) opens that product's prices, not a
   // campaign card that has no slot for it. Loaded here: the commerce turn is the larger module.
   if (NAMED_PRODUCT.test(input.message)) {

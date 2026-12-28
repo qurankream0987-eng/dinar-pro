@@ -73,8 +73,11 @@ const isPrice = (text: string) => /^(?:غير|عدل|حدث|خلي|اجعل|حط
 
 export type CanonicalOfferQuestion = { ask: "AMOUNT" | "DURATION"; message: string };
 
-const ASK_AMOUNT = "كم السعر الجديد أو نسبة الخصم التي تريدها؟ لم يتغير شيء.";
-const ASK_DURATION = "كم يومًا تريد أن يستمر العرض؟ اكتب مثلًا: 7 أيام. لم يتغير شيء.";
+export const OFFER_QUESTIONS = {
+  AMOUNT: "كم السعر الجديد أو نسبة الخصم التي تريدها؟ لم يتغير شيء.",
+  DURATION: "كم يومًا تريد أن يستمر العرض؟ اكتب مثلًا: 7 أيام. لم يتغير شيء.",
+  LISTING: "على أي إعلان من إعلاناتك تريد العرض؟ اكتب اسمه كما يظهر. لم يتغير شيء.",
+} as const;
 
 /** Undefined when the command is no offer or price, or every number in it is the seller's own. */
 export function canonicalOfferQuestion(canonical: string, sellerWords: readonly string[]): CanonicalOfferQuestion | undefined {
@@ -85,14 +88,14 @@ export function canonicalOfferQuestion(canonical: string, sellerWords: readonly 
   const percent = text.match(/(\d+(?:\.\d+)?)\s*(?:%|٪|بالمي?ه)/u)?.[1];
   const amount = percent
     ?? (offer ? text.match(/^\S*(?:\s+\S+)*?\s*(?:ب|بسعر|سعره|سعر)\s+(\d+(?:\.\d+)?)/u) : text.match(/(\d+(?:\.\d+)?)(?!.*\d)/u))?.[1];
-  if (amount === undefined) return { ask: "AMOUNT", message: ASK_AMOUNT };
+  if (amount === undefined) return { ask: "AMOUNT", message: OFFER_QUESTIONS.AMOUNT };
   const value = Number(amount);
   const computed = percent !== undefined && [...numbers].some((old) => [...numbers].some((now) => now < old && Math.abs(((old - now) / old) * 100 - value) < 1));
-  if (!numbers.has(value) && !computed) return { ask: "AMOUNT", message: ASK_AMOUNT };
+  if (!numbers.has(value) && !computed) return { ask: "AMOUNT", message: OFFER_QUESTIONS.AMOUNT };
   if (!offer) return undefined;
   const length = text.match(/لمده\s+(?:(\d+)\s+)?(\S+)/u);
   const unit = length && UNITS.find(([pattern]) => pattern.test(length[2]!));
-  if (!unit || !durations.has(unit[2] ? unit[1] : Number(length[1] ?? 1) * unit[1])) return { ask: "DURATION", message: ASK_DURATION };
+  if (!unit || !durations.has(unit[2] ? unit[1] : Number(length[1] ?? 1) * unit[1])) return { ask: "DURATION", message: OFFER_QUESTIONS.DURATION };
   return undefined;
 }
 

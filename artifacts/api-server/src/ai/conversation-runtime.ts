@@ -85,6 +85,7 @@ import {
   isMarketingRequest,
   isSellerBusinessQuestion,
   isBareRemainingQuestion,
+  resolveCurrentOwnedListings,
 } from "./seller-management";
 import { executeEmploymentTurn, isEmploymentQuery } from "./employment-turn";
 import { deliveryIntent, normalizeDeliveryText, executeDeliveryTurn, isDeliveryQuery } from "./delivery-turn";
@@ -146,6 +147,8 @@ import { logger } from "../lib/logger";
 import { executePersonalMemoryTurn, memoryAcknowledgement } from "./personal-memory-turn";
 import { draftFieldEdit } from "./draft-field-edit";
 import { modelGatewayFor } from "./model-turn";
+import { commandText, mayBeCommand, readCommand } from "./command-reader";
+import { OFFER_QUESTIONS, canonicalOfferQuestion } from "./canonical-offer";
 import { modelListingEditExtractor, type ListingEditExtractor } from "./listing-edit-extraction";
 import { resolveConversationRoute } from "./conversation-router";
 import { isDraftResumeRequest } from "./draft-actions";
@@ -817,6 +820,10 @@ export async function executeAiConversationTurn(
     noModel?: boolean;
     /** routing-mode.ts: ONLY runs just the model consultation (with its canonical re-entry). */
     modelStage?: "ONLY";
+    /** command-reader.ts (HYBRID): the command this message means, read by the model at most once a turn. */
+    commandReader?: () => Promise<{ tool: string; version: number; result: ToolResult } | null>;
+    /** Called when the conversation's own model is asked in this turn. */
+    onModelAsked?: () => void;
   } = {},
 ): Promise<{ tool: string; version: number; result: ToolResult; taskPlan?: TaskPlan }> {
   // The assistant's name «جاسم» (JassimAI, formerly DINAR) at the start of a message is a form of
@@ -1301,6 +1308,8 @@ function isSoftMiss(turn: RuntimeTurn): boolean {
  * theirs. Read as a buyer's search it finds the listing itself, so results are no answer either.
  */
 const OFFER_ON_OWN_LISTING = /(?:^|\s)علي(?:ه|ها|هم)\s+(?:عرض|خصم|تخفيض)(?=\s|$)|(?:^|\s)بدل\s+(?:\S+\s+){1,3}(?:صار|يصير|تصير|خلي(?:ه|ها)?|خل(?:ه|ها))(?=\s|$)|(?:^|\s)(?:خلي(?:ه|ها)|خل(?:ه|ها)|سوي(?:ه|ها)|نزل(?:ه|ها))\s+(?:\S+\s+){0,2}بدل(?=\s|$)/u;
+/** An offer in any wording: read before the listing-edit extractor, which knows fewer of them. */
+const OFFER_WORDS = /عرض|خصم|تخفيض|بدل/u;
 const readAsWrongSearch = (turn: RuntimeTurn, message: string) => turn.result.kind === "SEARCH" && OFFER_ON_OWN_LISTING.test(normalizeMarketplaceText(message));
 const isModelAnswer = (turn: RuntimeTurn) => turn.tool === "smartConversation";
 /** Phase 2: a server-composed display of a verified read is DINAR's own data, not model text. */
@@ -1355,15 +1364,73 @@ async function executeWithRoutingMode(context: RuntimeContext, options: RuntimeO
     const own = await executeRuntime(context, first === NO_MODEL_RESULT ? options : { ...options, noModel: true });
     return first !== NO_MODEL_RESULT && isSoftMiss(own) ? first : own;
   }
-  const before = getModelGatewayCallCount();
-  const legacy = await executeRuntime(context, options);
-  const consulted = getModelGatewayCallCount() > before;
-  if (mode === "HYBRID" && !consulted && (isSoftMiss(legacy) || readAsWrongSearch(legacy, context.message))) {
+  // Only the conversation's own model counts as asked: a small read that failed (a listing edit, a
+  // memory) must not take the second look away.
+  let consulted = false;
+  let read: Promise<RuntimeTurn | null> | undefined;
+  const commandReader = () => (read ??= mode === "HYBRID" ? readCommandTurn(context, options) : Promise.resolve(null));
+  const legacy = await executeRuntime(context, { ...options, commandReader, onModelAsked: () => { consulted = true; } });
+  const wrongSearch = readAsWrongSearch(legacy, context.message);
+  if (mode === "HYBRID" && !consulted && (isSoftMiss(legacy) || wrongSearch)) {
+    const command = await commandReader();
+    if (command) return command;
     // One model consultation; only a DINAR re-entry that found something replaces the empty reading.
     const second = await executeRuntime(context, { ...options, modelStage: "ONLY" });
     if (second !== NO_MODEL_RESULT && !isModelAnswer(second) && !isSoftMiss(second)) return second;
   }
   return legacy;
+}
+
+/**
+ * The command the model read in this message (command-reader.ts), run through the runtime as if it had
+ * been typed, with the model disabled. Null when it reads none, when a decision or an open review is
+ * waiting for the person's own words, or when no model may be asked.
+ */
+async function readCommandTurn(context: RuntimeContext, options: RuntimeOptions): Promise<RuntimeTurn | null> {
+  const actorId = context.actorId;
+  if (!actorId || options.noModel || options.planStep || isDecisionUtterance(context.message)) return null;
+  const rows = await db.select({ id: messages.id, actor: messages.actor, body: messages.body, metadata: messages.metadata }).from(messages)
+    .where(eq(messages.conversationId, context.conversationId)).orderBy(desc(messages.createdAt)).limit(8);
+  // Another party's words delivered by an inquiry are never read as the user's.
+  const recent = rows.filter((row) => row.id !== context.currentMessageId && !(row.metadata as { inquiryDelivery?: unknown; inquiryContent?: unknown } | null)?.inquiryDelivery && !(row.metadata as { inquiryContent?: unknown } | null)?.inquiryContent)
+    .reverse().map((row) => ({ actor: String(row.actor), body: String(row.body ?? "") }));
+  const lastReply = [...recent].reverse().find((row) => row.actor === "ASSISTANT")?.body;
+  if (!mayBeCommand(context.message, lastReply) || (await hasOpenReview(context.conversationId, context.market.id, actorId))) return null;
+  const owned = (await resolveCurrentOwnedListings(context.market, actorId)).filter((listing) => String(listing.status) === "PUBLISHED").slice(0, 24);
+  const gateway = options.modelGateway ?? (await modelGatewayFor(undefined, { marketId: context.market.id, countryCode: context.market.countryCode, currencyCode: context.market.currencyCode }));
+  if (!gateway) return null;
+  if (!(await hasAiAllowance({ kind: "USER", userId: actorId, market: context.market }, "TEXT_REQUEST").catch(() => false)) || !(await globalGuardOpen(context.market).catch(() => false))) return null;
+  const metered = await meteredPlatformGateway(gateway, { purpose: "PLATFORM_COMMAND_READING", resource: "TEXT_REQUEST", policy: await aiUsagePolicyFor(context.market) });
+  if (!metered.gateway) return null;
+  const read = await readCommand(metered.gateway, { message: context.message, recent, listings: owned.map((listing) => String(listing.title ?? "")) }).finally(() => metered.settle());
+  if (!read) return null;
+  const listing = read.listing ? owned[read.listing - 1] : owned.length === 1 ? owned[0] : undefined;
+  const text = commandText(read, listing ? String(listing.title ?? "") : undefined);
+  const done = (turn: RuntimeTurn): RuntimeTurn => {
+    options.onToolSelected?.(turn.tool);
+    return { ...turn, result: { ...turn.result, modelRouted: { canonicalRequest: text } } };
+  };
+  if (read.command === "PROMOTE_ITEM" && listing) {
+    const plan = await executeAdsAssistantTurn({ conversationId: context.conversationId, message: text, market: context.market, actorId, focusListingId: listing.id });
+    if (plan) return done(plan);
+  }
+  if (read.command !== "OFFER") {
+    const turn = await executeAiConversationTurn({ ...context, message: text }, { ...options, planStep: true, noModel: true, commandReader: undefined });
+    return isSoftMiss(turn) || turn.result.kind === "SEARCH" ? null : done(turn);
+  }
+  const ask = (missing: keyof typeof OFFER_QUESTIONS): RuntimeTurn => done({ tool: "dinarConversationTurn", version: 1, result: {
+    kind: "SURFACE", surface: "ADVICE", query: { kind: "CONVERSATION", ownerId: actorId }, listings: [], prompt: OFFER_QUESTIONS[missing],
+    advice: { kind: "CLARIFICATION_REQUIRED", scope: "CONVERSATION", missing },
+  } });
+  // Someone with nothing published has no offer to make: the conversation answers them.
+  if (!owned.length) return null;
+  const question = canonicalOfferQuestion(text, [context.message, ...recent.filter((row) => row.actor === "USER").slice(-3).map((row) => row.body)]);
+  if (question) return ask(question.ask);
+  const review = await executeSellerListingManagementTurn({
+    conversationId: context.conversationId, currentMessageId: context.currentMessageId, message: text, market: context.market, actorId,
+    ...(listing ? { focusListingId: listing.id } : {}),
+  });
+  return review ? done(review) : ask("LISTING");
 }
 
 async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions): Promise<RuntimeTurn> {
@@ -1412,6 +1479,9 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
   const modelFallback = async (): Promise<RuntimeTurn | null> => {
     if (options.noModel) return null;
     if (unansweredAdvice) return unansweredAdvice;
+    const command = await options.commandReader?.();
+    if (command) return command;
+    options.onModelAsked?.();
     const turn = await executeModelFallback(
       {
         conversationId: context.conversationId,
@@ -2225,6 +2295,8 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
   // and fields as data; the server grounds every value and shows the ordinary review card.
   // Otherwise the fixed parsers' own question («which listing?», «write the change clearly») stands.
   if (!hasListingPhotos && context.actorId && !options.noModel && !options.planStep) {
+    const offer = OFFER_WORDS.test(normalizeMarketplaceText(context.message)) ? await options.commandReader?.() : null;
+    if (offer) return offer;
     const modelEdit = await executeModelListingEditTurn({
       conversationId: context.conversationId,
       message: context.message,
