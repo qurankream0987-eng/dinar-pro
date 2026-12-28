@@ -848,11 +848,22 @@ function EditTerms({ card, send }: { card: MerchantCard; send: Send }) {
   );
 }
 
+/** The draft «روّج» was just pressed on: its payment opens at once, without a second button to look for. */
+let approvedDraft = "";
+
 function MerchantCardView({ initial, stats: initialStats, send }: { initial: MerchantCard; stats: Stats | null; send?: Send }) {
   const [card, setCard] = useState(initial);
   const [stats, setStats] = useState(initialStats);
   const [paid, setPaid] = useState(false);
   const { birdOnRequest } = useAccount();
+  // After «روّج» the payment is brought into view, once; the reply has already scrolled to its own start by then.
+  const showPayment = useCallback((box: HTMLDivElement | null) => {
+    if (!box || approvedDraft !== initial.id) return;
+    window.setTimeout(() => {
+      if (approvedDraft === initial.id) box.scrollIntoView({ block: "center" });
+      approvedDraft = "";
+    }, 900);
+  }, [initial.id]);
   useEffect(() => setCard(initial), [initial]);
   // Newer figures from the conversation replace the ones shown; a card without figures keeps them.
   useEffect(() => {
@@ -970,13 +981,13 @@ function MerchantCardView({ initial, stats: initialStats, send }: { initial: Mer
       )}
       <p className="jb-note">{card.sandboxNote}</p>
       {card.status === "DRAFT" && card.payment?.checkoutUrl && (
-        <div className="mt-2"><EmbeddedPayment url={card.payment.checkoutUrl} testId="bird-checkout-link" words={false} active={Boolean(send)} onPaid={() => setPaid(true)} /></div>
+        <div className="mt-2" ref={showPayment}><EmbeddedPayment url={card.payment.checkoutUrl} testId="bird-checkout-link" words={false} start={approvedDraft === card.id} active={Boolean(send)} onPaid={() => setPaid(true)} /></div>
       )}
       {card.status === "DRAFT" && card.payment?.pending && !card.payment.checkoutUrl && <p className="jb-note">الدفع قيد الإتمام؛ يبدأ الطائر بعد تأكيده.</p>}
       {send && birdOnRequest && card.status === "DRAFT" && !card.payment?.checkoutUrl && <EditTerms card={card} send={send} />}
       {send && (
         <div className="mt-2 flex flex-wrap gap-2">
-          {card.canApprove && !(card.status === "DRAFT" && card.payment?.checkoutUrl) && <Button size="sm" icon={<Check size={16} aria-hidden />} onClick={() => send("موافق")} data-testid="jassim-bird-approve">{card.payment?.mode === "PROVIDER" ? (card.payment.pending ? "فتح صفحة الدفع" : birdOnRequest ? "روّج" : "موافق والدفع") : birdOnRequest ? "روّج" : "موافق واعتماد"}</Button>}
+          {card.canApprove && !(card.status === "DRAFT" && card.payment?.checkoutUrl) && <Button size="sm" icon={<Check size={16} aria-hidden />} onClick={() => { approvedDraft = card.id; send("موافق"); }} data-testid="jassim-bird-approve">{card.payment?.mode === "PROVIDER" ? (card.payment.pending ? "فتح صفحة الدفع" : birdOnRequest ? "روّج" : "موافق والدفع") : birdOnRequest ? "روّج" : "موافق واعتماد"}</Button>}
           {/* A draft opened before the suggestions: one tap lets Jassim complete it. */}
           {birdOnRequest && card.status === "DRAFT" && card.missing.length > 0 && <Button size="sm" icon={<Check size={16} aria-hidden />} onClick={() => send(`روّج بالطائر لإعلاني «${card.productTitle}»`)} data-testid="jassim-bird-complete">روّج</Button>}
           {card.canPause && <Button size="sm" variant="secondary" icon={<Pause size={16} aria-hidden />} onClick={() => send("أوقف حملة جاسم الطائر")}>إيقاف مؤقت</Button>}

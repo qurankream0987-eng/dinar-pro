@@ -338,6 +338,9 @@ test("BR-06 the phrases follow the switch: a player gets a bird, a seller a camp
     for (const [data, prompt, answer] of [
       [{ title: "جاكيت", attributes: { color: "أسود", brand: "Zara" } }, "ما لون «جاكيت»؟", "أسود"],
       [{ title: "جاكيت", attributes: { color: "أسود، أبيض، أحمر", brand: "Zara" } }, "ما ماركة «جاكيت»؟", "Zara"],
+      // A question never carries its own answer: another fact is asked, or the name is left out.
+      [{ title: "كرسي مكتب أسود مستعمل", attributes: { color: "أسود", brand: "Ikea", condition: "مستعمل" } }, "ما ماركة «كرسي مكتب أسود مستعمل»؟", "Ikea"],
+      [{ title: "كرسي مكتب أسود مستعمل", attributes: { condition: "مستعمل" } }, "هل هذا المنتج جديد أم مستعمل؟", "مستعمل"],
       [{ title: "ان البيع جاكيتي" }, "ما المنتج الذي يحمله لك جاسم الطائر؟", "جاكيتي"],
     ] as const) {
       const question = suggestedQuestion(data);
