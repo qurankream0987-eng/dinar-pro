@@ -2455,6 +2455,7 @@ router.get("/ai/conversations/:id", requireAuth, async (req, res) => {
           blocks: blocksByMessage.get(row.id) ?? [],
           ...(row.actor === "USER" && ["pending", "completed", "failed", "uncertain"].includes(String(row.metadata.turnStatus))
             ? { turnStatus: row.metadata.turnStatus } : {}),
+          ...(row.actor === "USER" && typeof row.metadata.fromCard === "string" ? { fromCard: row.metadata.fromCard } : {}),
           ...(row.actor === "ASSISTANT" && typeof row.metadata.replyToMessageId === "string"
             ? { replyToMessageId: row.metadata.replyToMessageId } : {}),
           ...(actionReceipts.length ? { actionReceipts } : {}),
@@ -2853,7 +2854,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
     : undefined;
   if (input.location && videoObjectPaths.length) throw fail(400, "لا يمكن إرسال فيديو مع الموقع في الرسالة نفسها");
   const modelPreference = input.modelPreference ?? "DEFAULT";
-  const turnMetadata = { imageObjectPaths, modelPreference, ...(videoObjectPaths.length ? { videoObjectPaths } : {}), ...(locationDigest ? { locationDigest } : {}) };
+  const turnMetadata = { imageObjectPaths, modelPreference, ...(videoObjectPaths.length ? { videoObjectPaths } : {}), ...(locationDigest ? { locationDigest } : {}), ...(input.fromCard ? { fromCard: input.fromCard } : {}) };
   const turnId = randomUUID();
   // Phase 8: how long the user waited, kept with the message so reports need no extra table.
   const turnStartedAt = Date.now();
@@ -3072,6 +3073,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
     const completedTurnMetadata = {
       turnStatus: "completed",
       ...(execution.taskPlan ? { taskPlan: execution.taskPlan } : {}),
+      ...(input.fromCard ? { fromCard: input.fromCard } : {}),
     };
     // Connect trial over without Go/Pro: told once, in the account's first reply after it ended.
     const connectNotice = await connectTrialEndedNotice(req.actor!.id, market).catch(() => null);

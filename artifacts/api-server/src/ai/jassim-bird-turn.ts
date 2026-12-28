@@ -20,8 +20,8 @@ import { randomUUID } from "node:crypto";
 import { ANSWERS_PROMOTE, birdIntent as readBirdIntent, birdNamedStore, birdNameMatches, type BirdIntent } from "./bird-phrases";
 import { premiumPlansTurn } from "./commerce-turn";
 import { PREMIUM_ADS_REFUSAL, premiumAdsAllowed } from "../lib/premium-ads-gate";
-import { desc, eq } from "drizzle-orm";
-import { aiUiBlocks, db } from "@workspace/db";
+import { and, desc, eq } from "drizzle-orm";
+import { aiUiBlocks, db, messages } from "@workspace/db";
 import { foldArabicLetters, normalizeDigits } from "./arabic-normalization";
 import { sellerAdsListings } from "../lib/jassim-ads";
 import { formatJod } from "../lib/ads/bird-pricing";
@@ -67,7 +67,7 @@ import {
   type BirdView,
 } from "../lib/ads/jassim-bird";
 import { walletCopy } from "../lib/ads/ad-wallet";
-import { fillBirdDraft } from "../lib/ads/bird-suggestion";
+import { SUGGESTED_WINNERS, fillBirdDraft } from "../lib/ads/bird-suggestion";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
 
@@ -150,7 +150,7 @@ function ordinalOf(t: string): number | undefined {
 
 // ─── Draft fields from one merchant sentence ─────────────────────────────────
 
-const FIELD_CUE = /(?:السؤال|سؤال|الجواب|الاجابه|الجائزه|جائزه|فائز|فايز|رابح|المده|مده|يوم|ايام|ساعه|ساعات|اسبوع|محاول|الجميع\s+يفوز|الكل\s+يفوز|غير\s+محدود|مراحل|كلمه\s+(?:سر|مفتاحيه)|الكميه|عدد)/u;
+const FIELD_CUE = /(?:السؤال|سؤال|الجواب|الاجابه|الجائزه|جائزه|فائز|فايز|رابح|يفوز|يربح|المده|مده|يوم|ايام|ساعه|ساعات|اسبوع|محاول|الجميع\s+يفوز|الكل\s+يفوز|غير\s+محدود|مراحل|كلمه\s+(?:سر|مفتاحيه)|الكميه|عدد)/u;
 
 const FIELD_LABEL = /(?:^|\s)(?:ال)?(?:سؤال|جائزه|فائزين|فايزين|مده|محاولات)(?:\s|$)|لمده|عدد\s+(?:ال)?(?:فائزين|فايزين|محاولات)/u;
 
@@ -169,13 +169,30 @@ function untilNextField(value: string) {
     .trim();
 }
 
-type ParsedFields = { patch: BirdDraftPatch; stage?: { index: number | "APPEND"; insert?: boolean; prompt: string; answers: string[] } };
+/** «أزرق أو ازرق», «أسود، اسود»: the accepted answers in what follows «الجواب». */
+const answersOf = (value: string) =>
+  untilNextField(value)
+    .split(/\s*(?:\/|\||،|,|\s+أو\s+|\s+او\s+)\s*/u)
+    .map((answer) => answer.trim().replace(/[.؟?!]+$/u, ""))
+    .filter(Boolean);
+
+/** The campaign's own product as the prize (THIS), or a product of the seller's to be found by its name (NAMED). */
+type ParsedFields = { patch: BirdDraftPatch; product?: "THIS" | "NAMED"; stage?: { index: number | "APPEND"; insert?: boolean; prompt: string; answers: string[] } };
+
+const COUNTED: Record<string, number> = { ثلاث: 3, اربع: 4, خمس: 5, ست: 6, سبع: 7, ثمان: 8, ثماني: 8, تسع: 9, عشر: 10 };
+/** «ثلاثة فائزين», «خمسة أيام»: a number word beside its unit reads as its digits. */
+const withDigits = (t: string) => t.replace(/(?<=^|\s)(ثلاث|اربع|خمس|ست|سبع|ثماني?|تسع|عشر)(?:ه|ة)?(?=\s+(?:فائز|فايز|رابح|جوائز|ايام|ساعات|اسابيع|محاول))/gu, (_, word: string) => String(COUNTED[word]));
+
+const FREE = /(?:^|\s)(?:مجان\S*|ببلاش|بلاش|هديه)(?:\s|$)/u;
+/** «المنتج نفسه مجانًا», «نفس المنتج», «المنتج»: the whole prize is the advertised product. */
+const PRODUCT_ITSELF = /^(?:نفس\s+)?(?:ال)?(?:منتجي?|سلعه|سلعتي|قطعه)(?:\s+(?:نفسه|نفسها|ذاته|ذاتها|كاملا?|هذا|هذه|المعلن\s+عنه))*(?:\s+(?:مجان\S*|ببلاش|هديه))?(?:\s+لل?\s*(?:فائز|فايز|رابح)\S*)?$/u;
 
 export function parseBirdFields(message: string, minorUnitScale = 3): ParsedFields {
   const raw = normalizeDigits(message).replace(/\r/g, "");
-  const t = normalizeBirdText(message);
+  const t = withDigits(normalizeBirdText(message));
   const patch: BirdDraftPatch = {};
   let stage: ParsedFields["stage"];
+  let product: ParsedFields["product"];
 
   // «السؤال: ما لون الشعار؟ الجواب: أزرق أو ازرق», «السؤال الثاني: … والإجابة: …», «أضف سؤال: …».
   const question = raw.match(
@@ -183,10 +200,7 @@ export function parseBirdFields(message: string, minorUnitScale = 3): ParsedFiel
   );
   if (question) {
     const prompt = question[3]!.trim().replace(/\s+/g, " ");
-    const answers = untilNextField(question[4]!)
-      .split(/\s*(?:\/|\||،|,|\s+أو\s+|\s+او\s+)\s*/u)
-      .map((answer) => answer.trim().replace(/[.؟?!]+$/u, ""))
-      .filter(Boolean);
+    const answers = answersOf(question[4]!);
     const named = question[2] ? STAGE_ORDINALS.find(([pattern]) => pattern.test(question[2]!))?.[1] : undefined;
     // «أضف سؤال: …» goes to the end; «أضف السؤال الثالث: …» is inserted as the third; «السؤال الثالث: …» replaces it.
     if (prompt && answers.length)
@@ -208,7 +222,7 @@ export function parseBirdFields(message: string, minorUnitScale = 3): ParsedFiel
       const amount = beside ?? (numbers.length === 1 ? [numbers[0]!, numbers[0]!] : null);
       let kind: BirdRewardKind = "PHYSICAL";
       if (/(?:نقد|نقدي|نقدا|كاش)/u.test(folded) && amount) kind = "CASH";
-      else if (/(?:كوبون|قسيمه|كود\s+خصم|رمز\s+خصم|خصم)/u.test(folded)) kind = "COUPON";
+      else if (/(?:كوبون|قسيمه|كود\s+خصم|رمز\s+خصم|خصم|توصيل|شحن\s+مجان)/u.test(folded)) kind = "COUPON";
       else if (/(?:رقمي|رقميه|اشتراك|كود\s+تفعيل|بطاقه\s+(?:هدايا|رقميه|شحن)|تحميل|رصيد\s+العاب)/u.test(folded)) kind = "DIGITAL";
       else if (/(?:مبلغ|دينار|دنانير)/u.test(folded) && amount) kind = "CASH";
       patch.rewardKind = kind;
@@ -217,13 +231,21 @@ export function parseBirdFields(message: string, minorUnitScale = 3): ParsedFiel
     }
   }
 
+  // «الجائزة: المنتج نفسه مجانًا», «المنتج مجاني للفائز», «سماعة بلوتوث مجانية للفائز». Its name comes from the listing.
+  if (patch.rewardLabel) {
+    if (PRODUCT_ITSELF.test(normalizeBirdText(patch.rewardLabel))) product = "THIS";
+  } else if (!question && FREE.test(t) && !/خصم|توصيل|شحن/u.test(t) && /فائز|فايز|رابح|يفوز|يربح/u.test(t))
+    product = /منتج\S*(?:\s+(?:نفسه|نفسها|هذا|سيكون|يكون|راح|رح|يصير))*\s+(?:مجان|ببلاش|هديه)|(?:^|\s)(?:خل|اجعل)(?:ي|ي?ه|ي?ها)\s+(?:مجان|ببلاش|هديه)|(?:ياخذ|يربح|يفوز\s+ب)\S*\s*(?:ال)?منتج/u.test(t) ? "THIS" : "NAMED";
+
   // Winners or stock: «عدد الفائزين 10», «لأول 10», «10 فائزين», «الكمية 50».
   const winners =
     t.match(/(?:عدد\s+(?:ال)?(?:فائزين|فايزين|رابحين|الجوائز)|(?:ال)?كميه(?:\s+المتوفره)?)\s*(\d{1,6})/u) ??
     t.match(/(\d{1,6})\s*(?:فائز|فائزين|فايز|فايزين|رابح|رابحين|جوائز|جائزه)/u) ??
+    t.match(/(?:فائزين|فايزين|رابحين)\s+(\d{1,6})(?:\s|$)/u) ??
     t.match(/(?:^|\s)ل?اول\s+(\d{1,6})(?:\s|$)/u);
-  if (winners) {
-    patch.inventoryTotal = Number(winners[1]);
+  const counted = winners ? Number(winners[1]) : /(?:فائز|فايز|رابح)\s+واحد(?:\s|$)/u.test(t) ? 1 : /(?:فائزين|فايزين|رابحين)\s+اثنين(?:\s|$)|(?:^|\s)(?:فائزان|رابحان)(?:\s|$)/u.test(t) ? 2 : undefined;
+  if (counted !== undefined) {
+    patch.inventoryTotal = counted;
     patch.unlimited = false;
   }
   if (/(?:غير\s+محدود|بلا\s+حدود|بدون\s+حد)/u.test(t)) {
@@ -268,11 +290,27 @@ export function parseBirdFields(message: string, minorUnitScale = 3): ParsedFiel
     const minutes = Math.round((days * 24 + hours) * 60);
     if (minutes > 0) patch.durationMinutes = minutes;
   }
-  return { patch, stage };
+  return { patch, stage, product };
 }
 
+/** Half of a question said alone: «السؤال: ما لون الكرسي؟» or «الجواب: أسود». */
+export function birdQuestionPart(message: string): { question: string } | { answer: string } | undefined {
+  const raw = message.replace(/\s+/g, " ").trim();
+  const change = "(?:و?(?:خل[يّ]*|اجعل|غي?ّ?ر|بد?ّ?ل|عد?ّ?ل)\\s+)?";
+  const answer = raw.match(new RegExp(`^${change}(?:ال)?(?:جواب|إجابة|اجابة|إجابه|اجابه)(?:\\s+الصحيح[ةه]?)?\\s*(?:(?:هو|هي|إلى|الى)\\s+)?[:：]?\\s*(.+)$`, "u"))?.[1]?.trim();
+  if (answer) return answer.split(" ").length <= 12 && !/[؟?]$/u.test(answer) ? { answer } : undefined;
+  if (/(?:جواب|[إا]جاب[ةه])/u.test(raw)) return undefined;
+  const said = raw.match(new RegExp(`^${change}(?:ال)?سؤال\\s*(?:(?:هو|إلى|الى)\\s+)?([:：]?)\\s*(.+)$`, "u"));
+  return said && (said[1] || said[2]!.trim().includes(" ")) ? { question: said[2]!.trim() } : undefined;
+}
+
+/** «ماذا أكتب في السؤال؟», «شو يعني الجواب»: how to fill the card, not a value for it. */
+const ASKS_HOW = /(?:^|\s)(?:ماذا|شو|ايش|وش|شنو|كيف|ما\s+معني|مثال)(?:\s|$)(?=.*(?:سؤال|جواب|اجابه|جائزه))/u;
+const HOW_TO_FILL =
+  "السؤال يطرحه الطائر على الناس، والجواب هو ما يكتبه الفائز. اختر شيئًا يجده المشتري في إعلانك، مثل «السؤال: ما لون الكرسي؟ الجواب: أسود». والجائزة ما تسلّمه أنت للفائز: «الجائزة: خصم 15%» أو «الجائزة: المنتج نفسه مجانًا».";
+
 function hasPatch(fields: ParsedFields) {
-  return Boolean(fields.stage) || Object.keys(fields.patch).length > 0;
+  return Boolean(fields.stage) || Boolean(fields.product) || Object.keys(fields.patch).length > 0;
 }
 
 /**
@@ -746,6 +784,18 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
     }
 
     const merchantContext = Boolean(inView) || mentions;
+    if (targetId && (inView || mentions) && ASKS_HOW.test(t)) return await merchantTurn(actorId, input.market, targetId, HOW_TO_FILL);
+    if (targetId) {
+      const part = birdQuestionPart(input.message);
+      if (part && "question" in part)
+        return await merchantTurn(actorId, input.market, targetId, `سأضع السؤال «${part.question}». ما جوابه الصحيح؟ اكتبه في المحادثة، مثل «الجواب: أسود». لم أغيّر البطاقة بعد.`);
+      const asked = part || inView ? await questionJustSaid(input.conversationId, input.message) : undefined;
+      // After «ما جوابه الصحيح؟» the bare answer is enough.
+      const answer = part?.answer ?? (asked && inView && !FIELD_CUE.test(t) && readsAsAnswer(t) ? input.message.trim() : undefined);
+      const prompt = asked ?? (answer ? ((await loadOwnBirdCampaign(actorId, targetId))?.rules as BirdRules | null)?.stages?.[0]?.prompt : undefined);
+      if (answer && prompt) return await applyEdits(actorId, input, targetId, "", { patch: {}, stage: { index: 0, prompt, answers: answersOf(answer) } });
+      if (answer) return await merchantTurn(actorId, input.market, targetId, "اكتب السؤال مع جوابه، مثل «السؤال: ما لون الكرسي؟ الجواب: أسود».");
+    }
     if (merchantContext || draft) {
       const fields = parseBirdFields(input.message, input.market.minorUnitScale);
       // An open draft away from its card takes only an explicitly labelled field («الجائزة: …»).
@@ -823,6 +873,33 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
   }
 }
 
+/** The question the seller wrote in their previous message, still without its answer. */
+async function questionJustSaid(conversationId: string, message: string): Promise<string | undefined> {
+  const said = await db.select({ body: messages.body }).from(messages).where(and(eq(messages.conversationId, conversationId), eq(messages.actor, "USER"))).orderBy(desc(messages.createdAt)).limit(2);
+  const before = said[0]?.body === message.trim() ? said[1] : said[0];
+  const part = before && birdQuestionPart(before.body);
+  return part && "question" in part ? part.question : undefined;
+}
+
+/**
+ * The prize is a product: the campaign's own, or the seller's listing the sentence names. The words come from the
+ * listing. One winner unless they said how many: each winner takes a whole item.
+ */
+async function productPrize(actorId: string, input: { message: string; market: Market }, fields: ParsedFields, campaign: { listingId: string; inventoryTotal: number | null }): Promise<string> {
+  const listings = await sellerAdsListings(actorId, input.market);
+  const t = ` ${normalizeBirdText(input.message)} `;
+  const named = fields.product === "NAMED" ? listings.filter((item) => t.includes(` ${normalizeBirdText(item.title)} `)).sort((a, b) => b.title.length - a.title.length)[0] : listings.find((item) => item.id === campaign.listingId);
+  if (!named && fields.product === "NAMED") return "";
+  const title = named && !/\d{8}|https?:|www\.|@/u.test(normalizeDigits(named.title)) ? named.title.replace(/\s+/g, " ").trim().slice(0, 70).trim() : "المنتج المعلن عنه";
+  fields.patch.rewardKind = "PHYSICAL";
+  fields.patch.rewardLabel = `${title} مجانًا`;
+  fields.patch.rewardValueMinor = null;
+  if (fields.patch.inventoryTotal !== undefined || (campaign.inventoryTotal !== null && campaign.inventoryTotal !== SUGGESTED_WINNERS)) return `الجائزة الآن «${title}» مجانًا، ويأخذ كل فائز قطعة كاملة تسلّمها أنت.`;
+  fields.patch.inventoryTotal = 1;
+  fields.patch.unlimited = false;
+  return `الجائزة الآن «${title}» مجانًا لفائز واحد، وتسلّمها أنت. لتزيد الفائزين اكتب مثلًا «خلي الفائزين 2».`;
+}
+
 async function createFor(actorId: string, input: { conversationId: string; message: string; market: Market }, listingId: string) {
   const draft = await createBirdDraft({ actorId, market: input.market, listingId, conversationId: input.conversationId });
   const fields = parseBirdFields(input.message, input.market.minorUnitScale);
@@ -834,7 +911,7 @@ async function createFor(actorId: string, input: { conversationId: string; messa
 
 /** With DINAR_BIRD_ON_REQUEST the draft arrives ready; without it the seller fills it, as before. */
 async function suggestTerms(actorId: string, id: string, fields: ParsedFields) {
-  return birdOnRequestEnabled() ? fillBirdDraft({ actorId, id, said: fields.patch, saidQuestion: Boolean(fields.stage) }) : "";
+  return birdOnRequestEnabled() ? fillBirdDraft({ actorId, id, said: fields.product ? { ...fields.patch, rewardKind: "PHYSICAL", inventoryTotal: fields.patch.inventoryTotal ?? 1 } : fields.patch, saidQuestion: Boolean(fields.stage) }) : "";
 }
 
 async function applyEdits(actorId: string, input: { message: string; market: Market }, id: string, lead: string, parsed?: ParsedFields) {
@@ -842,6 +919,9 @@ async function applyEdits(actorId: string, input: { message: string; market: Mar
   if (!hasPatch(fields)) return merchantTurn(actorId, input.market, id, lead);
   const current = await loadOwnBirdCampaign(actorId, id);
   if (!current) return notice(actorId, "لم أجد هذه الحملة.");
+  const prize = fields.product ? await productPrize(actorId, input, fields, current) : "";
+  if (fields.product && !prize && !fields.stage && !Object.keys(fields.patch).length)
+    return merchantTurn(actorId, input.market, id, "لم أجد هذا المنتج بين منتجاتك المنشورة. اكتب اسمه كما في إعلانك، أو «الجائزة: المنتج نفسه مجانًا».");
   const patch: BirdDraftPatch = { ...fields.patch };
   try {
     if (fields.stage) patch.rules = withStage(current.rules as BirdRules, fields.stage);
@@ -850,6 +930,7 @@ async function applyEdits(actorId: string, input: { message: string; market: Mar
     if (error instanceof BirdError) return merchantTurn(actorId, input.market, id, `لم أغيّر شيئًا: ${error.message}`);
     throw error;
   }
+  if (prize) return merchantTurn(actorId, input.market, id, lead ? `${lead} ${prize}` : prize);
   return merchantTurn(actorId, input.market, id, lead ? `${lead} حدّثت التفاصيل.` : "حدّثت حملة جاسم الطائر.");
 }
 

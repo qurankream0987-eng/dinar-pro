@@ -82,7 +82,7 @@ export function reconcileCompletedTurn(
   for (const msg of current) {
     const mapped =
       msg.id === localUserId
-        ? serverUser
+        ? { ...(msg.fromCard ? { fromCard: msg.fromCard } : {}), ...serverUser }
         : msg.id === localAssistantId
           ? finalAssistant
           : msg;

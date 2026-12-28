@@ -797,11 +797,13 @@ function Shell({ title, children, testId }: { title: string; children: ReactNode
 }
 
 const TERMS = [
-  { id: "question", label: "السؤال" },
-  { id: "reward", label: "الجائزة" },
-  { id: "winners", label: "الفائزون" },
-  { id: "days", label: "المدة" },
+  { id: "question", label: "السؤال والجواب", field: "السؤال الذي يطرحه الطائر على الناس", hint: "اسأل عن شيء يجده المشتري في إعلانك، كاللون أو الماركة.", example: "ما لون الكرسي؟" },
+  { id: "reward", label: "الجائزة", field: "ماذا يأخذ الفائز؟", hint: "اكتب أي جائزة تريدها، أو اختر واحدة. أنت من يسلّمها للفائز.", example: "عشاء لشخصين أو خصم 5 دنانير" },
+  { id: "winners", label: "الفائزون", field: "كم شخصًا يفوز؟", hint: "تتوقف الجوائز عند هذا العدد. كل فائز يأخذ جائزة كاملة.", example: "3" },
+  { id: "days", label: "المدة", field: "كم يومًا تستمر الحملة؟", hint: "السعر في البطاقة يتغير مع المدة.", example: "3" },
 ] as const;
+/** One tap for the usual prizes; the product itself is the listing this campaign carries. */
+const PRIZES = ["المنتج نفسه مجانًا", "خصم 10%", "خصم 20%", "توصيل مجاني", "هدية مع الطلب"];
 
 /** One term at a time: a tap opens its field, and saving says it in the conversation, where the server reads it. */
 function EditTerms({ card, send }: { card: MerchantCard; send: Send }) {
@@ -813,6 +815,7 @@ function EditTerms({ card, send }: { card: MerchantCard; send: Send }) {
     setAnswer("");
     setValue(id === "question" ? card.questions[0]?.prompt ?? "" : id === "reward" ? card.reward.label ?? "" : id === "winners" ? String(card.winners.total ?? 5) : "3");
   };
+  const term = TERMS.find((item) => item.id === open);
   const said = value.trim();
   const ready = open === "question" ? Boolean(said && answer.trim()) : open === "winners" || open === "days" ? /^[1-9]\d*$/u.test(said) : Boolean(said);
   const save = (event: FormEvent) => {
@@ -826,24 +829,34 @@ function EditTerms({ card, send }: { card: MerchantCard; send: Send }) {
       <p className="jb-note">عدّل بضغطة:</p>
       <div className="flex flex-wrap gap-2">
         {TERMS.map((term) => (
-          <Button key={term.id} size="sm" variant="secondary" aria-expanded={open === term.id} onClick={() => pick(term.id)} data-testid={`jassim-bird-edit-${term.id}`}>{term.label}</Button>
+          <Button key={term.id} size="sm" variant={open === term.id ? "primary" : "secondary"} aria-expanded={open === term.id} onClick={() => pick(term.id)} data-testid={`jassim-bird-edit-${term.id}`}>{term.label}</Button>
         ))}
       </div>
       {open && (
         <form className="jb-contact-field mt-2" onSubmit={save}>
+          <b>{term!.field}</b>
+          <span className="jb-note" id="jb-edit-hint">{term!.hint}</span>
+          {open === "reward" && (
+            <div className="flex flex-wrap gap-2">
+              {PRIZES.map((prize) => (
+                <Button key={prize} size="sm" variant="secondary" type="button" onClick={() => { send(`الجائزة: ${prize}`); setOpen(null); }} data-testid="jassim-bird-prize">{prize}</Button>
+              ))}
+            </div>
+          )}
           <label className="jb-contact-field">
-            {TERMS.find((term) => term.id === open)!.label}{open === "days" ? " (أيام)" : ""}
-            <input value={value} onChange={(event) => setValue(event.target.value)} maxLength={open === "question" ? 160 : 80} inputMode={open === "winners" || open === "days" ? "numeric" : undefined} data-testid="jassim-bird-edit-value" />
+            <input value={value} placeholder={`مثال: ${term!.example}`} aria-label={term!.field} aria-describedby="jb-edit-hint" onChange={(event) => setValue(event.target.value)} maxLength={open === "question" ? 160 : 80} inputMode={open === "winners" || open === "days" ? "numeric" : undefined} data-testid="jassim-bird-edit-value" />
           </label>
           {open === "question" && (
             <label className="jb-contact-field">
-              الإجابة الصحيحة
-              <input value={answer} onChange={(event) => setAnswer(event.target.value)} maxLength={60} data-testid="jassim-bird-edit-answer" />
+              <b>الجواب الصحيح</b>
+              <span className="jb-note" id="jb-answer-hint">يفوز من يكتبه. اجعله كلمة أو كلمتين، وإن كانت له صيغ أخرى فاكتب بينها «أو».</span>
+              <input value={answer} placeholder="مثال: أسود أو اسود غامق" aria-describedby="jb-answer-hint" onChange={(event) => setAnswer(event.target.value)} maxLength={60} data-testid="jassim-bird-edit-answer" />
             </label>
           )}
           <Button size="sm" type="submit" disabled={!ready} data-testid="jassim-bird-edit-save">حفظ</Button>
         </form>
       )}
+      {!open && <p className="jb-note">أو اكتبها في المحادثة، مثل «الجائزة: المنتج نفسه مجانًا» أو «خلي الفائزين 3».</p>}
     </div>
   );
 }
@@ -911,7 +924,7 @@ function MerchantCardView({ initial, stats: initialStats, send }: { initial: Mer
           ["المنتج", card.productTitle],
           ["الحالة", <span key="s" data-testid="jassim-bird-status" data-status={card.status}>{card.statusLabel}</span>],
           ["النوع", card.mechanicLabel],
-          ["الجائزة", card.reward.label ? `${card.reward.kindLabel ?? ""}: ${card.reward.label}${card.reward.valueLabel ? ` (${card.reward.valueLabel})` : ""}` : "—"],
+          ["الجائزة", card.reward.label ? `${card.reward.label}${card.reward.valueLabel ? ` (${card.reward.valueLabel})` : ""}` : "—"],
           ["الفائزون", card.winners.unlimited ? `غير محدود (${card.winners.issued})` : card.winners.total ? `${card.winners.issued} من ${card.winners.total}` : "—"],
           ["المحاولات", String(card.maxAttempts)],
           ["المدة", card.duration.label],

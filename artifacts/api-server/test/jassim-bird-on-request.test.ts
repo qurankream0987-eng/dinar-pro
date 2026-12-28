@@ -18,7 +18,7 @@ import { birdExposures, birdParticipations } from "@workspace/db";
 import { approveBirdCampaign, createBirdDraft, updateBirdCampaign } from "../src/lib/ads/jassim-bird";
 import { birdIntent, birdNamedStore } from "../src/ai/bird-phrases";
 import { suggestedQuestion } from "../src/lib/ads/bird-suggestion";
-import { isGuestJassimBirdMessage, normalizeBirdText } from "../src/ai/jassim-bird-turn";
+import { birdQuestionPart, isGuestJassimBirdMessage, normalizeBirdText, parseBirdFields } from "../src/ai/jassim-bird-turn";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
 process.env.DINAR_JASSIM_ADS = "true";
@@ -349,6 +349,70 @@ test("BR-06 the phrases follow the switch: a player gets a bird, a seller a camp
     assert.equal(suggestedQuestion({ title: "12" }), undefined);
     // A seller with nothing published is told what to do first.
     assert.match((await turn(winner, await chat(winner), "روّج لي بالطائر")).body, /انشر منتجك أولًا/u);
+  } finally {
+    on(false);
+  }
+});
+
+test("BR-10 the campaign is filled from the composer: the product itself as the prize, half a question, plain words", async () => {
+  for (const [said, product, winners] of [
+    ["الجائزة: المنتج نفسه مجانًا", "THIS", undefined],
+    ["خلي المنتج مجاني للفائز", "THIS", undefined],
+    ["الجائزة المنتج نفسه مجاناً وعدد الفائزين 2", "THIS", 2],
+    ["الفائز يأخذ المنتج مجانا", "THIS", undefined],
+    ["خليها مجانية للفائز", "THIS", undefined],
+    ["كوب قهوة سيكون مجانيا للفائز", "NAMED", undefined],
+    ["الجائزة: قهوة مجانية", undefined, undefined],
+    ["توصيل مجاني للفائز", undefined, undefined],
+    ["خصم 20% للفائز وهدية", undefined, undefined],
+    ["خلي الفائزين ثلاثة", undefined, undefined],
+    ["ثلاثة فائزين", undefined, 3],
+    ["لفائز واحد", undefined, 1],
+  ] as const) {
+    const fields = parseBirdFields(said);
+    assert.deepEqual([fields.product, fields.patch.inventoryTotal], [product, winners], said);
+  }
+  assert.deepEqual(birdQuestionPart("خلي السؤال ما لون الكوب؟"), { question: "ما لون الكوب؟" });
+  assert.deepEqual(birdQuestionPart("غيّر الجواب إلى أسود"), { answer: "أسود" });
+  assert.equal(birdQuestionPart("ما الجواب؟"), undefined);
+  on(true);
+  try {
+    await publish(seller, "كوب قهوة");
+    const room = await chat(seller);
+    const made = await turn(seller, room, "روّج بالطائر لإعلاني «كوب قهوة»");
+    const id = made.bird?.card.id;
+    assert.ok(id, made.raw.slice(0, 600));
+    const free = await turn(seller, room, "الجائزة: المنتج نفسه مجانًا");
+    assert.deepEqual([free.bird.card.id, free.bird.card.reward.label, free.bird.card.reward.kind, free.bird.card.winners.total], [id, "كوب قهوة مجانًا", "PHYSICAL", 1], free.raw.slice(0, 600));
+    // Each winner takes a whole item: the seller's own number is kept, and never raised for them.
+    assert.equal((await turn(seller, room, "خلي الفائزين 3")).bird.card.winners.total, 3);
+    assert.equal((await turn(seller, room, "ساعة ذكية 2 ساعة مجانا للفائز")).bird.card.reward.label, "ساعة ذكية 2 ساعة مجانًا");
+    const other = await turn(seller, room, "المنتج نفسه مجاني للفائز");
+    assert.deepEqual([other.bird.card.reward.label, other.bird.card.winners.total], ["كوب قهوة مجانًا", 3]);
+    // The prize is whatever the seller writes.
+    for (const [prize, kind] of [["عشاء لشخصين في مطعمنا", "PHYSICAL"], ["توصيل مجاني", "COUPON"], ["خصم 5 دنانير", "COUPON"], ["هدية مع الطلب", "PHYSICAL"]] as const) {
+      const card = (await turn(seller, room, `الجائزة: ${prize}`)).bird.card;
+      assert.deepEqual([card.reward.label, card.reward.kind, card.winners.total], [prize, kind, 3]);
+    }
+    const help = await turn(seller, room, "ماذا أكتب في السؤال وماذا في الجواب؟");
+    assert.match(help.body, /السؤال يطرحه الطائر/u);
+    assert.equal(help.bird.card.id, id);
+    // The question first, then its answer in its own message.
+    const asked = await turn(seller, room, "السؤال: كم حجم الكوب بالمل؟");
+    assert.match(asked.body, /ما جوابه الصحيح/u);
+    assert.notEqual(asked.bird.card.questions[0].prompt, "كم حجم الكوب بالمل؟");
+    assert.equal((await turn(seller, room, "كبير")).bird.card.questions[0].prompt, "كم حجم الكوب بالمل؟");
+    const both = await turn(seller, room, "الجواب: كبير أو وسط");
+    assert.deepEqual([both.bird.card.questions[0].prompt, both.bird.card.questions[0].answersCount], ["كم حجم الكوب بالمل؟", 2]);
+    assert.match((await turn(seller, room, "خليها خمسة أيام")).bird.card.duration.label, /5/u);
+    const started = await turn(seller, await chat(seller), "روّج بالطائر لإعلاني «كوب قهوة» والمنتج مجاني للفائز");
+    assert.deepEqual([started.bird.card.reward.label, started.bird.card.winners.total], ["كوب قهوة مجانًا", 1], started.body);
+    assert.doesNotMatch(started.body, /خصم 10%|5 فائزين/u);
+    // The message says which card sent it, for the page to draw the answer in that card's place.
+    const press = await request(`/ai/conversations/${room}/turns`, "POST", { message: "خلي الفائزين 2", fromCard: "card-message" }, seller.cookie);
+    assert.equal(press.status, 200);
+    const read = await request(`/ai/conversations/${room}`, "GET", undefined, seller.cookie);
+    assert.equal(read.data.messages.findLast((item: any) => item.actor === "USER").fromCard, "card-message");
   } finally {
     on(false);
   }
