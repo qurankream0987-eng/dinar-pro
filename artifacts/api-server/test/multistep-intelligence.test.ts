@@ -316,6 +316,31 @@ await test("MS-01b a comparison finds the latest results by itself, and with non
   assert.match(JSON.stringify(refused?.result), /Search first/u);
 });
 
+await test("MS-01c a request for advice is the model's to answer, with the search as its tool; without the model the fixed help stands", async () => {
+  const user = await conversationFor(7);
+  const texts = ["أنا محتار أبي أشتري جوال", `بدي جوال ${run}، شو الأنسب للتصوير؟`, "انصحني"];
+  for (const text of texts) {
+    script.unshift({ key: text, reply: "للتصوير بكسل 7 أقوى، وريدمي نوت أوفر.", toolSequence: [{ name: "searchListings", arguments: { query: `جوال ${run}` } }] });
+    toolSequenceCalls.delete(text);
+    const told = await say(user.cookie, user.conv, text);
+    assert.match(told.body, /للتصوير بكسل 7 أقوى/u, `${text}: ${told.body}`);
+    assert.equal(told.listingIds.length, 2, text);
+  }
+  process.env.DINAR_ADVICE_BY_MODEL = "off";
+  try {
+    const quiet = await conversationFor(8);
+    const fixed = await say(quiet.cookie, quiet.conv, "أنا محتار أبي أشتري جوال");
+    assert.equal(calls, 0);
+    assert.match(fixed.body, /وش أهم شيء عندك/u);
+  } finally { delete process.env.DINAR_ADVICE_BY_MODEL; }
+  const down = await conversationFor(9);
+  app.locals.conversationModelGateway = { ...gateway, proposeToolCall: async () => { calls += 1; throw new AIProviderError("OPENAI", "UNAVAILABLE", "scripted outage"); } };
+  try {
+    const stood = await say(down.cookie, down.conv, "أنا محتار أبي أشتري جوال");
+    assert.match(stood.body, /وش أهم شيء عندك/u, "a provider that is down does not cost the help");
+  } finally { app.locals.conversationModelGateway = gateway; }
+});
+
 await test("MS-02 a coffee-business project: name, domain, then designer, as a bounded plan with honest external results", async () => {
   const user = await conversationFor(1);
   const text = "أريد أفتح مشروع قهوة. ساعدني أختار اسمًا، وابحث عن دومين، وبعدها شوف لي مصمم شعار";
