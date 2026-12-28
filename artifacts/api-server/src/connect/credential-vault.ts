@@ -19,7 +19,10 @@ import { and, desc, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { connectIntegrations, connectSecrets, connectTools, db } from "@workspace/db";
 import { ConnectNetwork, decryptConnectSecret, encryptConnectSecret } from "./network";
-import { connectError } from "./provider-registry";
+import { connectError, validateExternalUrl } from "./provider-registry";
+import { connectEasyLinkEnabled } from "./public-catalog";
+import { validatePublicStoreUrl } from "./url-auto-connect";
+import { consumeRateLimit } from "../lib/auth-rate-limiter";
 import { connectAudit, lockOwnedConnectIntegration, type ConnectMarket } from "./partners";
 import { advanceBindingLifecycle, capabilityMutates, type BindingLifecycle } from "./binding";
 
@@ -44,6 +47,43 @@ function toHeaders(credential: CredentialInput): Record<string, string> {
   }
 }
 
+/**
+ * «اختبار» on the seller's API card: one read of the address with the key, and one without it to know whether the
+ * key made the difference. Nothing is stored, and only the outcome is returned, never what the system answered.
+ */
+export async function checkApiLink(actorId: string, raw: unknown, network = new ConnectNetwork()) {
+  const input = z.object({ endpointUrl: z.string().trim().min(8).max(500), credential: CredentialInput }).strict().parse(raw);
+  const checked = validatePublicStoreUrl(input.endpointUrl);
+  if (!checked.ok) return { ok: false as const, message: checked.reason };
+  const { hostname } = checked;
+  const url = validateExternalUrl(input.endpointUrl, [hostname]);
+  if (await consumeRateLimit([{ scope: "connect-api-check-owner", value: actorId }, { scope: "connect-api-check-host", value: hostname }], 3600, 10))
+    return { ok: false as const, message: "جرّبت هذا الرابط مرات كثيرة خلال ساعة. حاول لاحقًا." };
+  const read = async (headers: Record<string, string>) => {
+    try {
+      await network.request(url, [hostname], { headers, truncateAt: 4096 });
+      return { ok: true as const };
+    } catch (error) {
+      const failure = error as { code?: string; upstreamStatus?: number };
+      return { ok: false as const, code: failure.code, status: failure.upstreamStatus };
+    }
+  };
+  const withKey = await read(toHeaders(input.credential));
+  if (withKey.ok) {
+    return (await read({})).ok
+      ? { ok: true as const, keyProven: false, message: "الرابط يعمل، لكنه يفتح بلا مفتاح أيضًا، فلم أتأكد من المفتاح. جرّب رابطًا يحتاج المفتاح." }
+      : { ok: true as const, keyProven: true, message: "نجح الاختبار: وصل جاسم إلى نظامك وقبل نظامك المفتاح." };
+  }
+  const message = withKey.status === 401 || withKey.status === 403
+    ? "وصلت إلى نظامك، لكنه رفض المفتاح. انسخ المفتاح مرة أخرى، وتأكد من نوعه ومن أنه يسمح بالقراءة."
+    : withKey.status === 404 ? "نظامك لا يعرف هذا الرابط. تأكد أنك نسخته كاملًا كما يظهر في إعدادات الـAPI."
+      : withKey.code === "REDIRECT_REFUSED" ? "الرابط يحوّل إلى عنوان آخر. الصق العنوان النهائي نفسه."
+        : withKey.code === "PROVIDER_RATE_LIMITED" ? "نظامك مشغول الآن. حاول بعد دقائق."
+          : withKey.status ? "ردّ نظامك بخطأ. تأكد من الرابط مع من يدير نظامك."
+            : "لم أستطع الوصول إلى هذا الرابط. تأكد أنه يعمل ويبدأ بـ https.";
+  return { ok: false as const, message };
+}
+
 /** Owner seals (or rotates) the connector's key. Returns no secret material, only a short fingerprint. */
 export async function sealConnectCredential(actorId: string, market: ConnectMarket, integrationId: string, raw: unknown) {
   const credential = CredentialInput.parse(raw);
@@ -51,7 +91,9 @@ export async function sealConnectCredential(actorId: string, market: ConnectMark
     const { partnerId } = await lockOwnedConnectIntegration(tx, actorId, market, integrationId);
     const [row] = await tx.select().from(connectIntegrations).where(eq(connectIntegrations.id, integrationId)).for("update");
     if (row!.kind !== "API") throw connectError(409, "INTEGRATION_KIND_MISMATCH", "هذا الموصل ليس من نوع API");
-    if (row!.status !== "APPROVED" || row!.lifecycle === "REVOKED") throw connectError(409, "INTEGRATION_NOT_APPROVED", "الموصل غير معتمد حاليًا");
+    // DINAR_CONNECT_EASY_LINK: the key may be sealed with the request. It stays unused: every call still needs the approval.
+    const sealable = row!.status === "APPROVED" || (connectEasyLinkEnabled() && row!.status === "PENDING_REVIEW");
+    if (!sealable || row!.lifecycle === "REVOKED") throw connectError(409, "INTEGRATION_NOT_APPROVED", "الموصل غير معتمد حاليًا");
     const now = new Date();
     await tx.update(connectSecrets).set({ revokedAt: now }).where(and(eq(connectSecrets.integrationId, integrationId), eq(connectSecrets.kind, KIND), isNull(connectSecrets.revokedAt)));
     await tx.insert(connectSecrets).values({ id: randomUUID(), integrationId, kind: KIND, ciphertext: encryptConnectSecret(JSON.stringify(credential), integrationId), revision: row!.revision });

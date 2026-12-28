@@ -11,7 +11,7 @@
  * link, CliQ or cash on delivery: those stay behind site verification and partner approval.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, lt } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { connectPublicCatalogs, db, users, type PublicCatalogItem } from "@workspace/db";
 import type { UniversalCard } from "@workspace/api-zod/connect";
 import { consumeRateLimit } from "../lib/auth-rate-limiter";
@@ -32,6 +32,23 @@ export function connectPublicPreviewEnabled(env: NodeJS.ProcessEnv = process.env
   return env.DINAR_CONNECT_PUBLIC_PREVIEW?.trim().toLowerCase() === "true";
 }
 
+/**
+ * DINAR_CONNECT_EASY_LINK (owner decision 2026-12-28): a pasted store link shows its public products to buyers
+ * at once, marked unverified, and the admin's look comes after instead of before. The row keeps its true
+ * status (PENDING_REVIEW, never LISTED without an independent reviewer); the admin may still reject or hide it.
+ * A snapshot held back carries a reason: a store rejected before, or one of too many from the same account.
+ */
+export function connectEasyLinkEnabled(env: NodeJS.ProcessEnv = process.env) {
+  return env.DINAR_CONNECT_EASY_LINK?.trim().toLowerCase() === "true";
+}
+const UNREVIEWED_STORES_PER_OWNER = 5;
+const isLive = (row: { status: string; reviewReason: string | null }) =>
+  row.status === "LISTED" || (connectEasyLinkEnabled() && row.status === "PENDING_REVIEW" && row.reviewReason === null);
+const liveRows = () =>
+  connectEasyLinkEnabled()
+    ? or(eq(connectPublicCatalogs.status, "LISTED"), and(eq(connectPublicCatalogs.status, "PENDING_REVIEW"), isNull(connectPublicCatalogs.reviewReason)))!
+    : eq(connectPublicCatalogs.status, "LISTED");
+
 const PREVIEW_ITEMS = 6;
 export const UNVERIFIED_NOTICE =
   "متجر غير موثّق في جاسم: البيانات من صفحة الموقع العامة كما هي. الشراء والدفع على موقع المتجر نفسه، وجاسم لا يستلم المال ولا يضمن الطلب.";
@@ -51,7 +68,7 @@ export function publicItemUrl(hostname: string, targetPath: string) {
 
 export type PublicPreview =
   | {
-      status: "PENDING_REVIEW" | "LISTED" | "REJECTED" | "HIDDEN"; catalogId: string; itemCount: number; items: { title: string; price: PublicCatalogItem["price"]; availability?: PublicCatalogItem["availability"] }[]; observedAt: string;
+      status: "PENDING_REVIEW" | "LISTED" | "REJECTED" | "HIDDEN"; live: boolean; catalogId: string; itemCount: number; items: { title: string; price: PublicCatalogItem["price"]; availability?: PublicCatalogItem["availability"] }[]; observedAt: string;
       /** What this read itself found (the link-flow scan card): counts over the kept items and the page's own platform signals. */
       scan?: { priced: number; available: number; availabilityKnown: number; services: number; platform?: string; platformLabel?: string; mcpAdvertised: boolean; ucp?: UcpProfile };
     }
@@ -137,7 +154,7 @@ export async function refreshListedPublicCatalogs(input: { now?: Date; network?:
     await db
       .select()
       .from(connectPublicCatalogs)
-      .where(and(eq(connectPublicCatalogs.status, "LISTED"), lt(connectPublicCatalogs.observedAt, new Date(now.getTime() - PUBLIC_REFRESH_MS))))
+      .where(and(liveRows(), lt(connectPublicCatalogs.observedAt, new Date(now.getTime() - PUBLIC_REFRESH_MS))))
       .orderBy(asc(connectPublicCatalogs.observedAt))
       .limit(100)
   ).filter((row) => now.getTime() - (publicAttempts.get(row.id) ?? 0) >= PUBLIC_REFRESH_MS / 4);
@@ -160,7 +177,7 @@ export async function refreshListedPublicCatalogs(input: { now?: Date; network?:
         .update(connectPublicCatalogs)
         .set({ items, snapshotDigest: digestOf(items), observedAt: now, updatedAt: now })
         // The admin may hide the store, or its owner re-read it, while the page was loading: that wins.
-        .where(and(eq(connectPublicCatalogs.id, row.id), eq(connectPublicCatalogs.status, "LISTED"), eq(connectPublicCatalogs.snapshotDigest, row.snapshotDigest)))
+        .where(and(eq(connectPublicCatalogs.id, row.id), eq(connectPublicCatalogs.status, row.status), eq(connectPublicCatalogs.snapshotDigest, row.snapshotDigest)))
         .returning({ id: connectPublicCatalogs.id });
       if (updated) {
         run.updated += 1;
@@ -198,14 +215,20 @@ export async function previewPublicCatalog(input: { actorId: string; market: Con
       .where(and(eq(connectPublicCatalogs.ownerUserId, input.actorId), eq(connectPublicCatalogs.marketId, input.market.id), eq(connectPublicCatalogs.hostname, input.hostname)))
       .for("update");
     if (!existing) {
+      const waiting = connectEasyLinkEnabled()
+        ? await tx.select({ id: connectPublicCatalogs.id }).from(connectPublicCatalogs)
+          .where(and(eq(connectPublicCatalogs.ownerUserId, input.actorId), eq(connectPublicCatalogs.status, "PENDING_REVIEW"), ne(connectPublicCatalogs.hostname, input.hostname))).limit(UNREVIEWED_STORES_PER_OWNER)
+        : [];
       const [created] = await tx
         .insert(connectPublicCatalogs)
-        .values({ id: randomUUID(), ownerUserId: input.actorId, marketId: input.market.id, hostname: input.hostname, pageUrl: input.pageUrl, status: "PENDING_REVIEW", items, itemCount: items.length, snapshotDigest: digest, observedAt: now })
+        .values({ id: randomUUID(), ownerUserId: input.actorId, marketId: input.market.id, hostname: input.hostname, pageUrl: input.pageUrl, status: "PENDING_REVIEW", items, itemCount: items.length, snapshotDigest: digest, observedAt: now, ...(waiting.length >= UNREVIEWED_STORES_PER_OWNER ? { reviewReason: "MANY_UNREVIEWED" } : {}) })
         .returning();
       return created!;
     }
     const unchanged = existing.snapshotDigest === digest;
     const status = existing.status === "HIDDEN" ? "HIDDEN" : unchanged ? existing.status : "PENDING_REVIEW";
+    // A store the admin rejected stays out of the search until the admin lists it.
+    const heldBack = existing.status === "REJECTED" ? "WAS_REJECTED" : existing.status === "PENDING_REVIEW" ? existing.reviewReason : null;
     const [updated] = await tx
       .update(connectPublicCatalogs)
       .set({
@@ -216,7 +239,7 @@ export async function previewPublicCatalog(input: { actorId: string; market: Con
         observedAt: now,
         status,
         updatedAt: now,
-        ...(status === "PENDING_REVIEW" ? { reviewedBy: null, reviewedAt: null, reviewReason: null } : {}),
+        ...(status === "PENDING_REVIEW" ? { reviewedBy: null, reviewedAt: null, reviewReason: heldBack } : {}),
       })
       .where(eq(connectPublicCatalogs.id, existing.id))
       .returning();
@@ -224,6 +247,7 @@ export async function previewPublicCatalog(input: { actorId: string; market: Con
   });
   return {
     status: row.status as "PENDING_REVIEW" | "LISTED" | "REJECTED" | "HIDDEN",
+    live: isLive(row),
     catalogId: row.id,
     itemCount: row.itemCount,
     items: row.items.slice(0, PREVIEW_ITEMS).map((item) => ({ title: item.title, price: item.price, availability: item.availability })),
@@ -297,6 +321,14 @@ export async function reviewPublicCatalog(actor: ConnectActor, market: ConnectMa
   });
 }
 
+/** The owner takes their own store out of the search. A rejected or hidden one keeps the admin's decision. */
+export async function withdrawPublicCatalog(actorId: string, market: ConnectMarket, hostname: string) {
+  const rows = await db.delete(connectPublicCatalogs)
+    .where(and(eq(connectPublicCatalogs.ownerUserId, actorId), eq(connectPublicCatalogs.marketId, market.id), eq(connectPublicCatalogs.hostname, hostname), liveRows()))
+    .returning({ id: connectPublicCatalogs.id });
+  return rows.length > 0;
+}
+
 const PUBLIC_PREFIX = "public:";
 
 /** Listed unverified items matching every query word, as unverified external cards (never internal). */
@@ -307,8 +339,8 @@ export async function publicCatalogCards(market: ConnectMarket, query: string, o
   const rows = await db
     .select()
     .from(connectPublicCatalogs)
-    .where(and(eq(connectPublicCatalogs.marketId, market.id), eq(connectPublicCatalogs.status, "LISTED")))
-    .orderBy(desc(connectPublicCatalogs.reviewedAt))
+    .where(and(eq(connectPublicCatalogs.marketId, market.id), liveRows()))
+    .orderBy(sql`${connectPublicCatalogs.reviewedAt} desc nulls last`, desc(connectPublicCatalogs.updatedAt))
     .limit(50);
   const cards: UniversalCard[] = [];
   const hosts = new Set<string>();
@@ -352,7 +384,7 @@ export async function publicCatalogDestination(market: ConnectMarket, cardId: st
   const [row] = await db
     .select()
     .from(connectPublicCatalogs)
-    .where(and(eq(connectPublicCatalogs.id, match[1]!), inArray(connectPublicCatalogs.status, ["LISTED"])));
+    .where(and(eq(connectPublicCatalogs.id, match[1]!), liveRows()));
   const item = row?.items[Number(match[2])];
   const url = row && item && row.marketId === market.id ? publicItemUrl(row.hostname, item.targetPath) : null;
   if (!row || !url) throw connectError(404, "CARD_UNAVAILABLE", "المتجر غير متاح حاليًا");
@@ -375,7 +407,7 @@ export async function publicCartPlan(market: ConnectMarket, lines: PublicCartLin
   const catalogId = parsed[0]!.catalogId;
   if (parsed.some((line) => line.catalogId !== catalogId)) throw connectError(400, "CART_MIXED_STORES", "السلة الواحدة لمتجر واحد");
   if (new Set(parsed.map((line) => line.index)).size !== parsed.length) throw connectError(400, "CART_INVALID", "عنصر مكرر في السلة");
-  const [row] = await db.select().from(connectPublicCatalogs).where(and(eq(connectPublicCatalogs.id, catalogId), eq(connectPublicCatalogs.status, "LISTED")));
+  const [row] = await db.select().from(connectPublicCatalogs).where(and(eq(connectPublicCatalogs.id, catalogId), liveRows()));
   if (!row || row.marketId !== market.id) throw connectError(404, "CARD_UNAVAILABLE", "المتجر غير متاح حاليًا");
   const items = parsed.map((line) => {
     const item = row.items[line.index];

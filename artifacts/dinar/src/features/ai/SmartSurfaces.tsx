@@ -92,8 +92,8 @@ const adviceScope = (advice: Advice) =>
 export function adviceChipLabel(value: unknown): string | undefined {
   if (!isAdvice(value) || "connectStore" in value) return undefined;
   // A block that carries a card of its own is shown, never folded into the label.
-  const cards = value as { connectServices?: unknown; storeLink?: unknown; salesAgent?: unknown; offerAmount?: unknown };
-  if (cards.connectServices || cards.storeLink || cards.salesAgent || cards.offerAmount) return undefined;
+  const cards = value as { connectServices?: unknown; connectKey?: unknown; storeLink?: unknown; salesAgent?: unknown; offerAmount?: unknown };
+  if (cards.connectServices || cards.connectKey || cards.storeLink || cards.salesAgent || cards.offerAmount) return undefined;
   const scope = adviceScope(value);
   return scope && !value.recommendation && !value.reasons?.length && !value.unknowns?.length && !value.stats && !value.options?.length
     ? scope
