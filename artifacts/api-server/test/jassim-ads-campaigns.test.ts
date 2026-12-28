@@ -352,6 +352,15 @@ test("CMP-10 store promotion: only a published store, only hero/sidebar, served 
   assert.ok(card, JSON.stringify(cards));
   assert.deepEqual([card.kind, card.label, card.path, card.imagePath], ["STORE", "إعلان ممول", `/business/${storeId}`, storePhoto]);
   assert.equal((await displayPlacementCards({ placement: "SIDEBAR", market: JO, viewerId: owner.id })).cards.some((item) => item.businessId === storeId), false, "never shown to its own owner");
+  // 2026-12-28: serving a card counts nothing; the page's report that it was seen counts once per window.
+  const views = async () => (await db.select().from(storePromotionEvents).where(eq(storePromotionEvents.storePromotionId, card.promotionId))).length;
+  assert.equal(await views(), 0, "served is not seen");
+  const seen = (slot: string, cookie = viewer.cookie) => request("/ads/placements/impression", "POST", { slot, promotionId: card.promotionId, kind: "STORE" }, cookie);
+  assert.equal((await seen("HERO")).status, 404, "only on the space it was sold for");
+  assert.equal((await seen("SIDEBAR", owner.cookie)).status, 200);
+  assert.equal(await views(), 0, "the owner's own view is not counted");
+  for (let n = 0; n < 2; n++) assert.equal((await seen("SIDEBAR")).status, 200);
+  assert.equal(await views(), 1, "the same window counts once");
   const click = await request("/ads/placements/engagement", "POST", { slot: "SIDEBAR", promotionId: card.promotionId, kind: "STORE" }, viewer.cookie);
   assert.equal(click.status, 200, click.raw);
   // 2026-12-16: a store click counts only on the placement and in the market the card was served on.

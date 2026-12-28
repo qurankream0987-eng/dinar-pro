@@ -152,6 +152,7 @@ import { useCart } from "@/cart/CartContext";
 import { offerDirectPurchase, offerRepresentation, placeOf, stockOf } from "@/lib/marketplace";
 import { MarketChip } from "@/features/MarketSelector";
 import { ActionReceiptList } from "./ActionReceipts";
+import { PaidResultSeen } from "./ad-seen";
 
 const CheckoutSurface = lazy(() => import("@/pages/Checkout"));
 const PoliciesSurface = lazy(() =>
@@ -1424,6 +1425,7 @@ function ResultBlock({
                   : `ai-result-item relative w-[76vw] min-w-[220px] max-w-[290px] shrink-0 snap-start sm:w-[252px]${listing.id === block.payload.composition?.highlightId ? " ring-2 ring-primary rounded-2xl" : ""}`
               }
             >
+              {listing.isSponsored && listing.sponsoredToken ? <PaidResultSeen id={listing.id} token={listing.sponsoredToken} /> : null}
               {listing.id === block.payload.composition?.highlightId && (
                 // A model suggestion over DINAR's own verified facts, labelled as such; never sponsored.
                 <span className="absolute end-2.5 top-2.5 z-10 rounded-full bg-primary px-2 py-0.5 text-[11px] font-semibold text-primary-foreground" data-testid={`result-highlight-${listing.id}`}>

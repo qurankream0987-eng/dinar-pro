@@ -29056,6 +29056,94 @@ export const useRecordAdPlacementEngagement = <TError = ErrorType<unknown>,
       return useMutation(getRecordAdPlacementEngagementMutationOptions(options), queryClient);
     }
 
+export const getRecordAdPlacementImpressionUrl = () => {
+
+
+
+
+  return `/api/ads/placements/impression`
+}
+
+/**
+ * @summary Jassim Ads: a paid card was really seen on the screen; checked and counted server-side, never charged
+ */
+export const recordAdPlacementImpression = async (commercialJsonObject: CommercialJsonObject, options?: Parameters<typeof customFetch>[1]): Promise<CommercialJsonObject> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<CommercialJsonObject>(getRecordAdPlacementImpressionUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(commercialJsonObject)
+  }
+);}
+
+
+
+
+
+export const getRecordAdPlacementImpressionMutationKey = () => ['recordAdPlacementImpression'] as const;
+
+export const getRecordAdPlacementImpressionMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof recordAdPlacementImpression>>, TError,RecordAdPlacementImpressionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof recordAdPlacementImpression>>, TError,RecordAdPlacementImpressionMutationVariables, TContext> => {
+
+const mutationKey = getRecordAdPlacementImpressionMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof recordAdPlacementImpression>>, RecordAdPlacementImpressionMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  recordAdPlacementImpression(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RecordAdPlacementImpressionMutationResult = NonNullable<Awaited<ReturnType<typeof recordAdPlacementImpression>>>
+    export type RecordAdPlacementImpressionMutationBody = BodyType<CommercialJsonObject>
+    export type RecordAdPlacementImpressionMutationError = ErrorType<unknown>
+    export type RecordAdPlacementImpressionMutationVariables = {data: BodyType<CommercialJsonObject>}
+
+    /**
+ * @summary Jassim Ads: a paid card was really seen on the screen; checked and counted server-side, never charged
+ */
+export const useRecordAdPlacementImpression = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof recordAdPlacementImpression>>, TError,RecordAdPlacementImpressionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof recordAdPlacementImpression>>,
+        TError,
+        RecordAdPlacementImpressionMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRecordAdPlacementImpressionMutationOptions(options), queryClient);
+    }
+
 export const getGetAdPersonalizationUrl = () => {
 
 

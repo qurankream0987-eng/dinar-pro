@@ -126,9 +126,11 @@ try {
   for (const [name, width, height] of [["phone", 390, 844], ["desktop", 1440, 900]]) {
     const context = await browser.newContext({ viewport: { width, height }, isMobile: name === "phone", hasTouch: name === "phone", locale: "ar" });
     const page = await context.newPage();
-    const cards = [1, 2, 3, 4, 5].map((n) => ({ slot: n, kind: "LISTING", listingId: `p${n}`, title: `منتج ${n}`, price: "20.000", currency: "JOD", city: "عمان", imagePath: null, sellerName: "متجر", label: "إعلان ممول", path: `/listings/p${n}` }));
+    const cards = [1, 2, 3, 4, 5].map((n) => ({ slot: n, kind: "LISTING", promotionId: `c${n}`, listingId: `p${n}`, title: `منتج ${n}`, price: "20.000", currency: "JOD", city: "عمان", imagePath: null, sellerName: "متجر", label: "إعلان ممول", path: `/listings/p${n}` }));
     await page.route("**/api/ads/placements?*", (route) => route.fulfill({ json: { cards: new URL(route.request().url()).searchParams.get("slot") === "HERO" ? cards : [] } }));
     await page.route("**/api/jassim-bird/guest", (route) => route.fulfill({ json: { status: "NONE", reason: "NO_CAMPAIGN" } }));
+    const seen = [];
+    await page.route("**/api/ads/placements/impression", (route) => { seen.push(route.request().postDataJSON().promotionId); return route.fulfill({ json: { ok: true } }); });
     await page.goto(web, { waitUntil: "domcontentloaded" });
     const banner = page.getByTestId("hero-sponsored");
     await banner.waitFor({ timeout: 60_000 });
@@ -136,6 +138,7 @@ try {
     const turned = (id) => page.waitForFunction((want) => document.querySelector('[data-testid="hero-sponsored-card"]')?.getAttribute("data-listing-id") === want, id, { timeout: 9_000 });
     assert.equal(await now(), "p1");
     await turned("p2");
+    assert.deepEqual(seen, ["c1"], `${name}: five ads arrived, only the one that was on the screen is a view`);
     const box = await banner.boundingBox();
     assert.ok(box.height <= height * (name === "phone" ? 0.14 : 0.17), `${name}: a low banner (${box.height})`);
     if (shots) await page.screenshot({ path: `${shots}/banner-${name}.png` });
@@ -156,6 +159,7 @@ try {
       await page.getByTestId("sponsored-product").waitFor({ timeout: 10_000 });
     } else {
       for (const id of ["p3", "p4", "p5", "p1"]) { await page.getByLabel("الإعلان التالي").click(); await turned(id); }
+      assert.ok(!seen.includes("c3") && !seen.includes("c4"), "an ad passed over at once is not a view");
       await page.getByLabel("الإعلان السابق").click(); await turned("p5");
     }
     checks.push(`banner ${name}`);

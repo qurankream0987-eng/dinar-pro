@@ -12394,6 +12394,14 @@ export const RecordAdPlacementEngagementResponse = zod.record(zod.string(), zod.
 
 
 /**
+ * @summary Jassim Ads: a paid card was really seen on the screen; checked and counted server-side, never charged
+ */
+export const RecordAdPlacementImpressionBody = zod.record(zod.string(), zod.unknown()).describe('Commercial economy request/response object; bodies are validated strictly on the server and never accept owners, prices, balances or paid flags.')
+
+export const RecordAdPlacementImpressionResponse = zod.record(zod.string(), zod.unknown()).describe('Commercial economy request/response object; bodies are validated strictly on the server and never accept owners, prices, balances or paid flags.')
+
+
+/**
  * @summary Jassim Ads: the reader's own interest-based ads switch and stored interests
  */
 export const GetAdPersonalizationResponse = zod.record(zod.string(), zod.unknown()).describe('Commercial economy request/response object; bodies are validated strictly on the server and never accept owners, prices, balances or paid flags.')
