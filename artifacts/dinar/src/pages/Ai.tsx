@@ -1013,6 +1013,9 @@ export default function AiPage() {
       freshAnswer.current = true;
       held.current = null;
     } else if (startOfLongAnswer(viewport)) return;
+    // While the end is followed the browser must not hold on to a line of its own: when an answer replaces
+    // what stood there, that hold moves the thread up and would read as the reader's own hand.
+    viewport.style.overflowAnchor = shouldAutoFollow.current ? "none" : "";
     if (shouldAutoFollow.current) {
       follower.follow(viewport, Date.now() < glideUntil.current);
       setShowJumpToBottom(false);
@@ -2096,6 +2099,7 @@ export default function AiPage() {
       userScrolledRecently: Date.now() < userScrollUntil.current,
     });
     shouldAutoFollow.current = decision.autoFollow;
+    viewport.style.overflowAnchor = decision.autoFollow ? "none" : "";
     if (!decision.autoFollow) follower.stop();
     setShowJumpToBottom(decision.showJumpToLatest);
     setCanScrollUp(current.top > 72);
