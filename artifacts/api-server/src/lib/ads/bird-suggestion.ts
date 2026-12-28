@@ -28,14 +28,20 @@ export function suggestedQuestion(data: Record<string, unknown> | null | undefin
     }
     return undefined;
   };
-  const about = title && title.length <= 100 ? `«${title}»` : "هذا المنتج";
   const colour = fact("color", "colour", "اللون");
-  if (colour) return { prompt: `ما لون ${about}؟`, answers: [colour] };
   const brand = fact("brand", "make", "manufacturer", "الماركة");
-  if (brand) return { prompt: `ما ماركة ${about}؟`, answers: [brand] };
   const condition = String(attributes.condition ?? "").trim();
-  if (/^(?:new$|جديد)/iu.test(condition)) return { prompt: `هل ${about} جديد أم مستعمل؟`, answers: ["جديد", "جديدة", "new"] };
-  if (/^(?:used$|مستعمل|مستخدم)/iu.test(condition)) return { prompt: `هل ${about} جديد أم مستعمل؟`, answers: ["مستعمل", "مستعملة", "مستخدم", "used"] };
+  const facts: { ask: (about: string) => string; answers: string[] }[] = [];
+  if (colour) facts.push({ ask: (about) => `ما لون ${about}؟`, answers: [colour] });
+  if (brand) facts.push({ ask: (about) => `ما ماركة ${about}؟`, answers: [brand] });
+  if (/^(?:new$|جديد)/iu.test(condition)) facts.push({ ask: (about) => `هل ${about} جديد أم مستعمل؟`, answers: ["جديد", "جديدة", "new"] });
+  if (/^(?:used$|مستعمل|مستخدم)/iu.test(condition)) facts.push({ ask: (about) => `هل ${about} جديد أم مستعمل؟`, answers: ["مستعمل", "مستعملة", "مستخدم", "used"] });
+  // «هل «كرسي مستعمل» جديد أم مستعمل؟» answers itself: a fact the name does not say comes first, and otherwise the name is left out.
+  const named = ` ${normalizeBirdAnswer(title)} `;
+  const told = (answers: string[]) => answers.some((answer) => named.includes(` ${normalizeBirdAnswer(answer)} `));
+  const untold = facts.find((item) => !told(item.answers));
+  if (untold) return { prompt: untold.ask(title && title.length <= 100 ? `«${title}»` : "هذا المنتج"), answers: untold.answers };
+  if (facts[0]) return { prompt: facts[0].ask("هذا المنتج"), answers: facts[0].answers };
   const words = title.split(" ").map((word) => word.replace(/[\p{P}\p{S}]+/gu, "")).filter((word) => word.length > 2 && !/^\d+$/u.test(word) && !NOT_A_NAME.test(normalizeBirdAnswer(word)));
   if (!words.length) return undefined;
   const answers = [words[0]!, words.slice(0, 2).join(" "), ...(title.length <= 60 ? [title] : [])];
