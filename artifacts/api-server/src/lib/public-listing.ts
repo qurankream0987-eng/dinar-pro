@@ -17,13 +17,16 @@ export const listingReachable = ({ offer, seller }: Row, market: Market) =>
   !market.restrictedCategories.includes(String(offer.data.category ?? "")) &&
   !market.restrictedCategories.includes(String(offer.data.categoryId ?? ""));
 
-/** The gates everyone else is held to on top of them. */
-export async function listingPublic(row: Row, market: Market): Promise<boolean> {
-  if (row.offer.status !== "PUBLISHED") return false;
-  // A suspended or closed business's listings are not public, even by direct id.
-  if ((await inactiveBusinessListingIds(market.id)).has(row.offer.id)) return false;
-  // Published before the contact-first rule without a photo or a consented phone: not public.
-  if (!publicListingCompliant(row.offer, row.seller)) return false;
-  const categoriesById = new Map((await listMarketplaceCategories(true)).map((item) => [item.id, item]));
-  return !offerPolicyViolation(await activePolicyRules(market.id), row.offer, categoriesById);
+/** The gates everyone else is held to on top of them, read once for any number of the market's listings. */
+export async function publicListingGate(market: Market): Promise<(row: Row) => boolean> {
+  const [inactive, categories, rules] = await Promise.all([inactiveBusinessListingIds(market.id), listMarketplaceCategories(true), activePolicyRules(market.id)]);
+  const categoriesById = new Map(categories.map((item) => [item.id, item]));
+  return (row) =>
+    row.offer.status === "PUBLISHED" &&
+    // A suspended or closed business's listings are not public, even by direct id.
+    !inactive.has(row.offer.id) &&
+    // Published before the contact-first rule without a photo or a consented phone: not public.
+    publicListingCompliant(row.offer, row.seller) &&
+    !offerPolicyViolation(rules, row.offer, categoriesById);
 }
+export const listingPublic = async (row: Row, market: Market): Promise<boolean> => (await publicListingGate(market))(row);

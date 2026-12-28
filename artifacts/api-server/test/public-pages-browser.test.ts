@@ -14,6 +14,7 @@ requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 const here = path.dirname(fileURLToPath(import.meta.url.replace("/.test-build/", "/test/")));
 process.env.DINAR_WEB_DIST = path.resolve(here, "../../dinar/dist/public");
 process.env.APP_ORIGIN = "https://shop.example.test";
+process.env.PUBLIC_CANONICAL_HOST = "localhost"; // the public host here; 127.0.0.1 stands for any other
 const { seedSearchFixture, idOf, SELLERS } = await import("./search-fixture");
 const { default: app } = await import("../src/app");
 const { db, pool, businessOperatingProfiles, businessProfiles, markets, offers } = await import("@workspace/db");
@@ -71,7 +72,7 @@ test("PUB-2 what is not public is a 404, and says nothing about the item", async
 });
 
 test("PUB-3 seller text cannot leave its place in the page", () => {
-  const html = sharedShell('<head><title>x</title></head><div id="root"></div>', { title: `"><script>1</script> $& $'`, description: "</p><img>", marketId: "JO" }, "/listings/a");
+  const html = sharedShell('<head><title>x</title></head><div id="root"></div>', { title: `"><script>1</script> $& $'`, description: "</p><img>", marketId: "JO", path: "/listings/a" }, "/listings/a");
   assert.doesNotMatch(html, /<script>|<img>/u);
   assert.ok(html.includes("&quot;&gt;&lt;script&gt;1&lt;/script&gt; $&amp; $&#39;"));
 });
@@ -138,4 +139,76 @@ test("PUB-6 the browser stays on the product, and its buttons work for a visitor
       await context.close();
     }
   } finally { await browser.close(); }
+});
+
+test("PUB-7 search engines: nothing changes until the switch is on, and then only on the public host", async () => {
+  const canonicalOrigin = origin.replace("127.0.0.1", "localhost");
+  const read = async (base: string, pathname: string) => { const r = await fetch(`${base}${pathname}`); return { status: r.status, text: await r.text(), header: r.headers.get("x-robots-tag") }; };
+  const closed = async (base: string, why: string) => {
+    const shown = await read(base, `/listings/${phone}`);
+    assert.equal(meta(shown.text, "robots"), "noindex", why);
+    assert.doesNotMatch(shown.text, /rel="canonical"|application\/ld\+json/u, why);
+    assert.doesNotMatch((await read(base, "/robots.txt")).text, /Allow: \/(?:listings|business)/u, why);
+    assert.doesNotMatch((await read(base, "/sitemap.xml")).text, /\/listings\//u, why);
+  };
+  await closed(canonicalOrigin, "switch off");
+  process.env.DINAR_PRODUCT_INDEXING = "true";
+  try {
+    await closed(origin, "another host");
+    process.env.DINAR_DEPLOYMENT_ENV = "staging";
+    await closed(canonicalOrigin, "staging, whatever the switch says");
+    assert.match((await read(canonicalOrigin, `/listings/${phone}`)).header!, /noindex/u);
+    delete process.env.DINAR_DEPLOYMENT_ENV;
+
+    const url = `https://localhost/listings/${phone}`;
+    const [row] = await db.select().from(offers).where(eq(offers.id, phone));
+    await db.update(offers).set({ data: { ...row!.data, description: "نظيف </script><script>alert(1)</script>", attributes: { ...(row!.data.attributes ?? {}), brand: "Samsung", condition: "مستعمل" } } }).where(eq(offers.id, phone));
+    const shown = (await read(canonicalOrigin, `/listings/${phone}?utm_source=x`)).text;
+    assert.match(meta(shown, "robots")!, /^index/u);
+    assert.ok(shown.includes(`<link rel="canonical" href="${url}" />`), "one address, whatever follows it");
+    const blocks = [...shown.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gsu)];
+    assert.equal(blocks.length, 1);
+    assert.doesNotMatch(shown, /<script>alert/u);
+    const data = JSON.parse(blocks[0]![1]!);
+    assert.equal(data["@type"], "Product");
+    assert.equal(data.name, "هاتف سامسونج جالكسي A55");
+    assert.equal(data.brand.name, "Samsung");
+    assert.ok(data.image[0].startsWith("https://localhost/api/storage/objects/"));
+    assert.equal(data.offers.priceCurrency, "JOD");
+    assert.equal(Number(data.offers.price), row!.unitPriceMinor! / 1000);
+    assert.equal(data.offers.availability, "https://schema.org/InStock");
+    assert.equal(data.offers.itemCondition, "https://schema.org/UsedCondition");
+    assert.doesNotMatch(shown, /aggregateRating|\+962|079\d{7}/u, "no invented rating, no contact number");
+
+    const missing = await read(canonicalOrigin, "/listings/none");
+    assert.equal(missing.status, 404);
+    assert.equal(meta(missing.text, "robots"), "noindex");
+
+    const map = (await read(canonicalOrigin, "/sitemap.xml")).text;
+    assert.ok(map.includes(`<loc>${url}</loc>`));
+    assert.match(map, /<loc>https:\/\/localhost\/business\//u);
+    for (const title of ["سيارة كيا ريو موقوفة", "سيارة من بائع موقوف", "سيارة مخفية بالإشراف", "سيارة مسودة", "هاتف ممنوع البيع"]) assert.ok(!map.includes(idOf(title)), title);
+    // Every address in the map opens; none is a page a visitor cannot see.
+    const paths = [...map.matchAll(/<loc>https:\/\/localhost(\/(?:listings|business)\/[^<]+)<\/loc>/gu)].map((match) => match[1]!);
+    for (const pathname of paths) assert.equal((await read(canonicalOrigin, pathname)).status, 200, pathname);
+
+    // What robots.txt leaves readable is enough to draw the page.
+    const allowed = [...(await read(canonicalOrigin, "/robots.txt")).text.matchAll(/^Allow: (.+)$/gmu)].map((match) => match[1]!);
+    const { chromium } = await import(pathToFileURL(path.resolve(here, "../../dinar/node_modules/@playwright/test/index.mjs")).href);
+    const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH ?? process.env.REPLIT_PLAYWRIGHT_CHROMIUM_EXECUTABLE });
+    try {
+      const context = await browser.newContext({ locale: "ar" });
+      const tab = await context.newPage();
+      await tab.route("**/*", (route: any) => {
+        const { pathname } = new URL(route.request().url());
+        return allowed.some((rule) => (rule.endsWith("$") ? pathname === rule.slice(0, -1) : pathname.startsWith(rule))) ? route.continue() : route.abort();
+      });
+      await tab.goto(`${canonicalOrigin}/listings/${phone}`, { waitUntil: "domcontentloaded" });
+      await tab.getByTestId("status-listing-inventory").waitFor({ timeout: 30_000 });
+      assert.equal(await tab.title(), "هاتف سامسونج جالكسي A55 — JassimAI");
+    } finally { await browser.close(); }
+  } finally {
+    delete process.env.DINAR_PRODUCT_INDEXING;
+    delete process.env.DINAR_DEPLOYMENT_ENV;
+  }
 });
