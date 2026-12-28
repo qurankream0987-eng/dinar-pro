@@ -1610,6 +1610,7 @@ export function overBudgetNote(message: string, listings: readonly { unitPrice?:
   return prices.every((price) => price > limit) ? `المعروض الآن فوق ${limit} التي ذكرتها.` : `بعضها فوق ${limit} التي ذكرتها؛ راجع السعر في كل بطاقة.`;
 }
 
+const NO_BETTER_ANSWER = "هذه النتائج التي تحققت منها، ولم أصل إلى جواب أدق من بياناتها.";
 const ADVICE_WORD = /نصح|قارن|نصيح|ترشح|تختار|راي|رأي|^و?(?:شو|ايش|وش|ماذا|ايهم|ايهما|اي|واحد|واحده|وحده|ال)?(?:افضل|احسن|انسب)?$|^و?(?:طيب|برايك|فيهم|منهم|بينهم|فيها|منها|بين|اول|ثاني|عرضين|منتجين|خيارين|اثنين|قل|قلي|لماذا|ليش|ليه)$/u;
 function answersNeed(message: string, listings: readonly { title: string; category?: string | null }[]) {
   const wanted = needTokens(message.replace(/[\d٠-٩]+/gu, " ")).filter((word) => word.length > 2 && !word.startsWith("لل"));
@@ -1979,12 +1980,14 @@ const proseTokens = (text: string) =>
  * price of a listing in the card; and it may not claim a completed action. Otherwise DINAR's own
  * facts line replaces it.
  */
-function numbersIn(nodes: readonly unknown[]): Set<number> {
+/** Ids, times and addresses in a listing hold digits that say nothing about it: «61» in an id is no price. */
+const NOT_SAID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|\b\d{4}-\d{2}-\d{2}T[\d:.]+Z?|(?:https?:\/|(?<![^\s"'(]))\/[\w./?=&%-]+/giu;
+export function numbersIn(nodes: readonly unknown[]): Set<number> {
   const known = new Set<number>();
   const collect = (node: unknown, depth = 0): void => {
     if (depth > 4 || node === null || node === undefined) return;
     if (typeof node === "number") { if (Number.isFinite(node)) known.add(node); return; }
-    if (typeof node === "string") { for (const m of foldCurrencyDigits(node).matchAll(/\d+(?:[.,]\d+)?/gu)) known.add(Number(m[0].replace(",", "."))); return; }
+    if (typeof node === "string") { for (const m of foldCurrencyDigits(node.replace(NOT_SAID, " ")).matchAll(/\d+(?:[.,]\d+)?/gu)) known.add(Number(m[0].replace(",", "."))); return; }
     if (typeof node === "object") for (const value of Object.values(node as Record<string, unknown>)) collect(value, depth + 1);
   };
   for (const node of nodes) collect(node);
@@ -2403,6 +2406,8 @@ export async function executeModelFallback(
   let lastPreparedResult: ToolResult | undefined;
   let lastPreparedTool: string | undefined;
   let lastRejectedReadCode: string | undefined;
+  // A repeated read was refused and the model asked once for its answer, with no tools.
+  let answerOnly = false;
   let toolLoopStopReason: "CALL_LIMIT" | "DUPLICATE" | "TIME_LIMIT" | "USAGE_LIMIT" | "PREPARED" | undefined;
   const toolFeedback: NonNullable<ModelContext["toolFeedback"]> = [...(resumedContinuation?.feedback ?? [])];
   if (webPage)
@@ -2479,6 +2484,19 @@ export async function executeModelFallback(
       ...(bareGreeting ? { conversationMemory: undefined } : {}),
       toolFeedback,
     };
+    const { providerInfo } = gateway;
+    const reserveRound = async (name: string): Promise<boolean> => {
+      const next = await reserveAiUsage({
+        owner,
+        resource,
+        idempotencyKey: `model-tool:${createHash("sha256").update(requestKey).digest("hex").slice(0, 24)}:${name}`,
+        ...(providerInfo ? { expectedModel: { provider: providerInfo.provider, model: providerInfo.requestedModel } } : {}),
+      });
+      if (!next.ok) return false;
+      currentReservationId = next.reservation.id;
+      currentReservationSettled = false;
+      return true;
+    };
     for (let round = 0; round <= limits.maxToolCalls; round += 1) {
       throwIfTurnCancelled();
       drafted = await draftWithClaimGuard(gateway, input.message, loopContext, tiering, deadlineAt);
@@ -2512,6 +2530,12 @@ export async function executeModelFallback(
       }
       if (seenToolCalls.has(signature)) {
         toolFeedback.push({ tool: request.name, status: "REJECTED", code: "REPEATED_READ_BLOCKED" });
+        // The read is there already. It is not run again; the model is asked once, with no tools, to answer from it.
+        if (!answerOnly && round < limits.maxToolCalls && (lastComparisonResult ?? lastSearchResult ?? lastResourceResult) && (await reserveRound(`${toolCallCount}:answer`))) {
+          answerOnly = true;
+          loopContext.modelTools = [];
+          continue;
+        }
         toolLoopStopReason = "DUPLICATE";
         break;
       }
@@ -2664,19 +2688,10 @@ export async function executeModelFallback(
         toolLoopStopReason = "TIME_LIMIT";
         break;
       }
-      const nextKey = `model-tool:${createHash("sha256").update(requestKey).digest("hex").slice(0, 24)}:${toolCallCount}`;
-      const nextReservation = await reserveAiUsage({
-        owner,
-        resource,
-        idempotencyKey: nextKey,
-        ...(gateway.providerInfo ? { expectedModel: { provider: gateway.providerInfo.provider, model: gateway.providerInfo.requestedModel } } : {}),
-      });
-      if (!nextReservation.ok) {
+      if (!(await reserveRound(String(toolCallCount)))) {
         toolLoopStopReason = "USAGE_LIMIT";
         break;
       }
-      currentReservationId = nextReservation.reservation.id;
-      currentReservationSettled = false;
     }
   } catch (error) {
     if (!currentReservationSettled)
@@ -2743,6 +2758,8 @@ export async function executeModelFallback(
         // A model that still asks for a read in the answer round, where none is offered.
         : ["MALFORMED", "UNKNOWN_ACTION"].includes(outcome.reason) && toolCallCount >= limits.maxToolCalls
         ? "توقفت بعد الحد الآمن لخطوات القراءة؛ هذه هي النتائج التي تحققت منها."
+        : ["MALFORMED", "UNKNOWN_ACTION"].includes(outcome.reason) && answerOnly
+        ? NO_BETTER_ANSWER
         : `${modelFailureMessage(outcome.reason)} وهذه النتائج التي تحققت منها، ولم أغيّر شيئًا.`;
       return {
         tool: readResultTool(partialRead),
@@ -2771,7 +2788,7 @@ export async function executeModelFallback(
     if (partialResult) {
       const stopMessages: Record<NonNullable<typeof toolLoopStopReason>, string> = {
         CALL_LIMIT: "توقفت بعد الحد الآمن لخطوات القراءة؛ هذه هي النتائج التي تحققت منها.",
-        DUPLICATE: "توقفت لأن طلب القراءة تكرر؛ لم أكرر البحث، وهذه النتائج التي تحققت منها.",
+        DUPLICATE: NO_BETTER_ANSWER,
         TIME_LIMIT: "انتهى الوقت المحدد للقراءة؛ هذه هي النتائج التي تحققت منها.",
         USAGE_LIMIT: "وصلت إلى حد استخدام المساعد لهذا الطلب؛ هذه هي النتائج التي تحققت منها.",
         PREPARED: "هذه النتائج التي تحققت منها قبل إيقاف الخطوات.",

@@ -489,8 +489,8 @@ test("AI-F06 a repeated comparison is blocked and the verified comparison is ret
   toolSequenceCalls.delete(text);
   calls = 0;
   const reply = await say(user.cookie, user.conv, text, clientMessageId);
-  assert.equal(calls, 3, "the duplicate is stopped before a fourth model call");
-  assert.match(reply.body, /تكرر/u);
+  assert.equal(calls, 4, "the duplicate is not executed; the fourth and last model call has no tools");
+  assert.doesNotMatch(reply.body, /تكرر/u, "an answer, not a notice about the loop");
   assert.equal(reply.payload.surface, "COMPARISON", reply.body);
   assert.equal((await resultSetsFor(clientMessageId)).length, 1);
   assert.equal(await cartLines(user.id), 0);

@@ -551,8 +551,8 @@ await test("D6-AI-01 blocks a repeated identical read and returns only verified 
     calls = 0;
 
     const reply = await say(user.cookie, user.conv, text, clientMessageId);
-    assert.equal(calls, 2, "the second identical request is rejected before another canonical execution");
-    assert.match(reply.body, /تكرر/u);
+    assert.equal(calls, 3, "the second identical request is not executed; the model is asked once more, to answer");
+    assert.doesNotMatch(reply.body, /تكرر/u, "an answer, not a notice about the loop");
     assert.ok(reply.listingIds.includes(ids.pixel!));
     const intermediate = await db.select().from(aiResultSets).where(eq(aiResultSets.messageId, clientMessageId));
     assert.equal(intermediate.length, 1, "only one intermediate result set exists");
