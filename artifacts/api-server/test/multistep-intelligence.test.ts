@@ -321,11 +321,12 @@ await test("MS-01c a request for advice is the model's to answer, with the searc
   const user = await conversationFor(7);
   const texts = ["أنا محتار أبي أشتري جوال", `بدي جوال ${run}، شو الأنسب للتصوير؟`, "انصحني", "قارن لي بين أول عرضين وقل لي أيهما أفضل ولماذا"];
   for (const text of texts) {
-    script.unshift({ key: text, reply: "للتصوير بكسل 7 أقوى، وريدمي نوت أوفر.", toolSequence: [{ name: "searchListings", arguments: { query: `جوال ${run}` } }] });
+    script.unshift({ key: text, reply: "للتصوير بكسل 7 أقوى، وريدمي نوت أوفر. لا تقبل أقل من 48 ميجابكسل.", toolSequence: [{ name: "searchListings", arguments: { query: `جوال ${run}` } }] });
     toolSequenceCalls.delete(text);
     const told = await say(user.cookie, user.conv, text);
     assert.match(told.body, /للتصوير بكسل 7 أقوى/u, `${text}: ${told.body}`);
     assert.equal(told.listingIds.length, 2, text);
+    assert.match(told.body, /48 ميجابكسل[\s\S]*المواصفات في النصيحة عامة/u, `${text}: general figures stay, said to be general`);
   }
   // The same search asked for twice is run once, and the model answers from it; one that keeps asking is stopped.
   const again = { name: "searchListings", arguments: { query: `جوال ${run}` } };

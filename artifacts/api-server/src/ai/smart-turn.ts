@@ -2045,9 +2045,18 @@ export function keptModelProse(text: string | undefined, feedback: NonNullable<M
   // A sentence about something that is not in the card spoils its neighbours too: «وهو أفضل» would point elsewhere.
   if (!boundToTitles(text, feedback, card, true)) return undefined;
   const count = new RegExp(`(?<![\\d.,])${card.length}(?![\\d.,])(?!\\s*(?:دينار|دنانير|ريال|درهم|jod|usd|\\$))`, "iu");
-  const kept = sentencesOf(text.trim()).filter((sentence) => {
+  const sentences = sentencesOf(text.trim());
+  const stands = sentences.map((sentence) => {
     const plain = foldCurrencyDigits(sentence).replace(LIST_NUMBER, "$1").replace(count, " ");
     return !/\d/u.test(plain) || numbersOnCard(plain, facts);
+  });
+  const heads = (sentence: string) => /:\**\s*$/u.test(sentence);
+  // «مقاومة الماء:» whose every line was left out goes with them.
+  const kept = sentences.filter((sentence, index) => {
+    if (!stands[index] || !heads(sentence)) return stands[index];
+    const next = sentences.findIndex((other, at) => at > index && heads(other));
+    const under = sentences.map((other, at) => ({ other, at })).slice(index + 1, next < 0 ? undefined : next).filter(({ other }) => other.trim());
+    return !under.length || under.some(({ at }) => stands[at]);
   }).join("").replace(/\n{3,}/gu, "\n\n").trim();
   return kept && !claimsCompletedAction(kept) ? boundToTitles(kept, feedback, card, true)?.slice(0, 1600) : undefined;
 }
@@ -2903,12 +2912,13 @@ export async function executeModelFallback(
       : "لم أجد عروضًا مطابقة في القراءة الحالية داخل جاسم.";
     // The model's explanation is kept when it is bound to this card (see cardBoundModelProse);
     // the card itself always carries DINAR's facts.
-    const bound = result.listings.length && !outcome.replyFiltered
-      ? keptModelProse(outcome.turn.conversationalReply, toolFeedback, result.listings)
+    // Advice that was asked for is kept whole when it can be, general figures («IPX4») included, before it is cut.
+    const prose = result.listings.length && !outcome.replyFiltered ? outcome.turn.conversationalReply : undefined;
+    const whole = cardBoundModelProse(prose, toolFeedback, result.listings);
+    const guidance = !whole && (ASKS_ADVICE.test(input.message) || /محتار/u.test(input.message))
+      ? cardBoundModelProse(prose, toolFeedback, result.listings, input.message)
       : undefined;
-    const guidance = !bound && result.listings.length && !outcome.replyFiltered && ASKS_ADVICE.test(input.message)
-      ? cardBoundModelProse(outcome.turn.conversationalReply, toolFeedback, result.listings, input.message)
-      : undefined;
+    const bound = whole ?? (guidance ? undefined : keptModelProse(prose, toolFeedback, result.listings));
     if (!bound && !guidance && outcome.turn.conversationalReply && result.listings.length)
       logger.info({ event: "dinar_model_prose_unbound", conversationId: input.conversationId }, "model prose replaced by card facts");
     let answer = bound ?? (guidance ? `${guidance}\n\n${facts} المواصفات في النصيحة عامة؛ تأكد منها في الإعلان نفسه.` : facts);
