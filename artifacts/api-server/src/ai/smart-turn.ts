@@ -18,6 +18,7 @@ import { parseStructuredSearch } from "./search-query";
  * model fallback (model-turn.ts) is reached only for genuinely open turns.
  */
 import { aiRoutingMode, canonicalRequestProblem } from "./routing-mode";
+import { canonicalOfferQuestion, isCanonicalOffer } from "./canonical-offer";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { CONVERSATION_SURFACE_FAMILIES, capabilityUtterance, type ProductCapabilityId } from "@workspace/api-zod/conversation-runtime";
@@ -3154,7 +3155,14 @@ export async function executeModelFallback(
       "JassimAI canonical request",
     );
     if (!problem && !conditionalPurchase && mode !== "SHADOW" && productControl) {
+      // An offer's numbers are the seller's own (canonical-offer.ts); what they did not say is asked.
+      const sellerWords = [input.message, ...(context.history ?? []).filter((item) => item.actor === "USER").slice(-3).map((item) => item.body)];
+      const question = canonicalOfferQuestion(turn.canonicalRequest, sellerWords);
+      const ask = (message: string, missing: string): Turn => ({ ...adviceTurn(message, { kind: "CLARIFICATION_REQUIRED", scope: "CONVERSATION", missing }), tool: "dinarConversationTurn" });
+      if (question) return ask(question.message, question.ask);
       const candidate = await productControl(turn.canonicalRequest);
+      if (isCanonicalOffer(turn.canonicalRequest) && (!candidate || candidate.result.kind === "SEARCH"))
+        return ask("على أي إعلان من إعلاناتك تريد العرض؟ اكتب اسمه كما يظهر. لم يتغير شيء.", "LISTING");
       const routed = candidate ? await retainUserPriceBounds(candidate, input.message, input.market) : null;
       if (routed) return { ...routed, result: { ...routed.result, modelRouted: { canonicalRequest: turn.canonicalRequest } } };
     }
