@@ -139,24 +139,52 @@ function useReport(settled: boolean, shown: boolean, onState?: (state: AdPlace) 
   useEffect(() => { if (settled) onState?.(shown ? "SHOWN" : "NONE"); }, [settled, shown]);
 }
 
+/** Whether the window is at least this wide, followed while it changes size. */
+function useWide(pixels: number) {
+  const query = `(min-width: ${pixels}px)`;
+  const [wide, setWide] = useState(() => typeof window !== "undefined" && window.matchMedia(query).matches);
+  useEffect(() => {
+    const screen = window.matchMedia(query);
+    const changed = () => setWide(screen.matches);
+    screen.addEventListener("change", changed);
+    return () => screen.removeEventListener("change", changed);
+  }, []);
+  return wide;
+}
+
+/** How long one ad of the banner stays before the next takes its turn (owner, 2026-12-28). */
+export const BANNER_TURN_MS = 30_000;
 /**
- * The one featured ad of the home screen (owner design, 2026-12-28): a wide banner above the greeting with
- * the product's picture, its price and one button. Only what the server says of the product is written on it.
+ * The featured ads of the home screen (owner design, 2026-12-28), above the greeting: two panels side by side
+ * on a computer, one on anything narrower. The server's ads are dealt out in order, first to the first panel,
+ * so an ad belongs to one panel and is never in both; a single ad takes the whole width.
  */
 export function HomeBanner({ onOpenListing, onState }: Opens & { onState?: (state: AdPlace) => void }) {
   const placement = usePlacement("HERO");
-  // Every campaign the server serves here takes its turn: by itself, by the arrows, or by a swipe.
   const cards = placement.cards;
-  const { index, setIndex, go, hold } = useRotation(cards.length, 6000);
+  // Below this width half a panel has no room for a price and a button beside the picture.
+  const half = useWide(1280) && cards.length > 1;
+  useReport(placement.settled, cards.length > 0, onState);
+  if (!cards.length) return null;
+  const panels = half ? [0, 1].map((side) => cards.filter((_, i) => i % 2 === side)) : [cards];
+  return (
+    <div className="ad-banners" data-testid="hero-sponsored">
+      {panels.map((own, side) => <BannerPanel key={`${half}:${side}`} cards={own} half={half} onOpenListing={onOpenListing} />)}
+    </div>
+  );
+}
+
+/** One panel: its ads take turns by themselves, by the arrows, or by a swipe. Only what the server says of a product is written. */
+function BannerPanel({ cards, half, onOpenListing }: Opens & { cards: Card[]; half: boolean }) {
+  const { index, setIndex, go, hold } = useRotation(cards.length, BANNER_TURN_MS);
   const from = useRef<{ x: number; y: number } | null>(null);
   const swiped = useRef(false);
-  useReport(placement.settled, cards.length > 0, onState);
   const card = cards[index];
   const seen = useSeenCard("HERO", card);
   if (!card) return null;
   const store = card.kind === "STORE";
   return (
-    <section ref={seen} className="ad-banner" {...hold} aria-roledescription="carousel" aria-label="إعلان ممول" data-testid="hero-sponsored"
+    <section ref={seen} className={`ad-banner${half ? " is-half" : ""}`} {...hold} aria-roledescription="carousel" aria-label="إعلان ممول" data-testid="hero-sponsored-panel"
       onKeyDown={(event) => {
         if (event.key === "ArrowLeft") go(1);
         if (event.key === "ArrowRight") go(-1);
@@ -231,16 +259,9 @@ type SidebarProps = Opens & {
 export function SidebarSponsored({ collapsed, ...props }: SidebarProps = {}) {
   // Asked for only while the sidebar is on the screen: the phone's drawer
   // mounts it when opened, and the wide sidebar can be folded.
-  const [wide, setWide] = useState(() => typeof window !== "undefined" && window.matchMedia(WIDE).matches);
-  useEffect(() => {
-    const screen = window.matchMedia(WIDE);
-    const changed = () => setWide(screen.matches);
-    screen.addEventListener("change", changed);
-    return () => screen.removeEventListener("change", changed);
-  }, []);
+  const wide = useWide(1024);
   return wide && collapsed ? null : <SidebarCarousel {...props} />;
 }
-const WIDE = "(min-width: 1024px)";
 
 function SidebarCarousel({ conversationId, refreshKey, onScreen, onOpenListing }: SidebarProps) {
   const placement = usePlacement("SIDEBAR", conversationId, refreshKey, onScreen);

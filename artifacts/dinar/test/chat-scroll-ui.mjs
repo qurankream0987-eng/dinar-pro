@@ -122,23 +122,29 @@ try {
     await context.close();
   }
 
-  // The banner turns by itself, by its arrows on a desktop, and by a swipe on a phone; a swipe opens nothing.
+  // Two panels on a desktop, one on a phone. Each turns by itself every 30 s, by its arrows on a desktop, and by a swipe on a phone; a swipe opens nothing.
   for (const [name, width, height] of [["phone", 390, 844], ["desktop", 1440, 900]]) {
     const context = await browser.newContext({ viewport: { width, height }, isMobile: name === "phone", hasTouch: name === "phone", locale: "ar" });
     const page = await context.newPage();
-    const cards = [1, 2, 3, 4, 5].map((n) => ({ slot: n, kind: "LISTING", promotionId: `c${n}`, listingId: `p${n}`, title: `منتج ${n}`, price: "20.000", currency: "JOD", city: "عمان", imagePath: null, sellerName: "متجر", label: "إعلان ممول", path: `/listings/p${n}` }));
+    const cards = [1, 2, 3, 4, 5].map((n) => ({ slot: n, kind: "LISTING", promotionId: `c${n}`, listingId: `p${n}`, title: `منتج ${n}`, price: n % 2 ? "12500.000" : "20.000", currency: "JOD", city: "عمان", imagePath: "/brand/jassimai-favicon.png", sellerName: "متجر", label: "إعلان ممول", path: `/listings/p${n}` }));
     await page.route("**/api/ads/placements?*", (route) => route.fulfill({ json: { cards: new URL(route.request().url()).searchParams.get("slot") === "HERO" ? cards : [] } }));
     await page.route("**/api/jassim-bird/guest", (route) => route.fulfill({ json: { status: "NONE", reason: "NO_CAMPAIGN" } }));
     const seen = [];
     await page.route("**/api/ads/placements/impression", (route) => { seen.push(route.request().postDataJSON().promotionId); return route.fulfill({ json: { ok: true } }); });
+    await page.clock.install();
     await page.goto(web, { waitUntil: "domcontentloaded" });
     const banner = page.getByTestId("hero-sponsored");
     await banner.waitFor({ timeout: 60_000 });
-    const now = () => page.getByTestId("hero-sponsored-card").getAttribute("data-listing-id");
-    const turned = (id) => page.waitForFunction((want) => document.querySelector('[data-testid="hero-sponsored-card"]')?.getAttribute("data-listing-id") === want, id, { timeout: 9_000 });
-    assert.equal(await now(), "p1");
-    await turned("p2");
-    assert.deepEqual(seen, ["c1"], `${name}: five ads arrived, only the one that was on the screen is a view`);
+    const now = () => page.getByTestId("hero-sponsored-card").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-listing-id")).join());
+    const turned = (ids) => page.waitForFunction((want) => [...document.querySelectorAll('[data-testid="hero-sponsored-card"]')].map((node) => node.getAttribute("data-listing-id")).join() === want, ids, { timeout: 9_000 });
+    const first = name === "phone" ? "p1" : "p1,p2";
+    assert.equal(await now(), first);
+    await page.waitForTimeout(2_500); // seen for a second
+    await page.clock.fastForward(20_000);
+    assert.equal(await now(), first, `${name}: an ad keeps its place for 30 seconds`);
+    await page.clock.fastForward(10_000);
+    await turned(name === "phone" ? "p2" : "p3,p4");
+    assert.deepEqual([...seen].sort(), name === "phone" ? ["c1"] : ["c1", "c2"], `${name}: five ads arrived, only what was on the screen is a view`);
     const box = await banner.boundingBox();
     assert.ok(box.height <= height * (name === "phone" ? 0.14 : 0.17), `${name}: a low banner (${box.height})`);
     if (shots) await page.screenshot({ path: `${shots}/banner-${name}.png` });
@@ -158,9 +164,26 @@ try {
       await page.getByTestId("hero-sponsored-card").click();
       await page.getByTestId("sponsored-product").waitFor({ timeout: 10_000 });
     } else {
-      for (const id of ["p3", "p4", "p5", "p1"]) { await page.getByLabel("الإعلان التالي").click(); await turned(id); }
-      assert.ok(!seen.includes("c3") && !seen.includes("c4"), "an ad passed over at once is not a view");
-      await page.getByLabel("الإعلان السابق").click(); await turned("p5");
+      const panels = await page.getByTestId("hero-sponsored-panel").evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().toJSON()));
+      assert.equal(panels.length, 2);
+      assert.ok(Math.abs(panels[0].width - panels[1].width) <= 1 && panels[0].top === panels[1].top && panels[1].right < panels[0].left, "side by side, the first on the right");
+      const [right, left] = [0, 1].map((n) => page.getByTestId("hero-sponsored-panel").nth(n));
+      // Each panel moves alone, among its own ads.
+      await right.getByLabel("الإعلان التالي").click(); await turned("p5,p4");
+      await right.getByLabel("الإعلان السابق").click(); await turned("p3,p4");
+      await left.getByLabel("الإعلان السابق").click(); await turned("p3,p2");
+      assert.ok(!seen.includes("c5"), "an ad passed over at once is not a view");
+      for (const [w, count] of [[1280, 2], [1279, 1], [1024, 1]]) {
+        await page.setViewportSize({ width: w, height });
+        await page.waitForFunction((want) => document.querySelectorAll('[data-testid="hero-sponsored-panel"]').length === want, count, { timeout: 5_000 });
+        await page.waitForTimeout(600);
+        if (shots) await page.screenshot({ path: `${shots}/banner-${w}.png` });
+        const free = await page.getByTestId("hero-sponsored-panel").evaluateAll((nodes) => nodes.every((node) => {
+          const at = (name) => node.querySelector(name).getBoundingClientRect();
+          return at(".ad-banner__cta").left >= at(".ad-banner__image").right && at(".ad-banner__price").right <= at(".is-back").left && at(".ad-banner__image").left >= at(".is-next").right;
+        }));
+        assert.ok(free, `${w}: the price, the button, the picture and the arrows never lie over each other`);
+      }
     }
     checks.push(`banner ${name}`);
     await context.close();
