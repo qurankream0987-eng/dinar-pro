@@ -129,6 +129,14 @@ const ORDINALS: [RegExp, number][] = [
   [/(?:^|\s)(?:لل|ل|ال)?(?:سادس|سادسه|السادسه|سته|6)(?:\s|$)/u, 5],
 ];
 
+/** A question, a greeting or a request: said to Jassim, not an answer to the round («أزرق», «في عمان»). */
+const TO_JASSIM = /^(?:و?(?:كيف|شو|ايش|وش|شنو|ليش|ليه|لماذا|لماذ|متي|وين|اين|فين|هل|كم|مين|ماذا|ما\s+(?:هو|هي|معني|رايك|الفرق)|من\s+(?:هو|هي))|(?:انا\s+)?(?:اريد|بدي|ابي|ابغي|ودي|نبي|احتاج|عايز|عاوز|محتاج|ابحث|دور|ادور)|ابحثلي|دورلي|اعرض|ورني|فرجيني|اكتب|ترجم|لخص|اشرح|احسب|قارن|روج|افتح|ارسل|ابعث|انشر|اشتري|اشتر|بيع|احجز|ساعدني|اعطني|عطني|قلي|قل|خبرني|اخبرني|ممكن|لو\s+سمحت|شكرا|مشكور|مرحبا|اهلا|هلا|السلام|سلام|صباح|مساء|يا\s+جاسم|جاسم|طيب|تمام|اوقف|الغ|الغي|لا\s+اريد|ما\s+بدي|بطلت|اتركها|خلص)(?:\s|$)/u;
+
+/** While a round is open only what can be its answer spends an attempt; anything else is ordinary conversation. */
+export function readsAsAnswer(t: string): boolean {
+  return t.split(" ").length <= 8 && !TO_JASSIM.test(t);
+}
+
 function ordinalOf(t: string): number | undefined {
   return ORDINALS.find(([pattern]) => pattern.test(t))?.[1];
 }
@@ -599,7 +607,7 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
     if (REWARDS.test(t)) return await rewardsTurn(actorId);
 
     // A round in play: while its card is the latest, the sentence is the answer.
-    if (latest?.view === "PLAY" && latest.exposureId && !mentions) {
+    if (latest?.view === "PLAY" && latest.exposureId && !mentions && readsAsAnswer(t)) {
       const open = await exposureViewFor({ userId: actorId, exposureId: latest.exposureId });
       if (open) return await playAnswer(actorId, latest.exposureId, input.message);
       if (await birdAnswerCameLate({ userId: actorId, exposureId: latest.exposureId, answer: input.message }))
@@ -607,7 +615,7 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
     }
 
     // «العب» on the listed card opened a round there: a short sentence answers it, it is not a search.
-    if (latest?.view === "MANUAL_LIST" && latest.campaignIds?.length && !mentions && !PLAY_VERB.test(t) && t.split(" ").length <= 6) {
+    if (latest?.view === "MANUAL_LIST" && latest.campaignIds?.length && !mentions && !PLAY_VERB.test(t) && t.split(" ").length <= 6 && readsAsAnswer(t)) {
       const open = await openManualRound({ userId: actorId, campaignIds: latest.campaignIds });
       if (open) return await playAnswer(actorId, open, input.message);
     }

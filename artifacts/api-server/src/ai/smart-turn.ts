@@ -1971,6 +1971,24 @@ const proseTokens = (text: string) =>
  * price of a listing in the card; and it may not claim a completed action. Otherwise DINAR's own
  * facts line replaces it.
  */
+function numbersIn(nodes: readonly unknown[]): Set<number> {
+  const known = new Set<number>();
+  const collect = (node: unknown, depth = 0): void => {
+    if (depth > 4 || node === null || node === undefined) return;
+    if (typeof node === "number") { if (Number.isFinite(node)) known.add(node); return; }
+    if (typeof node === "string") { for (const m of foldCurrencyDigits(node).matchAll(/\d+(?:[.,]\d+)?/gu)) known.add(Number(m[0].replace(",", "."))); return; }
+    if (typeof node === "object") for (const value of Object.values(node as Record<string, unknown>)) collect(value, depth + 1);
+  };
+  for (const node of nodes) collect(node);
+  return known;
+}
+
+/** Every number in the text is one of the card's own (price, title, recorded attributes). */
+function numbersOnCard(text: string, card: readonly unknown[]): boolean {
+  const known = numbersIn(card);
+  return [...foldCurrencyDigits(text).replace(/(\d),(\d{3})(?!\d)/gu, "$1$2").matchAll(/\d+(?:[.,]\d+)?/gu)].every((m) => known.has(Number(m[0].replace(",", "."))));
+}
+
 export function cardBoundModelProse(
   text: string | undefined,
   feedback: NonNullable<ModelContext["toolFeedback"]>,
@@ -1982,28 +2000,62 @@ export function cardBoundModelProse(
   if (!prose || prose === GROUNDED_READ_ANSWER || claimsCompletedAction(prose)) return undefined;
   // Every number must come from the card's own listing data (price, title, recorded attributes):
   // a derived difference, a total or an invented price is DINAR's calculator's job, not prose.
-  const known = new Set<number>();
-  const collect = (node: unknown, depth = 0): void => {
-    if (depth > 4 || node === null || node === undefined) return;
-    if (typeof node === "number") { if (Number.isFinite(node)) known.add(node); return; }
-    if (typeof node === "string") { for (const m of foldCurrencyDigits(node).matchAll(/\d+(?:[.,]\d+)?/gu)) known.add(Number(m[0].replace(",", "."))); return; }
-    if (typeof node === "object") for (const value of Object.values(node as Record<string, unknown>)) collect(value, depth + 1);
-  };
-  for (const listing of card) collect(listing);
   if (advice !== undefined) {
-    collect(advice);
-    if (unrecordedAmounts(prose, known).length) return undefined;
-  } else for (const m of foldCurrencyDigits(prose).replace(/(\d),(\d{3})(?!\d)/gu, "$1$2").matchAll(/\d+(?:[.,]\d+)?/gu))
-    if (!known.has(Number(m[0].replace(",", ".")))) return undefined;
+    if (unrecordedAmounts(prose, numbersIn([...card, advice])).length) return undefined;
+  } else if (!numbersOnCard(prose, card)) return undefined;
+  return boundToTitles(prose, feedback, card, advice === undefined)?.slice(0, 1600);
+}
+
+/** It names a listing in this card (unless not needed), and none that was read this turn but is not in it. */
+function boundToTitles(prose: string, feedback: NonNullable<ModelContext["toolFeedback"]>, card: readonly object[], mustName: boolean): string | undefined {
   const said = proseTokens(prose);
   const cardTokens = new Set((card as { title?: unknown }[]).flatMap((listing) => typeof listing.title === "string" ? [...proseTokens(listing.title)] : []));
   // It must be about this card: at least one word that names a listing in it.
-  if (advice === undefined && ![...cardTokens].some((token) => said.has(token))) return undefined;
+  if (mustName && ![...cardTokens].some((token) => said.has(token))) return undefined;
   const read = new Set<string>();
   for (const item of feedback) if (item.status === "SUCCEEDED") readListingTitles(item.result, read);
   for (const title of read)
     for (const token of proseTokens(title)) if (!cardTokens.has(token) && said.has(token)) return undefined;
-  return prose.slice(0, 1600);
+  return prose;
+}
+
+/** Sentences and lines, each with its own ending; a list's «1. » and a price's «25.500» are not endings. */
+const sentencesOf = (prose: string) => prose.split(/(?<=(?<!(?:^|\n)\s*\d{1,2})[.!؟?]\s|\n)/u);
+const LIST_NUMBER = /^(\s*)\d{1,2}(?=[.)\-]\s)/u;
+
+/**
+ * The model's answer to a search is not thrown away for one sentence: a sentence with a number the card does not
+ * carry is left out, and the rest is kept under the same rules as before. How many results there are may be said.
+ */
+export function keptModelProse(text: string | undefined, feedback: NonNullable<ModelContext["toolFeedback"]>, card: readonly { title: string; unitPrice: string | null }[]): string | undefined {
+  const whole = cardBoundModelProse(text, feedback, card);
+  if (whole || !text?.trim() || text.trim() === GROUNDED_READ_ANSWER || claimsCompletedAction(text)) return whole;
+  // A sentence about something that is not in the card spoils its neighbours too: «وهو أفضل» would point elsewhere.
+  if (!boundToTitles(text, feedback, card, true)) return undefined;
+  const count = new RegExp(`(?<![\\d.,])${card.length}(?![\\d.,])(?!\\s*(?:دينار|دنانير|ريال|درهم|jod|usd|\\$))`, "iu");
+  const kept = sentencesOf(text.trim()).filter((sentence) => {
+    const plain = foldCurrencyDigits(sentence).replace(LIST_NUMBER, "$1").replace(count, " ");
+    return !/\d/u.test(plain) || numbersOnCard(plain, card);
+  }).join("").replace(/\n{3,}/gu, "\n\n").trim();
+  return kept && !claimsCompletedAction(kept) ? boundToTitles(kept, feedback, card, true)?.slice(0, 1600) : undefined;
+}
+
+/** «ما ميزانيتك؟»: what the model asked, when nothing else of its answer can stand. Asked after the facts, never as one. */
+export function askedByModel(text: string | undefined, feedback: NonNullable<ModelContext["toolFeedback"]>, card: readonly object[]): string | undefined {
+  if (!text || claimsCompletedAction(text)) return undefined;
+  const asked = sentencesOf(text.trim()).map((sentence) => sentence.trim()).filter((sentence) => /[؟?]$/u.test(sentence) && !/\d/u.test(foldCurrencyDigits(sentence)) && sentence.length <= 200 && boundToTitles(sentence, feedback, card, false));
+  return asked.at(-1);
+}
+
+const COMPARE_TOOL = "compareListings";
+const COMPARE_NEEDS = "compareListings needs the positions of two to six different listings found in this conversation. Search first, or answer from what you know.";
+const NAMED_RESULTS = 5;
+/** The nearest few by name; every one of them is in the cards. */
+export function resultFacts(listings: readonly { title: string; unitPrice: string | null; currency?: string; isSponsored?: boolean }[]): string {
+  const organic = listings.filter((listing) => !listing.isSponsored);
+  const shown = (organic.length ? organic : listings).slice(0, NAMED_RESULTS);
+  const names = shown.map((listing) => `«${listing.title}» (${listing.unitPrice === null ? "السعر بالاتفاق" : `${listing.unitPrice} ${listing.currency}`})`).join("؛ ");
+  return organic.length > NAMED_RESULTS ? `وجدت ${organic.length} من العروض في جاسم، وأقربها لطلبك: ${names}. والبقية في البطاقات.` : `هذه العروض من سجل جاسم: ${names}.`;
 }
 
 function withModelToolAnswer(result: ToolResult, answer: string, preserveResultSetId = false, authority: "MODEL" | "DINAR" = "MODEL"): ToolResult {
@@ -2407,6 +2459,9 @@ export async function executeModelFallback(
             modelToolDefinitions(toolContext, toolRoles).filter((tool) => isSafeReadOnlyTool(tool.name))
           : [...relevantTools(modelToolDefinitions(toolContext, toolRoles), input.message, context.history), ...(webSearchEnabled() && input.actorId ? [SEARCH_WEB_TOOL] : []), ...(placesEnabled(input.market.id) && asksForPlace(input.message) ? [FIND_PLACES_TOOL] : [])]
         : [];
+    // Nothing found yet in this conversation: there is nothing to compare until a search returns something.
+    const compareTool = availableTools.find((tool) => tool.name === COMPARE_TOOL);
+    const comparable = Boolean(context.results?.length);
     if (agentLoop)
       logger.info({ event: "dinar_ai_agent_loop", conversationId: input.conversationId, tools: availableTools.map((tool) => tool.name) }, "read-only agent loop active");
     const loopContext: ModelContext = {
@@ -2414,7 +2469,7 @@ export async function executeModelFallback(
       reasoningEffort: input.reasoningEffort,
       // Outside LEGACY the model may restate a DINAR request in DINAR's own words (routing-mode.ts).
       canonicalRequests: aiRoutingMode() !== "LEGACY",
-      modelTools: availableTools,
+      modelTools: comparable ? availableTools : availableTools.filter((tool) => tool !== compareTool),
       ...(bareGreeting ? { conversationMemory: undefined } : {}),
       toolFeedback,
     };
@@ -2509,6 +2564,8 @@ export async function executeModelFallback(
           tool: request.name,
           status: error instanceof ToolRejectedError ? "REJECTED" : "FAILED",
           code,
+          // Our own words on what a comparison needs, so that the next step is a search and not the same request.
+          ...(request.name === COMPARE_TOOL && error instanceof ToolRejectedError ? { result: { note: COMPARE_NEEDS } } : {}),
         });
         // Only our own fixed English sentences are logged: an Arabic one can carry the user's words.
         logger.info({ event: "dinar_ai_tool_refused", tool: request.name, code, ...(error instanceof ToolRejectedError && /^[\x20-\x7e]{1,120}$/.test(error.message) ? { reason: error.message } : {}) }, "tool request refused");
@@ -2547,6 +2604,7 @@ export async function executeModelFallback(
         if (result.kind === "SURFACE" && result.surface === "COMPARISON")
           lastComparisonResult = result;
         if (result.kind === "SEARCH") {
+          if (result.listings.length > 1 && compareTool && loopContext.modelTools?.length && !loopContext.modelTools.includes(compareTool)) loopContext.modelTools = [...loopContext.modelTools, compareTool];
           lastSearchResult = result;
           lastResourceResult = undefined;
           lastComparisonResult = undefined;
@@ -2810,12 +2868,12 @@ export async function executeModelFallback(
     // in the response follow exactly the canonical read that supplies the card, including
     // empty results. General conversation remains model-authored outside listing reads.
     const facts = result.listings.length
-      ? `هذه العروض من سجل جاسم: ${result.listings.map((listing) => `«${listing.title}» (${listing.unitPrice === null ? "السعر بالاتفاق" : `${listing.unitPrice} ${listing.currency}`})`).join("؛ ")}.`
+      ? resultFacts(result.listings)
       : "لم أجد عروضًا مطابقة في القراءة الحالية داخل جاسم.";
     // The model's explanation is kept when it is bound to this card (see cardBoundModelProse);
     // the card itself always carries DINAR's facts.
     const bound = result.listings.length && !outcome.replyFiltered
-      ? cardBoundModelProse(outcome.turn.conversationalReply, toolFeedback, result.listings)
+      ? keptModelProse(outcome.turn.conversationalReply, toolFeedback, result.listings)
       : undefined;
     const guidance = !bound && result.listings.length && !outcome.replyFiltered && ASKS_ADVICE.test(input.message)
       ? cardBoundModelProse(outcome.turn.conversationalReply, toolFeedback, result.listings, input.message)
@@ -2823,6 +2881,8 @@ export async function executeModelFallback(
     if (!bound && !guidance && outcome.turn.conversationalReply && result.listings.length)
       logger.info({ event: "dinar_model_prose_unbound", conversationId: input.conversationId }, "model prose replaced by card facts");
     let answer = bound ?? (guidance ? `${guidance}\n\n${facts} المواصفات في النصيحة عامة؛ تأكد منها في الإعلان نفسه.` : facts);
+    const question = !bound && !guidance && result.listings.length && !outcome.replyFiltered ? askedByModel(outcome.turn.conversationalReply, toolFeedback, result.listings) : undefined;
+    if (question) answer = `${answer}\n\n${question}`;
     const budget = overBudgetNote(input.message, result.listings);
     if (budget) answer = `${answer}\n\n${budget}`;
     // Generative UI: the model may propose how this turn's verified results are shown. Every

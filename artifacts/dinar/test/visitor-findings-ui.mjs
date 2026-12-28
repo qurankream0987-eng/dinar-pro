@@ -77,6 +77,17 @@ try {
       return [...document.querySelectorAll(".ai-result-item")].some((node) => { const box = node.getBoundingClientRect(); return arrows.some((arrow) => arrow.left < box.right && box.left < arrow.right && arrow.top < box.bottom && box.top < arrow.bottom); });
     });
     check(`${width}: no arrow covers a card`, !covered);
+    // The nearest five first; the rest behind one button, with their own numbers.
+    const organic = () => page.locator('[data-testid^="card-ai-result-"]').evaluateAll((nodes) => nodes.filter((node) => !node.closest(".ai-results-ad-unit")).length);
+    const shownFirst = await organic();
+    const rest = page.getByTestId("button-all-results").first();
+    if (await rest.count()) {
+      check(`${width}: five results first`, shownFirst === 5, shownFirst);
+      const more = Number((await rest.innerText()).match(/\d+/u)[0]);
+      await rest.click();
+      const all = await organic();
+      check(`${width}: the button shows the rest`, all === 5 + more && (await page.getByTestId("button-all-results").count()) === 0, { all, more });
+    } else check(`${width}: a short list needs no button`, shownFirst <= 6, shownFirst);
     await page.screenshot({ path: `${SHOTS}/${width}-results.png` });
 
     if (width !== 390) check(`${width}: no other market's name flashes first`, await page.evaluate(() => ![...window.__markets].includes("الكويت")), await page.evaluate(() => [...window.__markets]));

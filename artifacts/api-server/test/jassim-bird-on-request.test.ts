@@ -17,7 +17,7 @@ import { marketFor } from "../src/lib/markets";
 import { birdExposures, birdParticipations } from "@workspace/db";
 import { approveBirdCampaign, createBirdDraft, updateBirdCampaign } from "../src/lib/ads/jassim-bird";
 import { birdIntent } from "../src/ai/bird-phrases";
-import { isGuestJassimBirdMessage, normalizeBirdText } from "../src/ai/jassim-bird-turn";
+import { isGuestJassimBirdMessage, normalizeBirdText, readsAsAnswer } from "../src/ai/jassim-bird-turn";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
 process.env.DINAR_JASSIM_ADS = "true";
@@ -246,6 +246,11 @@ const CALLS: Record<string, string[]> = {
 test("BR-05 many ways to call the bird, and a pet bird or a gift is none of them", () => {
   for (const [intent, sentences] of Object.entries(CALLS))
     for (const said of sentences) assert.equal(birdIntent(normalizeBirdText(said)) ?? "NONE", intent, said);
+});
+
+test("BR-09 an open round takes an answer, never a request or a question said to Jassim", () => {
+  for (const said of ["أزرق", "الأزرق", "لونها أزرق", "في عمان", "خمس", "اثنين وعشرين", "ساعة ذكية سوداء"]) assert.equal(readsAsAnswer(normalizeBirdText(said)), true, said);
+  for (const said of ["كيف حالك؟", "شو هذا", "بدي سماعات", "أريد أن أبيع سيارتي", "قارن بين اللابتوبات", "لماذا لم تفهمني؟", "اعرض السماعات", "شكرا", "مرحبا", "كم سعر التوصيل؟", "أنا قلت لك قبل قليل إن الذي أحتاجه شيء آخر تمامًا"]) assert.equal(readsAsAnswer(normalizeBirdText(said)), false, said);
 });
 
 test("BR-06 the phrases follow the switch: a player gets a bird, a seller a campaign on the named product", async () => {
