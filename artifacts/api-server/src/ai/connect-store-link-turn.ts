@@ -10,7 +10,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, ne } from "drizzle-orm";
-import { aiUiBlocks, businessOperatingProfiles, businessProfiles, connectIntegrations, connectPartners, connectPublicCatalogs, connectSites, db } from "@workspace/db";
+import { aiUiBlocks, businessOperatingProfiles, businessProfiles, connectIntegrations, connectPartners, connectPublicCatalogs, connectSites, db, messages } from "@workspace/db";
 import { connectAccess, connectEnabled } from "../connect/access-gate";
 import { connectSiteReviewEnabled, connectStoreLinkEnabled, createConnectIntegration, createConnectSite, registerConnectPartner, submitConnectPartner, verifyConnectSite } from "../connect/partners";
 import { createBusinessDraft } from "../lib/business-profiles";
@@ -272,7 +272,38 @@ async function awaitingUrl(conversationId: string | undefined): Promise<boolean>
   const [latest] = await db.select({ payload: aiUiBlocks.payload }).from(aiUiBlocks)
     .where(eq(aiUiBlocks.conversationId, conversationId)).orderBy(desc(aiUiBlocks.createdAt)).limit(1);
   const advice = (latest?.payload as { advice?: { topic?: unknown; linkAwaitingUrl?: unknown } } | undefined)?.advice;
-  return advice?.topic === "CONNECT" && advice.linkAwaitingUrl === true;
+  if (advice?.topic === "CONNECT" && advice.linkAwaitingUrl === true) return true;
+  // A visitor asked to link the store, then sent its address, then signed up: the moved conversation
+  // has no cards, so the request before the address says what the address is for.
+  const said = await db.select({ body: messages.body }).from(messages)
+    .where(and(eq(messages.conversationId, conversationId), eq(messages.actor, "USER"))).orderBy(desc(messages.createdAt)).limit(4);
+  const before = said.find((row) => words(row.body) || !DOMAIN.test(row.body));
+  return Boolean(before && asksForLinkWithoutAddress(before.body));
+}
+
+/** «اربط متجري», «أريد ربط موقعي»: the request to link, with the address still to come. */
+const asksForLinkWithoutAddress = (message: string) =>
+  !DOMAIN.test(message) && (LINK_WORDS.test(` ${words(message)} `) || isSiteLinkWithoutAddress(message));
+
+/**
+ * A visitor's store link (or a bare link right after asking to link): the text above the sign-up card.
+ * Nothing is read or created; the same request continues once the account exists.
+ */
+export function guestStoreLinkMessage(message: string, earlier: readonly string[] = []): string | undefined {
+  if (!connectStoreLinkEnabled() || !connectEnabled()) return undefined;
+  const flow = connectLinkFlowEnabled();
+  if (connectEasyLinkEnabled() && apiKeyLinkIntent(message))
+    return "لربط متجرك بمفتاح تحتاج حسابًا مجانيًا. أنشئه من الزر أدناه ثم نكمل الربط. لا تكتب المفتاح في المحادثة. لم يُنشأ شيء بعد.";
+  const step = flow ? linkFlowIntent(message) : undefined;
+  const previous = earlier.at(-1);
+  const bare = flow && DOMAIN.test(message) && !words(message) && previous !== undefined && asksForLinkWithoutAddress(previous);
+  if (!step && !bare && !storeLinkIntent(message) && !isSiteLinkWithoutAddress(message)) return undefined;
+  const address = DOMAIN.exec(message)?.[0];
+  if (!address) return "لربط متجرك أو موقعك تحتاج حسابًا مجانيًا. أنشئه من الزر أدناه ثم نكمل الربط من هنا. لم يُنشأ شيء بعد.";
+  const store = platformOf(address);
+  return store.ok
+    ? `وصلني رابط ${store.hostname}. أنشئ حسابك المجاني من الزر أدناه، وبعد الدخول أكمل ربط هذا المتجر من هنا. لم يُنشأ شيء بعد.`
+    : `${store.reason} لم يُنشأ شيء.`;
 }
 
 export async function executeStoreLinkTurn(input: { actorId?: string; market: Market; message: string; conversationId?: string }): Promise<Turn | null> {
