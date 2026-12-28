@@ -18,7 +18,7 @@ import { parseStructuredSearch } from "./search-query";
  * model fallback (model-turn.ts) is reached only for genuinely open turns.
  */
 import { aiRoutingMode, canonicalRequestProblem } from "./routing-mode";
-import { canonicalOfferQuestion, isCanonicalOffer } from "./canonical-offer";
+import { OFFER_QUESTIONS, canonicalOfferQuestion, isCanonicalOffer } from "./canonical-offer";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { CONVERSATION_SURFACE_FAMILIES, capabilityUtterance, type ProductCapabilityId } from "@workspace/api-zod/conversation-runtime";
@@ -3162,7 +3162,7 @@ export async function executeModelFallback(
       if (question) return ask(question.message, question.ask);
       const candidate = await productControl(turn.canonicalRequest);
       if (isCanonicalOffer(turn.canonicalRequest) && (!candidate || candidate.result.kind === "SEARCH"))
-        return ask("على أي إعلان من إعلاناتك تريد العرض؟ اكتب اسمه كما يظهر. لم يتغير شيء.", "LISTING");
+        return ask(OFFER_QUESTIONS.LISTING, "LISTING");
       const routed = candidate ? await retainUserPriceBounds(candidate, input.message, input.market) : null;
       if (routed) return { ...routed, result: { ...routed.result, modelRouted: { canonicalRequest: turn.canonicalRequest } } };
     }

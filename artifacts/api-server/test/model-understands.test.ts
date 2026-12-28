@@ -52,6 +52,10 @@ const script: Array<{
 }> = [];
 const toolSequenceCalls = new Map<string, number>();
 let calls = 0;
+/** What the scripted model reads in a message, and what each read was given. */
+const commands: Array<{ key: string; command: string; listing?: number; newPrice?: number; percent?: number; days?: number }> = [];
+const reads: Array<{ sellerListings: string[]; earlier: string[]; latestMessage: string }> = [];
+let refuseReads = 0;
 let sawInstruction = false;
 let sawToolFeedback = false;
 let sawUntrustedToolFeedbackRule = false;
@@ -61,6 +65,13 @@ let unavailable = false;
 const gateway: ConversationModelGateway = {
   providerInfo: { provider: FREE_MODEL_PROVIDER, requestedModel: FREE_MODEL },
   async proposeToolCall(messages, tools) {
+    // The small command read (command-reader.ts) is scripted and counted on its own.
+    if (tools[0]?.name === "jassimCommand") {
+      reads.push(JSON.parse(String(messages.at(-1)!.content)));
+      if (refuseReads-- > 0) throw new AIProviderError(FREE_MODEL_PROVIDER, "UNAVAILABLE", FREE_MODEL);
+      const command = commands.find((item) => reads.at(-1)!.latestMessage.includes(item.key));
+      return { id: "read", name: "jassimCommand", arguments: JSON.stringify(command ? { ...command, key: undefined } : { command: "NONE" }), provider: FREE_MODEL_PROVIDER, requestedModel: FREE_MODEL, actualModel: FREE_MODEL };
+    }
     calls++;
     observedToolNames = tools.map((tool) => tool.name);
     if (unavailable) throw new AIProviderError(FREE_MODEL_PROVIDER, "UNAVAILABLE", FREE_MODEL);
@@ -260,6 +271,64 @@ test("MU-05 which numbers count as the seller's", () => {
   assert.equal(ask("غير سعر الكنبة إلى 80", "نزل الكنبة لثمانين"), undefined);
   assert.equal(ask("غير سعر الكنبة إلى 80", "نزل الكنبة شوي"), "AMOUNT");
   assert.equal(ask("ابحث عن جوال بأقل من 100 دينار", "بدي جوال رخيص"), undefined, "not an offer");
+});
+
+/** The command a small read names in this message, by the listing's own number in the list it was given. */
+async function read(message: string, command: Omit<(typeof commands)[number], "key" | "listing"> & { listing?: string }, conv?: string) {
+  const { listing, ...rest } = command;
+  // The list is newest first: headphones were published last.
+  commands.unshift({ key: message, ...rest, ...(listing ? { listing: listing === headphones ? 1 : 2 } : {}) });
+  calls = 0;
+  reads.length = 0;
+  return withMode("HYBRID", async () => say(seller.cookie, conv ?? (await sellerConversation()), message));
+}
+
+test("MU-06 a small read names the command and the listing: no full conversation call", async () => {
+  const offer = await read("السماعة بدي عليه عرض بدل 2 صار 1 لمدة أسبوع", { command: "OFFER", listing: headphones, newPrice: 1, days: 7 });
+  assert.match(offer.payload.managementPreview?.afterValue ?? "", /1\.000 بدل 2\.000/u, offer.body);
+  assert.deepEqual([calls, reads.length], [0, 1]);
+  assert.deepEqual(reads[0]!.sellerListings, [`1. ${headphones}`, `2. ${dishdasha}`], "only the seller's own listings");
+  const bird = await read("ابغى الطير مالكم يلف ببضاعتي على الناس", { command: "BIRD_PROMOTE" });
+  assert.equal(bird.payload.promotion?.jassimBird?.kind, "PICK_LISTING", bird.body);
+  const named = await read("خلي الطير ياخذ الدشداشه عالناس", { command: "BIRD_PROMOTE", listing: dishdasha });
+  assert.notEqual(named.payload.promotion?.jassimBird?.kind, "PICK_LISTING", named.body);
+  assert.match(JSON.stringify(named.payload), new RegExp(dishdasha, "u"));
+  const item = await read("ودي الناس تشوف اعلان السماعة اكثر", { command: "PROMOTE_ITEM", listing: headphones });
+  assert.equal(item.payload.surface, "PROMOTION", item.body);
+  // This database has no ad prices, so no product card can open (that is ads-ready-offer ARO-01).
+  assert.doesNotMatch(item.body, /أي منتج/u, "the listing it named is not asked for again");
+  assert.equal(calls, 0);
+  assert.equal(await offerOf(ids.headphones!), null);
+});
+
+test("MU-07 what the seller did not say is asked, and a short answer completes it", async () => {
+  const conv = await sellerConversation();
+  const vague = await read("عاوز انزل تمن الدشداشة بتاعتي شوية", { command: "OFFER", listing: dishdasha, percent: 10, days: 3 }, conv);
+  assert.match(vague.body, /كم السعر الجديد/u, "a price the model filled in is not taken");
+  const amount = await read("ثمانية", { command: "OFFER", listing: dishdasha, newPrice: 8 }, conv);
+  assert.match(amount.body, /كم يومًا/u);
+  const days = await read("سبع أيام", { command: "OFFER", listing: dishdasha, newPrice: 8, days: 7 }, conv);
+  assert.match(days.payload.managementPreview?.afterValue ?? "", /8\.000 بدل 10\.000/u, days.body);
+  assert.match(reads[0]!.earlier.join("\n"), /ثمانية/u);
+  assert.equal(await offerOf(ids.dishdasha!), null);
+});
+
+test("MU-08 a refused read is asked once more; a second refusal, a search and a visitor cost nothing extra", async () => {
+  refuseReads = 1;
+  const again = await read("طيركم هالحلو نبي نشوفه", { command: "BIRD_CAMPAIGNS" });
+  assert.match(again.body, /حملات جاسم الطائر/u);
+  assert.equal(reads.length, 2);
+  refuseReads = 2;
+  const refused = await read("طيركم الجميل نبي نشوفه", { command: "BIRD_CAMPAIGNS" });
+  assert.equal(refused.status, 200);
+  assert.equal(reads.length, 2);
+  refuseReads = 0;
+  await read(`ابحث عن ${headphones}`, { command: "OFFER" });
+  assert.equal(reads.length, 0, "a plain search never waits for a read");
+  const buyer = await fresh();
+  commands.unshift({ key: "بدي عرض حلو على خزانة خشب", command: "OFFER", newPrice: 5, days: 7 });
+  const other = await withMode("HYBRID", async () => say(buyer.cookie, buyer.conv, "بدي عرض حلو على خزانة خشب"));
+  assert.doesNotMatch(other.body, /على أي إعلان|كم السعر الجديد/u, "someone who sells nothing is not asked about an offer");
 });
 
 after(async () => {

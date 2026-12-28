@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { and, eq as eq2 } from "drizzle-orm";
 import { billingWebhookEvents, businessProfiles, businessSubscriptions, db, listingPromotions, markets, offers, pool, users } from "@workspace/db";
+import { executeAdsAssistantTurn } from "../src/ai/ads-assistant-turn";
 import app from "../src/app";
 import { appendCommercialPolicy } from "../src/lib/commercial-policy-append";
 import { registerPromotionBillingProvider, unregisterPromotionBillingProvider } from "../src/lib/promotion-billing";
@@ -131,6 +132,15 @@ test("ARO-01 «روّج لهذا المنتج» opens the priced offer; another 
   assert.equal(options.commerce.view, "PROMOTION_TYPE_OPTIONS", options.body);
   assert.ok(options.commerce.products.some((item: any) => item.productType === "VIP_LISTING"), options.body);
   assert.ok(options.commerce.promotionPlan.campaign.options.filter((item: any) => item.placement === "VIP").every((item: any) => item.available), "VIP is shown to buyers, so it can be bought here too");
+  // A listing the model read by name (command-reader.ts) opens its own offer among several, only for its owner.
+  const second = await publish(seller, `خلاط ${run}`);
+  const market = (await db.select().from(markets).where(eq(markets.id, "JO")))[0]!;
+  const named = async (who: { cookie: string; id: string }) => {
+    const conversationId = (await request("/ai/conversations", "POST", {}, who.cookie)).data.id as string;
+    return JSON.stringify(await executeAdsAssistantTurn({ conversationId, message: "روّج لهذا المنتج", market, actorId: who.id, focusListingId: second })) ?? "";
+  };
+  assert.match(await named(seller), new RegExp(`خلاط ${run}`, "u"));
+  assert.doesNotMatch(await named(await account("stranger")), new RegExp(`خلاط ${run}`, "u"));
   assert.equal((await db.select().from(listingPromotions).where(eq(listingPromotions.listingId, listing))).length, 0, "nothing is bought by looking");
 });
 
