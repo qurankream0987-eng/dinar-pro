@@ -3474,6 +3474,8 @@ export type ConnectUniversalCardsPayloadCardsItem = {
   title: string;
   /** @maxLength 700 */
   description?: string;
+  /** @pattern ^\/api\/connect\/store-photo\/(?:public|offer)\/[A-Za-z0-9_-]{1,80}\/[0-9a-f]{24}$ */
+  photo?: string;
   /**
      * @minLength 1
      * @maxLength 200
@@ -6454,6 +6456,11 @@ export type ConnectCatalogImportInputItemsItem = {
   attributes: ConnectCatalogImportInputItemsItemAttributesItem[];
   /** @maxItems 4 */
   options?: ConnectCatalogImportInputItemsItemOptionsItem[];
+  /**
+     * @maxLength 1000
+     * @pattern ^https:\/\/[^\s"'<>\\]+$
+     */
+  imageUrl?: string;
   deal?: ConnectCatalogImportInputItemsItemDeal;
 };
 
