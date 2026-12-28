@@ -6,6 +6,7 @@ import { ConnectNetwork } from "./network";
 import { connectError, validateExternalUrl } from "./provider-registry";
 import { connectOfferDestination, connectDigest } from "./partners";
 import { parseBoundedConnectProviderJson } from "./catalog-document";
+import { storePhotoUrl } from "./store-photo";
 import { WebsiteCatalogCandidate, WebsiteObservationSchema, type WebsiteObservation } from "./website-observation";
 type ObjectValue = Record<string, unknown>;
 const object = (value: unknown): ObjectValue | null => value !== null && typeof value === "object" && !Array.isArray(value) ? value as ObjectValue : null;
@@ -63,7 +64,7 @@ export function inspectWebsiteCatalog(html: string, policy: { hostname: string; 
     }
     if ("childNodes" in node) for (const child of node.childNodes) stack.push({ node: child, depth: depth + 1 });
   }
-  const byId = new Map<string, WebsiteObservation["items"][number]>(), ambiguous = new Set<string>(); let skipped = 0;
+  const byId = new Map<string, WebsiteObservation["items"][number]>(), ambiguous = new Set<string>(), photos = new Map<string, string>(); let skipped = 0;
   const safePath = (raw: unknown): string | null => {
     if (typeof raw !== "string") return null;
     try {
@@ -117,6 +118,8 @@ export function inspectWebsiteCatalog(html: string, policy: { hostname: string; 
             attributes: [{ label: "رمز المزوّد", value: text(node.sku ?? node.productGroupID, 300) }, { label: "العلامة", value: brand }],
             ...(groupOptions ? { options: groupOptions } : {}),
           });
+          const photo = storePhotoUrl(node.image ?? variants[0]?.image, policy.hostname);
+          if (photo && !photos.has(externalId)) photos.set(externalId, photo);
           if (!candidate.success) skipped++;
           else {
             const prior = byId.get(externalId);
@@ -130,7 +133,8 @@ export function inspectWebsiteCatalog(html: string, policy: { hostname: string; 
       for (const [key, value] of Object.entries(node)) if (key !== "@context" && !(group && key === "hasVariant")) pending.push({ value, knownContext });
     }
   }
-  return { items: [...byId.values()], skipped };
+  // Beside the item, never part of telling two items apart.
+  return { items: [...byId.values()].map(item => (photos.has(item.externalId) ? { ...item, imageUrl: photos.get(item.externalId)! } : item)), skipped };
 }
 /**
  * Pure, Connect buy window (DINAR_CONNECT_BUY_WINDOW): on a Shopify page, the variant number of each

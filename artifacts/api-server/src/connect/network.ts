@@ -213,6 +213,8 @@ export class ConnectNetwork {
       truncateAt?: number;
       /** A larger refusal limit than the default 128 KiB (at most 2 MiB): public store pages and catalogs. */
       maxBytes?: number;
+      /** The body as bytes (a photo, at most 5 MiB) instead of text. */
+      binary?: boolean;
     } = {},
   ) {
     const url = new URL(validateExternalUrl(raw, hosts, options.allowedQueryKeys ?? ["cursor", "limit"]));
@@ -245,6 +247,7 @@ export class ConnectNetwork {
           : this.native(request, addresses, {
               maxBytes: options.maxBytes,
               truncateAt: options.truncateAt,
+              binary: options.binary,
             }),
         Math.max(20, Math.min(this.options.timeoutMs ?? 4000, 10000)),
         () => controller.abort(),
@@ -267,7 +270,7 @@ export class ConnectNetwork {
         );
       if (options.endMcpSession && options.method === "DELETE" && [200, 202, 204, 404, 405].includes(response.status)) {
         void response.body?.cancel().catch(() => undefined);
-        return { status: response.status, text: "", contentType: response.headers.get("content-type") ?? "", headers: response.headers };
+        return { status: response.status, text: "", bytes: Buffer.alloc(0), contentType: response.headers.get("content-type") ?? "", headers: response.headers };
       }
       if (!response.ok)
         throw Object.assign(connectError(
@@ -277,7 +280,7 @@ export class ConnectNetwork {
         ), { upstreamStatus: response.status });
       const reader = response.body?.getReader();
       if (!reader && options.allowEmptyResponse && (response.status === 202 || response.status === 204))
-        return { status: response.status, text: "", contentType: response.headers.get("content-type") ?? "", headers: response.headers };
+        return { status: response.status, text: "", bytes: Buffer.alloc(0), contentType: response.headers.get("content-type") ?? "", headers: response.headers };
       if (!reader)
         throw connectError(502, "PROVIDER_INVALID_RESPONSE", "رد المزوّد فارغ");
       let bytes = 0;
@@ -293,7 +296,7 @@ export class ConnectNetwork {
                 chunks.push(value.subarray(0, value.length - (bytes - options.truncateAt)));
                 break;
               }
-              if (bytes > Math.min(Math.max(options.maxBytes ?? 131072, 131072), 2_097_152))
+              if (bytes > Math.min(Math.max(options.maxBytes ?? 131072, 131072), options.binary ? 5_242_880 : 2_097_152))
                 throw connectError(
                   502,
                   "PROVIDER_RESPONSE_TOO_LARGE",
@@ -311,7 +314,8 @@ export class ConnectNetwork {
       }
       return {
         status: response.status,
-        text: Buffer.concat(chunks).toString("utf8"),
+        text: options.binary ? "" : Buffer.concat(chunks).toString("utf8"),
+        bytes: options.binary ? Buffer.concat(chunks) : Buffer.alloc(0),
         contentType: response.headers.get("content-type") ?? "",
         headers: response.headers,
       };
@@ -322,7 +326,7 @@ export class ConnectNetwork {
   private async native(
     request: Request,
     addresses: { address: string; family: number }[],
-    limits?: { maxBytes?: number; truncateAt?: number },
+    limits?: { maxBytes?: number; truncateAt?: number; binary?: boolean },
   ): Promise<Response> {
     // A host-only CONNECT proxy can resolve the host again after validation. Refuse
     // generic pulls rather than bypassing the inherited proxy or weakening pinning.
@@ -343,7 +347,7 @@ export class ConnectNetwork {
       : null;
     const byteLimit = Math.min(
       Math.max(limits?.maxBytes ?? 131072, 131072),
-      2_097_152,
+      limits?.binary ? 5_242_880 : 2_097_152,
     );
     const truncateAt =
       limits?.truncateAt && limits.truncateAt > 0

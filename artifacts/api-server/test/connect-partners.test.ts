@@ -3083,7 +3083,7 @@ await test("approved website observations index exact structured facts, preserve
  assert.equal((await call(`/admin/connect/partners/${p.data.id}/review`,admin,{decision:"APPROVE",expectedRevision:pending.revision,reason:"Reviewed synthetic website identity and DNS ownership"})).response.status,200);
  const created=await call(`/connect/partners/${p.data.id}/integrations`,websiteOwner,{siteId:proof.data.id,kind:"WEBSITE",name:"فهرسة صفحة مصرح بها",endpointUrl:"https://indexer.partner.example/catalog",websiteCategoryId:"other",capabilities:["CATALOG_READ","CATALOG_IMPORT","EXTERNAL_REFERRAL"],mode:"SIMULATION_ONLY",allowedPathPrefixes:["/products/"]});assert.equal(created.response.status,201,created.text);
  const approved=await call(`/admin/connect/integrations/${created.data.id}/review`,admin,{decision:"APPROVE",expectedRevision:created.data.revision,reason:"Reviewed single-page structured indexing and explicit category mapping"});assert.equal(approved.response.status,200,approved.text);const command={confirm:true,expectedRevision:approved.data.revision};
- const product={"@type":"Product",name:"كرسي فهرسة",url:"https://indexer.partner.example/products/chair",offers:{"@type":"Offer",price:"29.99",priceCurrency:"USD",availability:"https://schema.org/InStock"}};
+ const product={"@type":"Product",name:"كرسي فهرسة",url:"https://indexer.partner.example/products/chair",image:"/photos/chair.png",offers:{"@type":"Offer",price:"29.99",priceCurrency:"USD",availability:"https://schema.org/InStock"}};
  const service={"@type":"Service",name:"خدمة فهرسة",url:"https://indexer.partner.example/products/service",offers:{"@type":"Offer",price:"20.00"}};
  const html=(nodes:unknown[])=>`<!doctype html><script type="application/ld+json">${JSON.stringify({"@context":"https://schema.org","@graph":nodes})}</script><script>globalThis.__websitePwned=true</script><script src="https://evil.example/execute.js"></script>`;
  let document=html([product,service]),requests=0;
@@ -3097,6 +3097,12 @@ await test("approved website observations index exact structured facts, preserve
   assert.equal(forged.response.status,409,forged.text);assert.match(forged.data.error,/فحص صفحة المصدر/);
   const initial=await rows();assert.equal(initial.length,2);assert.ok(initial.every(row=>/^web\.[a-f0-9]{64}$/.test(row.external_id)&&row.source_version===1&&row.status==="PUBLISHED"));
   const chair=initial.find(row=>row.title===product.name),unknown=initial.find(row=>row.title===service.name);assert.equal(chair.price_minor,"2999");assert.equal(chair.currency_code,"USD");assert.equal(chair.availability,"AVAILABLE");assert.equal(unknown.price_minor,null);assert.equal(unknown.availability,"UNKNOWN");
+  // A verified store's own photo, through Jassim's server, on its search card.
+  assert.equal(chair.image_url,"https://indexer.partner.example/photos/chair.png");assert.equal(unknown.image_url,null);
+  const cards=(await call("/connect/catalog?search="+encodeURIComponent("كرسي فهرسة"),websiteOwner)).data.cards;const shown=cards.find((card:any)=>card.title===product.name);
+  assert.match(shown.photo,/^\/api\/connect\/store-photo\/offer\//u);assert.doesNotMatch(JSON.stringify(shown),/photos\/chair/u);
+  const png=Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3,4]),siteNetwork=app.locals.connectNetwork;app.locals.connectNetwork=new ConnectNetwork({dns:app.locals.connectDns,transport:async request=>{assert.equal(request.url,"https://indexer.partner.example/photos/chair.png");return new Response(png as never);}});
+  const picture=await fetch(new URL(shown.photo,base));app.locals.connectNetwork=siteNetwork;assert.deepEqual([picture.status,picture.headers.get("content-type")],[200,"image/png"]);
   assert.equal((await sync()).response.status,200);const repeated=await rows();assert.equal(repeated.length,2);assert.ok(repeated.every(row=>row.source_version===2));assert.deepEqual(repeated.map(row=>row.id),initial.map(row=>row.id),"repeated observations update existing external records, never duplicate them");
   document=html([service]);const missing=await sync();assert.equal(missing.response.status,200,missing.text);assert.equal(missing.data.hiddenCount,1);assert.equal((await rows()).find(row=>row.title===product.name).status,"HIDDEN");
   document="<!doctype html><p>No verified structured catalog is present.</p>";const empty=await sync();assert.equal(empty.response.status,200,empty.text);assert.equal(empty.data.accepted,0);assert.equal(empty.data.websiteStatus,"NO_VERIFIABLE_DATA");assert.ok((await rows()).every(row=>row.status==="HIDDEN"));assert.equal((await rows()).length,2,"source history is retained");
@@ -4008,6 +4014,14 @@ await test("a store drawn by JavaScript: its own public list is read, private ad
   const shell = `<!doctype html><html><head><title>متجر</title><script type="module" src="/assets/index-1.js"></script><script src="https://cdn.other.example/x.js"></script></head><body><div id="root"></div></body></html>`;
   assert.equal(drawnByScript(shell), true);
   assert.equal(drawnByScript(`<body><p>${"منتج جميل ".repeat(40)}</p><script src="/a.js"></script></body>`), false);
+  const { storePhotoUrl } = await import("../src/connect/store-photo");
+  const { shopifyProductsJsonItems } = await import("../src/connect/public-readers");
+  for (const bad of ["http://other.example/a.jpg", "https://127.0.0.1/a.jpg", "https://u:p@x.example/a.jpg", "https://x.example:8443/a.jpg", "javascript:alert(1)", "https://localhost/a.jpg", "/logo.svg", "", null, 5]) assert.equal(storePhotoUrl(bad, host), undefined, String(bad));
+  assert.equal(storePhotoUrl({ url: "//cdn.shop.example/a.jpg" }, host), "https://cdn.shop.example/a.jpg");
+  assert.equal(shopifyProductsJsonItems({ products: [{ title: "عطر", handle: "p", images: [{ src: "https://cdn.shopify.com/s/a.jpg?v=1" }], variants: [{ id: 1, price: "2.000", available: true }] }] }, "JOD")[0]?.imageUrl, "https://cdn.shopify.com/s/a.jpg?v=1&width=800");
+  const drawn = scriptCatalogHints('function P(n,s=""){return n.startsWith("/objects/")?`${i}/api/storage${n}`:n}fetch("/api/storefront/products?x")');
+  assert.deepEqual(drawn.photos, [{ from: "/objects/", to: "/api/storage" }]);
+  assert.deepEqual(jsonProductItems([{ title: "شماغ", url: "/product/a", price: "7.500", currency: "KWD", imageUrl: "/objects/uploads/x" }], host, undefined, drawn.photos).map((item) => item.imageUrl), [`https://${host}/api/storage/objects/uploads/x`]);
   const js = 'const a="/api/admin/products",b="/api/storefront/cart/items",c=`/api/storefront/products?${q}`,d="/shop/products",e=`/product/${p.handle}`,f="/api/me/listings";';
   assert.deepEqual(scriptCatalogHints(js), { lists: ["/api/storefront/products"], page: { prefix: "/product/", field: "handle" } });
   const list = { items: [
@@ -4053,7 +4067,7 @@ await test("easy link: a pasted store is in the search at once, unverified; reje
   const word = `معطف${randomUUID().slice(0, 4).replace(/[0-9]/g, "")}`;
   const hostname = `easy-${randomUUID().slice(0, 8)}.shop.example`;
   let price = "20.000";
-  const page = () => `<!doctype html><link rel="preconnect" href="https://cdn.shopify.com"><script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@type": "Product", name: `${word} شتوي`, url: `https://${hostname}/p/coat`, offers: { "@type": "Offer", price, priceCurrency: "JOD", availability: "https://schema.org/InStock" } })}</script>`;
+  const page = () => `<!doctype html><link rel="preconnect" href="https://cdn.shopify.com"><script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@type": "Product", name: `${word} شتوي`, image: ["https://photos.shop.example/coat.webp?v=3"], url: `https://${hostname}/p/coat`, offers: { "@type": "Offer", price, priceCurrency: "JOD", availability: "https://schema.org/InStock" } })}</script>`;
   const keys = ["DINAR_CONNECT_STORE_LINK", "DINAR_CONNECT_PUBLIC_PREVIEW", "DINAR_CONNECT_LINK_FLOW", "DINAR_CONNECT_EASY_LINK", "DINAR_CONNECT_VAULT_KEY"] as const;
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
   const network = app.locals.connectNetwork;
@@ -4070,6 +4084,23 @@ await test("easy link: a pasted store is in the search at once, unverified; reje
     const card = await find();
     assert.ok(card, "a buyer finds it at once");
     assert.match(card.sourceLabel, /غير موثّق/u);
+    // The store's own photo, through Jassim's server only: never the store's address in the card.
+    assert.match(card.photo, /^\/api\/connect\/store-photo\/public\/[0-9a-f-]{36}\/[0-9a-f]{24}$/u);
+    assert.doesNotMatch(JSON.stringify(card), /photos\.shop\.example/u);
+    const webp = Buffer.concat([Buffer.from("RIFF\x10\x00\x00\x00WEBPVP8 ", "latin1"), Buffer.from([0xff, 0xfe, 0x00, 0x80])]);
+    const photoReads: string[] = [];
+    let photoBody: Buffer | string = "<html>login</html>";
+    app.locals.connectNetwork = new ConnectNetwork({ dns: app.locals.connectDns, transport: async (request) => { photoReads.push(request.url); return new Response(photoBody as never, { headers: { "content-type": "image/webp" } }); } });
+    const photo = (path: string) => fetch(new URL(path, base));
+    assert.equal((await photo(card.photo)).status, 404, "a page that says it is a photo is not served");
+    photoBody = webp;
+    const served = await photo(card.photo);
+    assert.deepEqual([served.status, served.headers.get("content-type"), served.headers.get("x-content-type-options")], [200, "image/webp", "nosniff"]);
+    assert.ok(Buffer.from(await served.arrayBuffer()).equals(webp), "byte for byte");
+    await photo(card.photo);
+    assert.deepEqual(photoReads, Array(2).fill("https://photos.shop.example/coat.webp?v=3"), "a photo that was read is not read again");
+    assert.equal((await photo(card.photo.replace(/[0-9a-f]{24}$/u, "0".repeat(24)))).status, 404, "no other address can be asked for");
+    app.locals.connectNetwork = network;
     const row = async () => (await pool.query("select id, status, snapshot_digest, review_reason from connect_public_catalogs where hostname=$1", [hostname])).rows[0];
     assert.equal((await row()).status, "PENDING_REVIEW", "never recorded as reviewed");
 
@@ -4086,6 +4117,7 @@ await test("easy link: a pasted store is in the search at once, unverified; reje
     assert.ok(await find(), "a stranger cannot take it out");
     assert.match((await ownerSay(`أخفِ متجري ${hostname}`)).body, /أوقفت ظهور/u);
     assert.equal(await find(), undefined);
+    assert.equal((await fetch(new URL(card.photo, base))).status, 404, "its photo goes with it");
     await ownerSay(`اربط متجري https://${hostname}/shop`);
     assert.ok(await find());
 

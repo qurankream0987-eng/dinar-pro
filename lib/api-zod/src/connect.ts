@@ -100,6 +100,8 @@ export const UniversalCardSchema = z
     ]),
     title: z.string().min(1).max(180),
     description: z.string().max(700).optional(),
+    /** The store's own photo, through Jassim's server only (never the store's address). */
+    photo: z.string().regex(/^\/api\/connect\/store-photo\/(?:public|offer)\/[A-Za-z0-9_-]{1,80}\/[0-9a-f]{24}$/).optional(),
     internalResourceId: z.string().min(1).max(200).optional(),
     providerId: z.string().min(1).max(80).optional(),
     facts: z
