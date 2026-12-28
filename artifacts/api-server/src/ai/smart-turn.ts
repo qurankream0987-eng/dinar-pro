@@ -2460,9 +2460,6 @@ export async function executeModelFallback(
             modelToolDefinitions(toolContext, toolRoles).filter((tool) => isSafeReadOnlyTool(tool.name))
           : [...relevantTools(modelToolDefinitions(toolContext, toolRoles), input.message, context.history), ...(webSearchEnabled() && input.actorId ? [SEARCH_WEB_TOOL] : []), ...(placesEnabled(input.market.id) && asksForPlace(input.message) ? [FIND_PLACES_TOOL] : [])]
         : [];
-    // Nothing found yet in this conversation: there is nothing to compare until a search returns something.
-    const compareTool = availableTools.find((tool) => tool.name === COMPARE_TOOL);
-    const comparable = Boolean(context.results?.length);
     if (agentLoop)
       logger.info({ event: "dinar_ai_agent_loop", conversationId: input.conversationId, tools: availableTools.map((tool) => tool.name) }, "read-only agent loop active");
     const loopContext: ModelContext = {
@@ -2470,7 +2467,7 @@ export async function executeModelFallback(
       reasoningEffort: input.reasoningEffort,
       // Outside LEGACY the model may restate a DINAR request in DINAR's own words (routing-mode.ts).
       canonicalRequests: aiRoutingMode() !== "LEGACY",
-      modelTools: comparable ? availableTools : availableTools.filter((tool) => tool !== compareTool),
+      modelTools: availableTools,
       ...(bareGreeting ? { conversationMemory: undefined } : {}),
       toolFeedback,
     };
@@ -2605,7 +2602,6 @@ export async function executeModelFallback(
         if (result.kind === "SURFACE" && result.surface === "COMPARISON")
           lastComparisonResult = result;
         if (result.kind === "SEARCH") {
-          if (result.listings.length > 1 && compareTool && loopContext.modelTools?.length && !loopContext.modelTools.includes(compareTool)) loopContext.modelTools = [...loopContext.modelTools, compareTool];
           lastSearchResult = result;
           lastResourceResult = undefined;
           lastComparisonResult = undefined;
