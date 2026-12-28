@@ -798,12 +798,12 @@ function Shell({ title, children, testId }: { title: string; children: ReactNode
 
 const TERMS = [
   { id: "question", label: "السؤال والجواب", field: "السؤال الذي يطرحه الطائر على الناس", hint: "اسأل عن شيء يجده المشتري في إعلانك، كاللون أو الماركة.", example: "ما لون الكرسي؟" },
-  { id: "reward", label: "الجائزة", field: "ماذا يأخذ الفائز؟", hint: "أنت من يسلّم الجائزة. اختر واحدة، أو اكتب غيرها.", example: "خصم 15% أو توصيل مجاني" },
+  { id: "reward", label: "الجائزة", field: "ماذا يأخذ الفائز؟", hint: "اكتب أي جائزة تريدها، أو اختر واحدة. أنت من يسلّمها للفائز.", example: "عشاء لشخصين أو خصم 5 دنانير" },
   { id: "winners", label: "الفائزون", field: "كم شخصًا يفوز؟", hint: "تتوقف الجوائز عند هذا العدد. كل فائز يأخذ جائزة كاملة.", example: "3" },
   { id: "days", label: "المدة", field: "كم يومًا تستمر الحملة؟", hint: "السعر في البطاقة يتغير مع المدة.", example: "3" },
 ] as const;
 /** One tap for the usual prizes; the product itself is the listing this campaign carries. */
-const PRIZES = ["المنتج نفسه مجانًا", "خصم 10%", "خصم 20%"];
+const PRIZES = ["المنتج نفسه مجانًا", "خصم 10%", "خصم 20%", "توصيل مجاني", "هدية مع الطلب"];
 
 /** One term at a time: a tap opens its field, and saving says it in the conversation, where the server reads it. */
 function EditTerms({ card, send }: { card: MerchantCard; send: Send }) {
@@ -924,7 +924,7 @@ function MerchantCardView({ initial, stats: initialStats, send }: { initial: Mer
           ["المنتج", card.productTitle],
           ["الحالة", <span key="s" data-testid="jassim-bird-status" data-status={card.status}>{card.statusLabel}</span>],
           ["النوع", card.mechanicLabel],
-          ["الجائزة", card.reward.label ? `${card.reward.kindLabel ?? ""}: ${card.reward.label}${card.reward.valueLabel ? ` (${card.reward.valueLabel})` : ""}` : "—"],
+          ["الجائزة", card.reward.label ? `${card.reward.label}${card.reward.valueLabel ? ` (${card.reward.valueLabel})` : ""}` : "—"],
           ["الفائزون", card.winners.unlimited ? `غير محدود (${card.winners.issued})` : card.winners.total ? `${card.winners.issued} من ${card.winners.total}` : "—"],
           ["المحاولات", String(card.maxAttempts)],
           ["المدة", card.duration.label],

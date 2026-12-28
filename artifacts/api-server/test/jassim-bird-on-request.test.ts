@@ -389,6 +389,11 @@ test("BR-10 the campaign is filled from the composer: the product itself as the 
     assert.equal((await turn(seller, room, "ساعة ذكية 2 ساعة مجانا للفائز")).bird.card.reward.label, "ساعة ذكية 2 ساعة مجانًا");
     const other = await turn(seller, room, "المنتج نفسه مجاني للفائز");
     assert.deepEqual([other.bird.card.reward.label, other.bird.card.winners.total], ["كوب قهوة مجانًا", 3]);
+    // The prize is whatever the seller writes.
+    for (const [prize, kind] of [["عشاء لشخصين في مطعمنا", "PHYSICAL"], ["توصيل مجاني", "COUPON"], ["خصم 5 دنانير", "COUPON"], ["هدية مع الطلب", "PHYSICAL"]] as const) {
+      const card = (await turn(seller, room, `الجائزة: ${prize}`)).bird.card;
+      assert.deepEqual([card.reward.label, card.reward.kind, card.winners.total], [prize, kind, 3]);
+    }
     const help = await turn(seller, room, "ماذا أكتب في السؤال وماذا في الجواب؟");
     assert.match(help.body, /السؤال يطرحه الطائر/u);
     assert.equal(help.bird.card.id, id);

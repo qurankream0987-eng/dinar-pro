@@ -222,7 +222,7 @@ export function parseBirdFields(message: string, minorUnitScale = 3): ParsedFiel
       const amount = beside ?? (numbers.length === 1 ? [numbers[0]!, numbers[0]!] : null);
       let kind: BirdRewardKind = "PHYSICAL";
       if (/(?:نقد|نقدي|نقدا|كاش)/u.test(folded) && amount) kind = "CASH";
-      else if (/(?:كوبون|قسيمه|كود\s+خصم|رمز\s+خصم|خصم)/u.test(folded)) kind = "COUPON";
+      else if (/(?:كوبون|قسيمه|كود\s+خصم|رمز\s+خصم|خصم|توصيل|شحن\s+مجان)/u.test(folded)) kind = "COUPON";
       else if (/(?:رقمي|رقميه|اشتراك|كود\s+تفعيل|بطاقه\s+(?:هدايا|رقميه|شحن)|تحميل|رصيد\s+العاب)/u.test(folded)) kind = "DIGITAL";
       else if (/(?:مبلغ|دينار|دنانير)/u.test(folded) && amount) kind = "CASH";
       patch.rewardKind = kind;
