@@ -1,7 +1,7 @@
 /** A model that falls into a loop: stopped early, answered by the next model, mended before the user (fake streams; no network). */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { endsInLoop, mendedReply, withListLines, withoutStrayScript, withoutStrayTags } from "../src/ai/broken-answer";
+import { endsInLoop, mendedReply, withListLines, withoutLoopTail, withoutStrayScript, withoutStrayTags } from "../src/ai/broken-answer";
 import { OpenAICompatibleChatGateway } from "../src/ai/model-gateway";
 import { conversationHistory, interpretWithModel, MODEL_TOOL } from "../src/ai/model-turn";
 import { withReplyDraftSink } from "../src/ai/reply-draft-stream";
@@ -106,4 +106,32 @@ test("words outside the answer tool are cut early when a second model stands rea
   pieces = 0;
   await assert.rejects(ask(first(talking("reasoning_content", 100, 40), gateway(args(ANSWER)))) as Promise<unknown>);
   assert.equal(pieces, 40, "thoughts are given longer");
+});
+
+const LONG = "أهلاً بك! الحفاظ على بطارية الجوال يعتمد على الحرارة ونمط الشحن. اشحن بين عشرين وثمانين بالمئة كلما استطعت. تجنّب ترك الجوال في السيارة تحت الشمس. استخدم الشاحن الأصلي أو شاحناً موثوقاً. خفّف سطوع الشاشة وأغلق التطبيقات التي تعمل في الخلفية.";
+
+test("the loop is cut from the end of a text, and a text without a loop is kept whole", () => {
+  assert.equal(withoutLoopTail(`${LONG} ${"ها ".repeat(80)}`).trim(), LONG);
+  assert.equal(withoutLoopTail(LONG), LONG);
+});
+
+test("with written answers kept, the words before a loop are the answer and no other model is called", async () => {
+  const before = process.env.DINAR_KEEP_WRITTEN_ANSWER;
+  process.env.DINAR_KEEP_WRITTEN_ANSWER = "true";
+  try {
+    let fallbackCalled = false;
+    const fallback = { ...gateway(args(ANSWER)), generate: async () => { fallbackCalled = true; throw new Error("not expected"); } } as any;
+    const looping = args(`${LONG} ${"ها ".repeat(400)}`);
+    const result: any = await withReplyDraftSink(() => {}, () => interpretWithModel(gateway(looping, fallback), "شو أحسن طريقة أحافظ فيها على بطارية الجوال؟", {} as any, 5000));
+    assert.equal(result.ok, true);
+    assert.equal(result.turn.conversationalReply, LONG);
+    assert.equal(fallbackCalled, false);
+    // Too little before the loop: the next model answers, as before.
+    const short: any = await withReplyDraftSink(() => {}, () => interpretWithModel(gateway(args(`مرحبا. ${"ها ".repeat(400)}`), gateway(args(ANSWER))), "من أنت؟", {} as any, 5000));
+    assert.equal(short.ok, true);
+    assert.equal(short.turn.conversationalReply, ANSWER);
+  } finally {
+    if (before === undefined) delete process.env.DINAR_KEEP_WRITTEN_ANSWER;
+    else process.env.DINAR_KEEP_WRITTEN_ANSWER = before;
+  }
 });

@@ -21,6 +21,22 @@ export function endsInLoop(text: string): boolean {
   return false;
 }
 
+/**
+ * The text without the loop it ends in: the same 1 to 16 characters written over and over are cut back to
+ * where they began, so the words written before the loop can still be kept.
+ */
+export function withoutLoopTail(text: string): string {
+  if (!endsInLoop(text)) return text;
+  let best = text.length;
+  for (let unit = 1; unit <= UNIT; unit += 1) {
+    let start = text.length;
+    while (start - unit > 0 && text[start - 1] === text[start - 1 - unit]) start -= 1;
+    // The run is the repeated part beyond its first copy.
+    if (text.length - start >= SPAN - unit) best = Math.min(best, start - unit);
+  }
+  return text.slice(0, Math.max(0, best));
+}
+
 /** The start of a run is not shown while it is still unclear whether it is a loop. */
 export const withoutOpenRun = (draft: string) => draft.replace(/`{4,}[`\s]*$/u, "");
 

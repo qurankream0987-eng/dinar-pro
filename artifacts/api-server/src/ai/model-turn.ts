@@ -45,7 +45,7 @@ import {
 } from "./model-gateway";
 import { logger } from "../lib/logger";
 import { withoutModelCardFences } from "./model-card-fences";
-import { mendedReply, withListLines, withoutStrayScript, withoutStrayTags } from "./broken-answer";
+import { mendedReply, withListLines, withoutLoopTail, withoutStrayScript, withoutStrayTags } from "./broken-answer";
 import type { AiCallRecord } from "../lib/ai-spend";
 import {
   providerDeploymentEnvironment,
@@ -1136,8 +1136,26 @@ export async function interpretWithModel(
                 ? "NOT_CONFIGURED"
                 : "UNAVAILABLE"
           : "UNAVAILABLE";
-      if (error instanceof AIProviderError && error.detail === "REPETITION")
+      if (error instanceof AIProviderError && error.detail === "REPETITION") {
         logger.info({ event: "dinar_ai_answer_loop", kind, model: attemptModel.model, attemptMs: Date.now() - attemptStartedAt, writtenChars: progress.arguments?.length ?? 0 }, "model call stopped in a loop");
+        // The words written before the loop are an answer the user already watched appear: keep them up to
+        // their last whole sentence instead of failing the turn. Too little written goes on to the next model.
+        if (!inCall && keepWrittenAnswer()) {
+          let kept: ReturnType<typeof ModelTurnOutput.safeParse> | undefined;
+          try {
+            kept = ModelTurnOutput.safeParse(JSON.parse(unfinishedAnswer(withoutLoopTail(progress.arguments ?? ""), true) ?? "null"));
+          } catch {
+            kept = undefined;
+          }
+          if (kept?.success) {
+            logger.info({ event: "dinar_ai_loop_answer_kept", kind, model: attemptModel.model, keptChars: kept.data.conversationalReply.length }, "answer before the loop kept");
+            recordResult(false, reason, undefined, error);
+            const turn = kept.data;
+            turn.conversationalReply = withoutModelCardFences(withoutPlacesFence(withoutStrayTags(mendedReply(turn.conversationalReply).text))).text;
+            return { ok: true, turn, replyFiltered: UNSUPPORTED_CLAIMS.test(turn.conversationalReply), modelCall: getCallMetadata(undefined, error) };
+          }
+        }
+      }
       // Every attempt that did not answer is on record with its time: silence before the second model was invisible.
       logger.info({
         event: "dinar_ai_attempt_failed", kind, model: attemptModel.model, reason, attemptMs: Date.now() - attemptStartedAt,
@@ -1146,7 +1164,7 @@ export async function interpretWithModel(
       }, "model attempt failed");
       const budgetLeft = deadline - Date.now() > MIN_RETRY_BUDGET_MS;
       // The same request would hit the same output ceiling, refusal or abort again: never re-billed.
-      const repeatable = !notSent && !(error instanceof AIProviderError && (error.detail === "OUTPUT_LIMIT" || error.detail === "REFUSAL" || error.detail === "INCOMPLETE" || error.detail === "MODEL_IDENTITY_MISMATCH"));
+      const repeatable = !notSent && !(error instanceof AIProviderError && (error.detail === "OUTPUT_LIMIT" || error.detail === "REFUSAL" || error.detail === "INCOMPLETE" || error.detail === "MODEL_IDENTITY_MISMATCH" || error.detail === "REPETITION"));
       if (reason === "UNAVAILABLE" && repeatable && retriesLeft > 0 && budgetLeft) {
         retriesLeft -= 1;
         continue;
