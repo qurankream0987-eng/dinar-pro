@@ -41,18 +41,36 @@ export const SANDBOX_AD_PRICES: readonly Row[] = [
   { key: "search-cpc", type: "SPONSORED_SEARCH", placement: "SPONSORED_SEARCH", days: 1, jod: 1, name: "بحث مموّل — لكل نقرة", enabled: false, chargingMode: "PREPAID_BUDGET", unitChargeMinor: 0.05 },
 ];
 
-/** Adds what the market lacks and returns how many rows were added. VIP and refresh are sold per category (a schema rule). */
-export async function ensureSandboxAdPrices(marketId: string, env: NodeJS.ProcessEnv = process.env): Promise<number> {
+/**
+ * A JOD price in another currency (owner, 2026-12-29: the Arab markets sell the same table converted
+ * from the approved JOD prices). Rounded to a price a person reads easily: half a unit for two-decimal
+ * currencies, a tenth for three-decimal ones, whole units for the rest; never below that step.
+ */
+export function convertedAdPriceMinor(jod: number, perJod: number, minorUnitScale: number): number {
+  const scale = 10 ** minorUnitScale;
+  const step = minorUnitScale >= 3 ? scale / 10 : minorUnitScale === 2 ? scale / 2 : scale;
+  return Math.max(step, Math.round((jod * perJod * scale) / step) * step);
+}
+
+/**
+ * Adds what the market lacks and returns how many rows were added. VIP and refresh are sold per category (a schema rule).
+ * A JOD market takes the table as it is; another market takes it converted with `perJod` (its currency per 1 JOD),
+ * and gets nothing without a rate.
+ */
+export async function ensureSandboxAdPrices(marketId: string, env: NodeJS.ProcessEnv = process.env, perJod?: number): Promise<number> {
   // Acceptance's Sandbox, or a real deployment that opted in with DINAR_APPROVED_PRICES=true.
   if (!approvedPricesEnabled(env)) return 0;
   return db.transaction(async (tx) => {
     const [market] = await tx.select().from(markets).where(eq(markets.id, marketId)).for("update");
-    if (!market || market.currencyCode !== "JOD") return 0;
+    if (!market) return 0;
+    const isJod = market.currencyCode === "JOD";
+    if (!isJod && !(perJod && perJod > 0)) return 0;
     const scale = 10 ** market.minorUnitScale;
+    const priceOf = (jod: number) => (isJod ? Math.round(jod * scale) : convertedAdPriceMinor(jod, perJod!, market.minorUnitScale));
     const categories = (await listMarketplaceCategories(false, tx)).filter((row) => !categoryIsRestricted(market, row));
     let added = 0;
     // The rows this table itself wrote at the old half dinar follow the owner's new price; an operator's own row does not.
-    await tx.update(promotionProducts).set({ priceMinor: scale, updatedAt: new Date() }).where(and(
+    if (isJod) await tx.update(promotionProducts).set({ priceMinor: scale, updatedAt: new Date() }).where(and(
       eq(promotionProducts.marketId, marketId), eq(promotionProducts.productType, "REFRESH_LISTING"), eq(promotionProducts.priceMinor, scale / 2),
       like(promotionProducts.id, "sandbox-ad-refresh-%"),
     ));
@@ -68,7 +86,7 @@ export async function ensureSandboxAdPrices(marketId: string, env: NodeJS.Proces
         if (sold) continue;
         const rows = await tx.insert(promotionProducts).values({
           ...rest, id, marketId, categoryId, productType: type, placement, durationDays: days, currencyCode: market.currencyCode,
-          priceMinor: Math.round(jod * scale), ...(unitChargeMinor ? { unitChargeMinor: Math.round(unitChargeMinor * scale) } : {}),
+          priceMinor: priceOf(jod), ...(unitChargeMinor ? { unitChargeMinor: Math.max(1, Math.round(unitChargeMinor * (isJod ? 1 : perJod!) * scale)) } : {}),
         }).onConflictDoNothing().returning({ id: promotionProducts.id });
         added += rows.length;
       }
