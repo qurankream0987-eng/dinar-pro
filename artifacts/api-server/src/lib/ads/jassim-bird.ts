@@ -32,6 +32,7 @@ import {
   businessProfiles,
   db,
   markets,
+  negotiations,
   offers,
   promotionCampaigns,
   users,
@@ -284,6 +285,8 @@ function cashLabel(valueMinor: number, currency: string | null | undefined) {
 function rewardLine(campaign: Pick<CampaignRow, "rewardKind" | "rewardLabel" | "rewardValueMinor" | "rewardCurrency">): string {
   if (!campaign.rewardKind || !campaign.rewardLabel) return "";
   if (campaign.rewardKind === "CASH" && campaign.rewardValueMinor) return `${campaign.rewardLabel} (${cashLabel(campaign.rewardValueMinor, campaign.rewardCurrency)} نقدًا من المتجر)`;
+  if (campaign.rewardKind === "COUPON" && campaign.rewardValueMinor)
+    return `${campaign.rewardLabel} (سعر خاص للفائز: ${cashLabel(campaign.rewardValueMinor, campaign.rewardCurrency)}، مرة واحدة)`;
   return campaign.rewardLabel;
 }
 
@@ -325,6 +328,11 @@ export type BirdDraftPatch = {
   rewardKind?: BirdRewardKind;
   rewardLabel?: string;
   rewardValueMinor?: number | null;
+  /**
+   * A coupon that is a special price: the winner buys the campaign's own product once at this price
+   * (minor units). Only this field stores an amount on a coupon; rewardValueMinor stays cash-only.
+   */
+  specialPriceMinor?: number | null;
   inventoryTotal?: number | null;
   unlimited?: boolean;
   maxAttempts?: number;
@@ -438,8 +446,24 @@ export async function updateBirdCampaign(input: { actorId: string; id: string; p
       // The merchant names the prize in their own market's money (parsed at its precision).
       const [marketRow] = await tx.select({ currencyCode: markets.currencyCode }).from(markets).where(eq(markets.id, current.marketId));
       next.rewardCurrency = marketRow?.currencyCode ?? BIRD_PRICING_POLICY.currencyCode;
+    } else if (
+      kind === "COUPON" &&
+      (patch.specialPriceMinor !== undefined
+        ? patch.specialPriceMinor
+        : current.rewardKind === "COUPON" && patch.rewardKind === undefined && patch.rewardLabel === undefined ? current.rewardValueMinor : null)
+    ) {
+      // A special price: the winner buys the campaign's own product once at that price. Only an edit
+      // that names it sets it; a new prize text without one clears it. It must be a whole number of
+      // minor units below the product's own price.
+      const value = (patch.specialPriceMinor !== undefined ? patch.specialPriceMinor : current.rewardValueMinor)!;
+      const [listing] = await tx.select({ unitPriceMinor: offers.unitPriceMinor }).from(offers).where(eq(offers.id, current.listingId));
+      if (!Number.isSafeInteger(value) || value <= 0 || (listing?.unitPriceMinor != null && value >= listing.unitPriceMinor))
+        throw new BirdError(400, "SPECIAL_PRICE", "السعر الخاص للفائز يجب أن يكون أقل من سعر المنتج الحالي.");
+      next.rewardValueMinor = value;
+      const [marketRow] = await tx.select({ currencyCode: markets.currencyCode }).from(markets).where(eq(markets.id, current.marketId));
+      next.rewardCurrency = marketRow?.currencyCode ?? BIRD_PRICING_POLICY.currencyCode;
     } else {
-      // Only a cash prize carries an amount; any other kind (or none) stores none.
+      // Only a cash prize or a special price carries an amount; any other kind (or none) stores none.
       next.rewardValueMinor = null;
       next.rewardCurrency = null;
     }
@@ -1686,6 +1710,8 @@ export async function answerBird(input: { userId: string; exposureId: string; an
     }
     const rewardId = randomUUID();
     const issued = campaign.issuedCount + 1;
+    const specialPrice = campaign.rewardKind === "COUPON" && Boolean(campaign.rewardValueMinor);
+    const rewardExpiresAt = new Date(Math.max(now.getTime(), campaign.endsAt.getTime()) + BIRD_REWARD_VALID_DAYS * 86_400_000);
     await tx
       .update(birdCampaigns)
       .set({ issuedCount: issued, ...(!campaign.unlimited && issued >= (campaign.inventoryTotal ?? 0) ? { status: "EXHAUSTED" } : {}), updatedAt: now })
@@ -1697,14 +1723,26 @@ export async function answerBird(input: { userId: string; exposureId: string; an
       sellerId: campaign.sellerId,
       kind: campaign.rewardKind!,
       label: campaign.rewardLabel!,
-      valueMinor: campaign.rewardKind === "CASH" ? campaign.rewardValueMinor : null,
-      currency: campaign.rewardKind === "CASH" ? campaign.rewardCurrency : null,
+      valueMinor: campaign.rewardKind === "CASH" || specialPrice ? campaign.rewardValueMinor : null,
+      currency: campaign.rewardKind === "CASH" || specialPrice ? campaign.rewardCurrency : null,
       status: "ISSUED",
       tokenHash: tokenHash(rewardToken(rewardId)),
       codeHash: codeHash(rewardCode(rewardId)),
       issuedAt: now,
-      expiresAt: new Date(Math.max(now.getTime(), campaign.endsAt.getTime()) + BIRD_REWARD_VALID_DAYS * 86_400_000),
+      expiresAt: rewardExpiresAt,
     });
+    // A special price becomes an agreed price for this winner alone: one order of one item uses it
+    // once (lib/negotiations.ts consumeNegotiation), and the order card shows that price.
+    if (specialPrice) {
+      const [listing] = await tx.select({ unitPriceMinor: offers.unitPriceMinor, sellerId: offers.sellerId }).from(offers).where(eq(offers.id, campaign.listingId));
+      const [marketRow] = await tx.select({ currencyCode: markets.currencyCode, minorUnitScale: markets.minorUnitScale }).from(markets).where(eq(markets.id, campaign.marketId));
+      if (listing && marketRow && listing.sellerId !== input.userId && (listing.unitPriceMinor == null || campaign.rewardValueMinor! < listing.unitPriceMinor))
+        await tx.insert(negotiations).values({
+          id: randomUUID(), listingId: campaign.listingId, marketId: campaign.marketId, sellerId: listing.sellerId, buyerId: input.userId, status: "ACCEPTED",
+          currencyCode: marketRow.currencyCode, minorUnitScale: marketRow.minorUnitScale, listedPriceMinor: listing.unitPriceMinor, agreedAmountMinor: campaign.rewardValueMinor,
+          quantity: 1, lastActor: "SELLER", expiresAt: rewardExpiresAt,
+        });
+    }
     await tx
       .update(birdParticipations)
       .set({ status: "WON", stage: stages.length, updatedAt: now })
@@ -1712,7 +1750,7 @@ export async function answerBird(input: { userId: string; exposureId: string; an
     await tx.insert(birdAttempts).values({ ...attemptBase, outcome: "WON", rewardId });
     await endExposure(tx, exposure.id, now, "WON");
     await recordEvent(tx, { type: "WIN", birdCampaignId: campaign.id, viewerId: input.userId, dedupKey: rewardId });
-    return { outcome: "WON" as const, exposure, rewardId, rewardLabel: rewardLine(campaign) };
+    return { outcome: "WON" as const, exposure, rewardId, rewardLabel: rewardLine(campaign), specialPrice };
   });
   // Committed. Only now is the outcome told to the user.
   if ("refuse" in result && result.refuse) throw result.refuse;
@@ -1739,7 +1777,7 @@ export async function answerBird(input: { userId: string; exposureId: string; an
   if (result.outcome === "STAGE_COMPLETE")
     return { outcome: "STAGE_COMPLETE", message: `أحسنت! أنهيت المرحلة ${result.stage} من ${result.total}. تابع المرحلة التالية في ظهور قادم للطائر.`, cooldownUntil: await cooldown(result.exposure.mode) };
   if (result.outcome === "SOLD_OUT") return { outcome: "SOLD_OUT", message: "إجابتك صحيحة، لكن جوائز هذه الحملة نفدت قبل إجابتك. لم تُصرف لك جائزة.", cooldownUntil: await cooldown(result.exposure.mode) };
-  return { outcome: "WON", message: `مبروك! فزت بـ ${result.rewardLabel}. افتح بطاقة الجائزة لتستلمها من المتجر.`, rewardId: result.rewardId, cooldownUntil: await cooldown(result.exposure.mode) };
+  return { outcome: "WON", message: result.specialPrice ? `مبروك! فزت بـ ${result.rewardLabel}. اطلب المنتج الآن وسيظهر لك السعر الخاص في بطاقة الطلب.` : `مبروك! فزت بـ ${result.rewardLabel}. افتح بطاقة الجائزة لتستلمها من المتجر.`, rewardId: result.rewardId, cooldownUntil: await cooldown(result.exposure.mode) };
 }
 
 // ─── Reward Pass, verification, redemption ──────────────────────────────────

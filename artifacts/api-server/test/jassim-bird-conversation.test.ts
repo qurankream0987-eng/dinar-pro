@@ -174,6 +174,13 @@ test("JBC-01 one merchant sentence becomes draft fields", () => {
   assert.equal(cash.patch.rewardKind, "CASH");
   assert.equal(cash.patch.rewardValueMinor, 5000);
   assert.equal(parseBirdFields("الجائزة سماعة بلوتوث").patch.rewardKind, "PHYSICAL");
+  // A special price for the winner: the price before «بدل», read as a coupon with an amount.
+  const special = parseBirdFields("الجائزة: المنتج بدينار بدل دينارين");
+  assert.equal(special.patch.rewardKind, "COUPON");
+  assert.equal(special.patch.specialPriceMinor, 1000);
+  assert.equal(special.patch.rewardValueMinor, null, "the cash amount stays empty");
+  assert.equal(parseBirdFields("الجائزة: يشتري المنتج بـ 1.5 دينار بدل 3").patch.specialPriceMinor, 1500);
+  assert.equal(parseBirdFields("الجائزة: كوبون خصم 20%").patch.specialPriceMinor, undefined, "a plain coupon carries no price");
   assert.equal(parseBirdFields("الجميع يفوز").patch.mechanic, "EVERYONE_WINS");
   assert.equal(parseBirdFields("السؤال الثاني: كم سنة ضمان؟ والإجابة: سنتين").stage?.index, 1);
   assert.deepEqual(parseBirdFields("مرحبا كيف حالك").patch, {}, "nothing is invented");
