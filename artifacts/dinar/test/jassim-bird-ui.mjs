@@ -231,8 +231,47 @@ async function ways() {
   await context.close();
 }
 
+/** With DINAR_BIRD_WINNER_PRICE: the seller sets the winner's price on the card, and a winner buys at it once. */
+async function winnerPrice() {
+  {
+    const { context, page } = await open(F.seller, MOBILE);
+    const card = (await send(page, `روّج بالطائر لإعلاني «${F.draftTitle}»`)).getByTestId("jassim-bird-merchant-card");
+    await card.waitFor({ timeout: 15_000 });
+    await card.getByTestId("jassim-bird-edit-reward").click();
+    await card.getByTestId("jassim-bird-winner-price").click();
+    await card.getByTestId("jassim-bird-winner-price-value").fill("١٫٥");
+    await card.getByTestId("jassim-bird-winner-price-value").scrollIntoViewIfNeeded();
+    await shot(page, "bird-winner-price-edit-phone");
+    check("winner price: the field fits", await noOverflow(page));
+    const changed = (await click(page, card.getByTestId("jassim-bird-edit-save"))).getByTestId("jassim-bird-merchant-card");
+    await changed.waitFor({ timeout: 15_000 });
+    check("winner price: the card shows it", (await changed.innerText()).includes(`${F.draftTitle} بسعر 1.500`), await changed.innerText());
+    await shot(page, "bird-winner-price-card-phone");
+    await context.close();
+  }
+  const { context, page } = await open(F.buyer, MOBILE);
+  const rewards = await send(page, "جوائزي");
+  await rewards.getByTestId("jassim-bird-open-reward").first().click();
+  const buy = page.getByTestId("jassim-bird-buy");
+  await buy.waitFor({ timeout: 15_000 });
+  await page.waitForTimeout(500);
+  await shot(page, "bird-winner-price-pass-phone");
+  check("winner price: the prize names the price", (await buy.innerText()).includes("1.000"), await buy.innerText());
+  await buy.click();
+  const sheet = page.getByTestId("jassim-bird-reward-pass");
+  const place = sheet.locator('[data-testid="direct-order-submit"], button[type="submit"]').first();
+  await place.waitFor({ timeout: 15_000 });
+  await page.waitForTimeout(500);
+  await shot(page, "bird-winner-price-order-phone");
+  const words = await sheet.innerText();
+  check("winner price: the order card is at the winner's price", words.includes("1.000") && !words.includes("25.000"), words);
+  check("winner price: the order card fits", await noOverflow(page));
+  await context.close();
+}
+
 try {
   if (F.ways) await ways();
+  else if (F.winnerPrice) await winnerPrice();
   else {
   // 1. A visitor asks once whether a guest teaser is on (DINAR_BIRD_ON_REQUEST, off here) and sees no bird.
   {

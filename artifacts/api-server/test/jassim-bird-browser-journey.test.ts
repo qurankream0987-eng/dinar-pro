@@ -186,7 +186,27 @@ test("JB-UI browser: visitor none; strip labelled, no leak, never over the compo
     process.env.DINAR_DIRECT_ORDERS = "true";
     try {
       await browser({ ways: true, seller, player: { phone: await account("ways-phone"), desktop: await account("ways-desktop") } }, web);
+
+      // A price for the winner alone: set on the card by the seller, used from the prize by a winner.
+      process.env.DINAR_BIRD_WINNER_PRICE = "true";
+      const lamp = await publish(seller, `مصباح ${run}`);
+      const offer = await createBirdDraft({ actorId: seller.id, market, listingId: lamp });
+      await updateBirdCampaign({ actorId: seller.id, id: offer.id, patch: { rules: { stages: [{ prompt: "ما لون المصباح؟", answers: ["أبيض"] }] }, winnerPriceMinor: 1000, inventoryTotal: 2 } });
+      const more = await createTopupIntent({ userId: seller.id, market, amountMinor: 20_000, idempotencyKey: `jbwp-${randomUUID()}` });
+      await simulateTopupCapture({ userId: seller.id, market, topupId: more.id });
+      const live = await approveBirdCampaign({ actorId: seller.id, market, id: offer.id });
+      assert.equal(live.status, "ACTIVE", JSON.stringify(live));
+      await db.update(birdCampaigns).set({ status: "PAUSED" }).where(and(ne(birdCampaigns.id, offer.id), eq(birdCampaigns.status, "ACTIVE")));
+      const buyer = await account("buyer");
+      const shown = await request("/jassim-bird/current", "GET", undefined, buyer.cookie);
+      await request(`/jassim-bird/exposures/${shown.data.bird.exposureId}/open`, "POST", {}, buyer.cookie);
+      const won = await request(`/jassim-bird/exposures/${shown.data.bird.exposureId}/answer`, "POST", { answer: "أبيض", idempotencyKey: `k-${randomUUID()}` }, buyer.cookie);
+      assert.equal(won.data.outcome, "WON", won.raw);
+      const draftTitle = `كرسي ${run}`;
+      await publish(seller, draftTitle);
+      await browser({ winnerPrice: true, seller, buyer, draftTitle }, web);
     } finally {
+      delete process.env.DINAR_BIRD_WINNER_PRICE;
       delete process.env.DINAR_BIRD_ON_REQUEST;
       delete process.env.DINAR_DIRECT_ORDERS;
     }
