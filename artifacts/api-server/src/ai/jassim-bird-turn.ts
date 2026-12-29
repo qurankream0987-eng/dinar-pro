@@ -187,6 +187,20 @@ const FREE = /(?:^|\s)(?:مجان\S*|ببلاش|بلاش|هديه)(?:\s|$)/u;
 /** «المنتج نفسه مجانًا», «نفس المنتج», «المنتج»: the whole prize is the advertised product. */
 const PRODUCT_ITSELF = /^(?:نفس\s+)?(?:ال)?(?:منتجي?|سلعه|سلعتي|قطعه)(?:\s+(?:نفسه|نفسها|ذاته|ذاتها|كاملا?|هذا|هذه|المعلن\s+عنه))*(?:\s+(?:مجان\S*|ببلاش|هديه))?(?:\s+لل?\s*(?:فائز|فايز|رابح)\S*)?$/u;
 
+/**
+ * A special price for the campaign's own product («المنتج بدينار بدل دينارين», «يشتري المنتج بـ 1.5
+ * دينار»): the price the winner pays, read before any «بدل …» (the old price). «بدينار» is 1 and
+ * «بدينارين» is 2. Null when the prize is not a price for the product.
+ */
+export function specialPriceOf(folded: string): number | null {
+  if (!/(?:منتج|سلعه|قطعه|سعر\s+خاص|يشتري)/u.test(folded)) return null;
+  const head = folded.split(/\s(?:بدل|بدلا\s+من|عوض|بدال)(?:\s|$)/u)[0]!;
+  const match = head.match(/(?:^|\s)(?:بسعر|ب)\s*(\d+(?:_\d+)?)?\s*(دينارين|دينار|دنانير|jod)(?:\s|$)/u);
+  if (!match) return null;
+  const value = match[1] ? Number(match[1].replace("_", ".")) : match[2] === "دينارين" ? 2 : match[2] === "دينار" ? 1 : NaN;
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
 export function parseBirdFields(message: string, minorUnitScale = 3): ParsedFields {
   const raw = normalizeDigits(message).replace(/\r/g, "");
   const t = withDigits(normalizeBirdText(message));
@@ -221,13 +235,17 @@ export function parseBirdFields(message: string, minorUnitScale = 3): ParsedFiel
       const beside = folded.match(/(\d+(?:_\d+)?)\s*(?:دينار|دنانير|د\s*ا|jod|ريال|دولار)/u);
       const amount = beside ?? (numbers.length === 1 ? [numbers[0]!, numbers[0]!] : null);
       let kind: BirdRewardKind = "PHYSICAL";
-      if (/(?:نقد|نقدي|نقدا|كاش)/u.test(folded) && amount) kind = "CASH";
+      // «المنتج بدينار بدل دينارين»: the winner buys the campaign's own product once at that price.
+      const special = specialPriceOf(folded);
+      if (special !== null) kind = "COUPON";
+      else if (/(?:نقد|نقدي|نقدا|كاش)/u.test(folded) && amount) kind = "CASH";
       else if (/(?:كوبون|قسيمه|كود\s+خصم|رمز\s+خصم|خصم|توصيل|شحن\s+مجان)/u.test(folded)) kind = "COUPON";
       else if (/(?:رقمي|رقميه|اشتراك|كود\s+تفعيل|بطاقه\s+(?:هدايا|رقميه|شحن)|تحميل|رصيد\s+العاب)/u.test(folded)) kind = "DIGITAL";
       else if (/(?:مبلغ|دينار|دنانير)/u.test(folded) && amount) kind = "CASH";
       patch.rewardKind = kind;
       patch.rewardLabel = label;
       patch.rewardValueMinor = kind === "CASH" && amount ? Math.round(Number(amount[1]!.replace("_", ".")) * 10 ** minorUnitScale) : null;
+      if (special !== null) patch.specialPriceMinor = Math.round(special * 10 ** minorUnitScale);
     }
   }
 

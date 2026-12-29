@@ -45,13 +45,16 @@
  *  JB-30 approving an already-paid campaign again reports its real state (paused stays paused) and
  *        charges nothing.
  *  JB-31 the database refuses an attempt that names another player's or another campaign's reward.
+ *  JB-32 a special-price prize («المنتج بدينار بدل دينارين») is kept below the product's price and gives
+ *        the winner alone one agreed price for one item of the campaign's product.
  */
 import "./listing-photo-shim";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq, ne, sql } from "drizzle-orm";
-import { adCreativeReviews, birdAttempts, birdCampaigns, birdEvents, birdExposures, birdRewardContacts, birdRewards, businessSubscriptions, commercialLedger, db, offers, pool, promotionCampaigns, promotionProducts } from "@workspace/db";
+import { adCreativeReviews, birdAttempts, birdCampaigns, birdEvents, birdExposures, birdRewardContacts, birdRewards, businessSubscriptions, commercialLedger, db, negotiations, offers, pool, promotionCampaigns, promotionProducts } from "@workspace/db";
+import { orderableListing } from "../src/lib/direct-orders";
 import { hasPaidPlan } from "../src/lib/business";
 import "./local-object-storage";
 import app from "../src/app";
@@ -806,4 +809,32 @@ test("JB-31 the database refuses an attempt that names another player's or anoth
   const copy = (patch: Record<string, unknown>) => ({ ...attempt!, id: randomUUID(), idempotencyKey: `k-${randomUUID()}`, ...patch });
   await assert.rejects(db.insert(birdAttempts).values(copy({ userId: other.id })), refusedBy("bird_attempts_reward_owner_fk"), "another player's reward");
   await assert.rejects(db.insert(birdAttempts).values(copy({ birdCampaignId: elsewhere })), refusedBy("bird_attempts_reward_owner_fk"), "another campaign's reward");
+});
+
+test("JB-32 a special-price prize gives the winner alone one agreed price for one item", async () => {
+  const draft = await createBirdDraft({ actorId: seller.id, market, listingId: await publish(seller, `منتج بسعر خاص ${randomUUID().slice(0, 4)}`) });
+  await assert.rejects(
+    updateBirdCampaign({ actorId: seller.id, id: draft.id, patch: { rewardKind: "COUPON", rewardLabel: "المنتج بثلاثين", specialPriceMinor: 30_000 } }),
+    (error: any) => error?.code === "SPECIAL_PRICE",
+    "a special price at or above the product's own price is refused",
+  );
+  const player = await account("special-price");
+  const other = await account("special-price-other");
+  const id = await liveCampaign(seller, { rules: question("كم سعر المنتج؟", "25"), rewardKind: "COUPON", rewardLabel: "المنتج بدينار بدل 25", specialPriceMinor: 1_000, inventoryTotal: 3 });
+  const [campaign] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, id));
+  assert.equal(campaign!.rewardValueMinor, 1_000);
+  const shown = await request("/jassim-bird/current", "GET", undefined, player.cookie);
+  const won = await request(`/jassim-bird/exposures/${shown.data.bird.exposureId}/answer`, "POST", { answer: "25", idempotencyKey: `k-${randomUUID()}` }, player.cookie);
+  assert.equal(won.data.outcome, "WON", won.raw);
+  assert.match(won.data.message, /السعر الخاص/u);
+  const agreed = await db.select().from(negotiations).where(and(eq(negotiations.listingId, campaign!.listingId), eq(negotiations.buyerId, player.id)));
+  assert.equal(agreed.length, 1);
+  assert.equal(agreed[0]!.status, "ACCEPTED");
+  assert.equal(agreed[0]!.agreedAmountMinor, 1_000);
+  assert.equal(agreed[0]!.quantity, 1);
+  const mine = await orderableListing(campaign!.listingId, market, player.id);
+  assert.equal(mine?.unitPriceMinor, 1_000, "the winner's order card carries the special price");
+  assert.equal(mine?.agreedQuantity, 1);
+  const theirs = await orderableListing(campaign!.listingId, market, other.id);
+  assert.equal(theirs?.unitPriceMinor, 25_000, "anyone else pays the product's own price");
 });
