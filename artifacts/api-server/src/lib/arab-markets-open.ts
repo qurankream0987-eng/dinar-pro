@@ -38,9 +38,22 @@ export type ArabOpenReport = {
   electronicPaymentStillWaitsOnLegal: true;
 };
 
-/** The market's own rate (its currency per 1 JOD), else the fixed-peg reference rate in the code. */
+/**
+ * Fixed ad-price rates for the floating currencies the provider takes (owner, 2026-12-29 «ابدأ بالخمس»): units
+ * per 1 JOD, from the 2026-12-29 rates per US dollar (EGP 53.89, DZD 140.05, MAD 10.31 of 12-25, TND 3.130,
+ * ILS 3.331) at 1.410437 USD per JOD. Used only to write the ad price table once; a market policy's own rate wins.
+ */
+export const AD_PRICE_RATES_2026_12_29: readonly { currencyCode: string; perJod: string }[] = [
+  { currencyCode: "EGP", perJod: "76.00845" },
+  { currencyCode: "DZD", perJod: "197.531702" },
+  { currencyCode: "MAD", perJod: "14.541605" },
+  { currencyCode: "TND", perJod: "4.414668" },
+  { currencyCode: "ILS", perJod: "4.698166" },
+];
+
+/** The market's own rate (its currency per 1 JOD), else the fixed-peg reference rate, else the fixed ad-price rate. */
 function rateFor(currencyCode: string, policyRates: { currencyCode: string; perJod: string }[]): number | undefined {
-  const row = policyRates.find((r) => r.currencyCode === currencyCode) ?? DEFAULT_COMMERCIAL_POLICY.birdExchangeRates.find((r) => r.currencyCode === currencyCode);
+  const row = policyRates.find((r) => r.currencyCode === currencyCode) ?? DEFAULT_COMMERCIAL_POLICY.birdExchangeRates.find((r) => r.currencyCode === currencyCode) ?? AD_PRICE_RATES_2026_12_29.find((r) => r.currencyCode === currencyCode);
   const rate = row ? Number(row.perJod) : NaN;
   return Number.isFinite(rate) && rate > 0 ? rate : undefined;
 }

@@ -26,7 +26,9 @@ after(async () => {
 test("AO-1 a JOD price converts to a price a person reads easily, never below one step", () => {
   assert.equal(convertedAdPriceMinor(1.5, 5.289139, 2), 800, "7.93 riyals become 8.00");
   assert.equal(convertedAdPriceMinor(1, 0.4337, 3), 400, "0.434 dinars become 0.400");
-  assert.equal(convertedAdPriceMinor(30, 5.179831, 2), 15550, "155.39 dirhams become 155.50");
+  assert.equal(convertedAdPriceMinor(30, 5.179831, 2), 15500, "155.39 dirhams become 155");
+  assert.equal(convertedAdPriceMinor(3, 76.00845, 2), 22800, "228.03 Egyptian pounds become 228");
+  assert.equal(convertedAdPriceMinor(3, 4.414668, 3), 13200, "13.24 Tunisian dinars become 13.200");
   assert.equal(convertedAdPriceMinor(0.01, 0.5, 3), 100, "never below a tenth of a unit");
 });
 
@@ -51,7 +53,11 @@ test("AO-2 opens every Arab market, shares Jordan's AI policy with no ceiling, w
   assert.equal(featured?.currencyCode, "SAR");
   assert.equal(featured?.priceMinor, 800);
   assert.ok(report.adPricesNoProviderCurrency.includes("IQ"), "Iraq: blocked country and currency the provider does not take");
-  assert.ok(report.adPricesNoRate.includes("EG"), "Egypt waits for an exchange rate");
+  assert.ok(report.adPrices.EG > 0, "Egypt gets the table in pounds at the fixed rate");
+  const [egypt] = await db.select().from(promotionProducts).where(eq(promotionProducts.id, "sandbox-ad-featured-7d-eg"));
+  assert.equal(egypt?.currencyCode, "EGP");
+  assert.equal(egypt?.priceMinor, 22800);
+  assert.deepEqual(report.adPricesNoRate, [], "every currency the provider takes has a rate");
 
   const legal = await marketLegalCapabilityOverview("SA");
   assert.equal(legal.capabilities.find((c) => c.capability === "ELECTRONIC_PAYMENT")?.enabled, false, "electronic payment stays closed");
