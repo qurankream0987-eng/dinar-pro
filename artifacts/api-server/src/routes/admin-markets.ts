@@ -26,6 +26,7 @@ import {
   arabMarketsReadinessReport,
   verifyMarketTechnicalReadiness,
 } from "../lib/market-technical-readiness";
+import { openArabMarkets } from "../lib/arab-markets-open";
 
 const router = Router();
 
@@ -50,6 +51,14 @@ router.post("/admin/markets/arab-readiness/verify", async (req, res) => {
   if (!ids.length) throw marketError(400, "لا توجد أسواق عربية صالحة للفحص");
   const results = await verifyMarketTechnicalReadiness(ids, req.actor!.id);
   res.json({ results, markets: await arabMarketsReadinessReport() });
+});
+
+// Owner action (2026-12-29): opens every Arab market, one AI usage policy with no practical spending
+// ceiling (plan allowances still apply) and the approved ad prices in each currency. It records no legal
+// review or approval: electronic payment keeps waiting on the legal page.
+router.post("/admin/markets/arab-open", async (req, res) => {
+  z.object({ confirm: z.literal("OPEN_ARAB_MARKETS") }).strict().parse(req.body);
+  res.json({ report: await openArabMarkets(req.actor!.id), markets: await arabMarketsReadinessReport() });
 });
 
 router.get("/admin/markets", async (_req, res) => {

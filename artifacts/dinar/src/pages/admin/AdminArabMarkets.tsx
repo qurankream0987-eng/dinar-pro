@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Search, ShieldCheck, Wrench } from "lucide-react";
+import { Globe2, Search, ShieldCheck, Wrench } from "lucide-react";
 import { api } from "@/account/Account";
 import { friendlyError } from "@/lib/errors";
 import { Button } from "@/ui/Button";
@@ -40,6 +40,16 @@ const MODE = {
   CLOSED: "مغلق",
 } as const;
 
+type OpenReport = {
+  opened: string[];
+  alreadyOpen: string[];
+  notFound: string[];
+  spendUnified: string[];
+  adPrices: Record<string, number>;
+  adPricesNoProviderCurrency: string[];
+  adPricesNoRate: string[];
+};
+
 type TechFilter = "ALL" | Row["technicalStatus"];
 type LegalFilter = "ALL" | Row["legalStatus"];
 
@@ -51,6 +61,8 @@ export default function AdminArabMarketsPage() {
   const [search, setSearch] = useState("");
   const [techFilter, setTechFilter] = useState<TechFilter>("ALL");
   const [legalFilter, setLegalFilter] = useState<LegalFilter>("ALL");
+  const [openConfirm, setOpenConfirm] = useState(false);
+  const [openReport, setOpenReport] = useState<OpenReport | null>(null);
 
   const query = useQuery<{ markets: Row[] }>({
     queryKey: ["admin", "arab-readiness"],
@@ -64,6 +76,22 @@ export default function AdminArabMarketsPage() {
     try {
       const data = await api("/admin/markets/arab-readiness/verify", "POST", {});
       qc.setQueryData(["admin", "arab-readiness"], { markets: data.markets });
+    } catch (e) {
+      setError(friendlyError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openAll = async () => {
+    setOpenConfirm(false);
+    setBusy(true);
+    setError("");
+    try {
+      const data = await api("/admin/markets/arab-open", "POST", { confirm: "OPEN_ARAB_MARKETS" });
+      setOpenReport(data.report);
+      qc.setQueryData(["admin", "arab-readiness"], { markets: data.markets });
+      void qc.invalidateQueries({ queryKey: ["admin"] });
     } catch (e) {
       setError(friendlyError(e));
     } finally {
@@ -105,6 +133,14 @@ export default function AdminArabMarketsPage() {
           data-testid="button-verify-arab-markets"
         >
           شغّل الفحص التقني لكل الأسواق العربية
+        </Button>
+        <Button
+          icon={<Globe2 size={18} />}
+          loading={busy}
+          onClick={() => setOpenConfirm(true)}
+          data-testid="button-open-arab-markets"
+        >
+          افتح كل الدول العربية
         </Button>
         <span className="text-sm tabular-nums text-muted-foreground" data-testid="text-arab-summary">
           {rows.length} سوقًا · {ready} جاهز تقنيًا · {approved} معتمد قانونيًا
@@ -151,6 +187,16 @@ export default function AdminArabMarketsPage() {
         </div>
       </section>
 
+      {openReport && (
+        <InlineAlert tone="success" className="mb-4" testId="text-arab-open-report">
+          فُتحت {openReport.opened.length} دولة، وكانت {openReport.alreadyOpen.length} مفتوحة. سقف إنفاق الذكاء موحّد بلا حد في{" "}
+          {openReport.spendUnified.length} دولة جديدة، وحدود الخطط باقية. أسعار الإعلانات أُضيفت في{" "}
+          {Object.keys(openReport.adPrices).length} دولة.
+          {openReport.adPricesNoRate.length > 0 && <> تحتاج سعر صرف في سياسة الدولة: {openReport.adPricesNoRate.join("، ")}.</>}
+          {openReport.adPricesNoProviderCurrency.length > 0 && <> بلا دفع إعلانات (العملة أو الدولة غير متاحة عند مزوّد الدفع): {openReport.adPricesNoProviderCurrency.join("، ")}.</>}
+          {" "}الدفع الإلكتروني في كل دولة ما زال ينتظر تسجيل مراجعة المحامي وموافقتك من «الجاهزية القانونية».
+        </InlineAlert>
+      )}
       {error && <InlineAlert tone="danger" className="mb-4">{error}</InlineAlert>}
       {query.isLoading && <Skeleton className="h-40" />}
       {query.isError && <ErrorState title="تعذر تحميل الأسواق" body={friendlyError(query.error)} />}
@@ -215,6 +261,14 @@ export default function AdminArabMarketsPage() {
         body="سيُعاد فحص الجاهزية التقنية لجميع الأسواق العربية المسجلة دون تعديل حالتها القانونية. هل تريد المتابعة؟"
         confirmLabel="تشغيل الفحص الآن"
         onConfirm={() => void verify()}
+      />
+      <ConfirmDialog
+        open={openConfirm}
+        onOpenChange={setOpenConfirm}
+        title="فتح كل الدول العربية"
+        body="ستُفتح الدول العربية الـ22 للتصفح والنشر والطلبات، ويصير سقف إنفاق الذكاء موحّدًا بلا حد مع بقاء حدود الخطط، وتُضاف أسعار الإعلانات بعملة كل دولة محوّلة من أسعار الأردن. لا يُسجَّل أي إقرار قانوني، ويبقى الدفع الإلكتروني في كل دولة مغلقًا حتى تسجّل مراجعة المحامي وموافقتك. هل تريد المتابعة؟"
+        confirmLabel="افتحها الآن"
+        onConfirm={() => void openAll()}
       />
     </div>
   );
