@@ -1957,7 +1957,7 @@ export default function AiPage() {
       if (current.streaming || current.creating || sending.current) return;
       const numbered = guestContext.current;
       guestContext.current = { resourceIds: [listingId] };
-      void current.startConversation(action === "OFFER" ? "قدّم عرض سعر" : "اشتري هذا").finally(() => { guestContext.current = numbered; });
+      void current.startConversation(action === "OFFER" ? "قدّم عرض سعر" : "أشتري هذا").finally(() => { guestContext.current = numbered; });
     };
     window.addEventListener(LISTING_REQUEST, act);
     return () => window.removeEventListener(LISTING_REQUEST, act);

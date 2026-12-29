@@ -1512,7 +1512,7 @@ function ResultBlock({
                   <Button
                     className="min-w-0"
                     variant="gold"
-                    onClick={() => { reportPaidResultOpened(listing); onSend(`${ordersHere ? "اشتري العرض" : "تواصل مع بائع العرض"} ${resultIndex + 1}`); }}
+                    onClick={() => { reportPaidResultOpened(listing); onSend(`${ordersHere ? "أشتري العرض" : "تواصل مع بائع العرض"} ${resultIndex + 1}`); }}
                     data-testid={`button-contact-seller-${listing.id}`}
                     aria-label={ordersHere ? `شراء ${listing.title}` : `${buyLabel}: ${listing.title}، تواصل مع البائع`}
                     title={ordersHere ? "اطلبه من البائع" : "الشراء مباشرة من البائع"}
@@ -1689,7 +1689,7 @@ function ResultBlock({
 
 /** A command from a card opened in the results, said about that result's number. */
 function aboutResult(message: string, position: number): string {
-  if (message === "اشتري هذا") return `اشتري العرض ${position}`;
+  if (message === "أشتري هذا") return `أشتري العرض ${position}`;
   if (message === "قدّم عرض سعر") return `قدّم عرض سعر على الإعلان رقم ${position}`;
   if (message === "اطلب تسعيرة" || message === "اطلب آخر سعر") return conversationActionMessage("REQUEST_BEST_PRICE", { position });
   return `تواصل مع بائع العرض ${position}`;

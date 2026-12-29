@@ -45,6 +45,7 @@ type MerchantCard = {
   productTitle: string;
   mechanicLabel: string;
   questions: { prompt: string; hint?: string; answersCount: number }[];
+  invite?: { text: string; own: boolean };
   reward: { kindLabel: string | null; label: string | null; valueLabel: string | null };
   winners: { total: number | null; unlimited: boolean; issued: number; remaining: number | null };
   maxAttempts: number;
@@ -801,6 +802,7 @@ const TERMS = [
   { id: "reward", label: "الجائزة", field: "ماذا يأخذ الفائز؟", hint: "اكتب أي جائزة تريدها، أو اختر واحدة. أنت من يسلّمها للفائز.", example: "عشاء لشخصين أو خصم 5 دنانير" },
   { id: "winners", label: "الفائزون", field: "كم شخصًا يفوز؟", hint: "تتوقف الجوائز عند هذا العدد. كل فائز يأخذ جائزة كاملة.", example: "3" },
   { id: "days", label: "المدة", field: "كم يومًا تستمر الحملة؟", hint: "السعر في البطاقة يتغير مع المدة.", example: "3" },
+  { id: "cloud", label: "نص السحابة", field: "ماذا يقول الطائر في السحابة؟", hint: "جملة قصيرة تظهر في السحابة من فم الطائر وهو يطير، تدعو الناس للضغط عليه. بلا روابط أو أرقام.", example: "سماعات بنص السعر لأول 3!" },
 ] as const;
 /** One tap for the usual prizes; the product itself is the listing this campaign carries. */
 const PRIZES = ["المنتج نفسه مجانًا", "خصم 10%", "خصم 20%", "توصيل مجاني", "هدية مع الطلب"];
@@ -813,7 +815,7 @@ function EditTerms({ card, send }: { card: MerchantCard; send: Send }) {
   const pick = (id: (typeof TERMS)[number]["id"]) => {
     setOpen(open === id ? null : id);
     setAnswer("");
-    setValue(id === "question" ? card.questions[0]?.prompt ?? "" : id === "reward" ? card.reward.label ?? "" : id === "winners" ? String(card.winners.total ?? 5) : "3");
+    setValue(id === "question" ? card.questions[0]?.prompt ?? "" : id === "reward" ? card.reward.label ?? "" : id === "winners" ? String(card.winners.total ?? 5) : id === "cloud" ? (card.invite?.own ? card.invite.text : "") : "3");
   };
   const term = TERMS.find((item) => item.id === open);
   const said = value.trim();
@@ -821,7 +823,7 @@ function EditTerms({ card, send }: { card: MerchantCard; send: Send }) {
   const save = (event: FormEvent) => {
     event.preventDefault();
     if (!open || !ready) return;
-    send(open === "question" ? `السؤال: ${said} الجواب: ${answer.trim()}` : open === "reward" ? `الجائزة: ${said}` : open === "winners" ? `عدد الفائزين ${said}` : `المدة ${said} أيام`);
+    send(open === "question" ? `السؤال: ${said} الجواب: ${answer.trim()}` : open === "reward" ? `الجائزة: ${said}` : open === "winners" ? `عدد الفائزين ${said}` : open === "cloud" ? `نص السحابة: ${said}` : `المدة ${said} أيام`);
     setOpen(null);
   };
   return (
@@ -844,7 +846,7 @@ function EditTerms({ card, send }: { card: MerchantCard; send: Send }) {
             </div>
           )}
           <label className="jb-contact-field">
-            <input value={value} placeholder={`مثال: ${term!.example}`} aria-label={term!.field} aria-describedby="jb-edit-hint" onChange={(event) => setValue(event.target.value)} maxLength={open === "question" ? 160 : 80} inputMode={open === "winners" || open === "days" ? "numeric" : undefined} data-testid="jassim-bird-edit-value" />
+            <input value={value} placeholder={`مثال: ${term!.example}`} aria-label={term!.field} aria-describedby="jb-edit-hint" onChange={(event) => setValue(event.target.value)} maxLength={open === "question" ? 160 : open === "cloud" ? 70 : 80} inputMode={open === "winners" || open === "days" ? "numeric" : undefined} data-testid="jassim-bird-edit-value" />
           </label>
           {open === "question" && (
             <label className="jb-contact-field">
@@ -856,7 +858,7 @@ function EditTerms({ card, send }: { card: MerchantCard; send: Send }) {
           <Button size="sm" type="submit" disabled={!ready} data-testid="jassim-bird-edit-save">حفظ</Button>
         </form>
       )}
-      {!open && <p className="jb-note">أو اكتبها في المحادثة، مثل «الجائزة: المنتج نفسه مجانًا» أو «خلي الفائزين 3».</p>}
+      {!open && <p className="jb-note">أو اكتبها في المحادثة، مثل «الجائزة: المنتج نفسه مجانًا» أو «خلي الفائزين 3» أو «غيّر نص السحابة إلى …».</p>}
     </div>
   );
 }
@@ -924,6 +926,7 @@ function MerchantCardView({ initial, stats: initialStats, send }: { initial: Mer
           ["المنتج", card.productTitle],
           ["الحالة", <span key="s" data-testid="jassim-bird-status" data-status={card.status}>{card.statusLabel}</span>],
           ["النوع", card.mechanicLabel],
+          ...(card.invite ? ([["نص السحابة", <span key="c" data-testid="jassim-bird-invite-text">«{card.invite.text}»</span>]] as [string, ReactNode][]) : []),
           ["الجائزة", card.reward.label ? `${card.reward.label}${card.reward.valueLabel ? ` (${card.reward.valueLabel})` : ""}` : "—"],
           ["الفائزون", card.winners.unlimited ? `غير محدود (${card.winners.issued})` : card.winners.total ? `${card.winners.issued} من ${card.winners.total}` : "—"],
           ["المحاولات", String(card.maxAttempts)],
@@ -1126,6 +1129,31 @@ function RewardsCard({ rewards }: { rewards: RewardRow[] }) {
 
 type Detector = { detect: (source: CanvasImageSource) => Promise<{ rawValue: string }[]> };
 
+/**
+ * Reads a QR code from the camera's video: the browser's own reader where there is one, else jsQR on
+ * a small canvas copy of the frame (loaded only when needed).
+ */
+async function qrReader(): Promise<Detector> {
+  if ("BarcodeDetector" in window) return new (window as unknown as { BarcodeDetector: new (o: { formats: string[] }) => Detector }).BarcodeDetector({ formats: ["qr_code"] });
+  const { default: jsQR } = await import("jsqr");
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  return {
+    detect: async (image: CanvasImageSource) => {
+      const source = image as HTMLVideoElement;
+      const width = source.videoWidth;
+      const height = source.videoHeight;
+      if (!context || !width || !height) return [];
+      const scale = Math.min(1, 640 / Math.max(width, height));
+      canvas.width = Math.round(width * scale);
+      canvas.height = Math.round(height * scale);
+      context.drawImage(source, 0, 0, canvas.width, canvas.height);
+      const frame = context.getImageData(0, 0, canvas.width, canvas.height);
+      const found = jsQR(frame.data, frame.width, frame.height, { inversionAttempts: "dontInvert" });
+      return found?.data ? [{ rawValue: found.data }] : [];
+    },
+  };
+}
 function VerifyCard({ initial }: { initial?: Check_ }) {
   const [result, setResult] = useState<Check_ | undefined>(initial);
   const [code, setCode] = useState(initial?.verifiedCode ?? "");
@@ -1137,7 +1165,9 @@ function VerifyCard({ initial }: { initial?: Check_ }) {
   const [scanning, setScanning] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
-  const canScan = typeof window !== "undefined" && "BarcodeDetector" in window && Boolean(navigator.mediaDevices?.getUserMedia);
+  // Any browser with a camera scans: the built-in QR reader where it exists, else jsQR on the frame
+  // (iPhone Safari and Firefox have no built-in reader).
+  const canScan = typeof window !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
 
   const mounted = useRef(true);
   const stop = useCallback(() => {
@@ -1197,7 +1227,7 @@ function VerifyCard({ initial }: { initial?: Check_ }) {
       }
       stream.current = media;
       setScanning(true);
-      const detector = new (window as unknown as { BarcodeDetector: new (o: { formats: string[] }) => Detector }).BarcodeDetector({ formats: ["qr_code"] });
+      const detector = await qrReader();
       requestAnimationFrame(async function loop() {
         // Each scan's loop belongs to its own camera stream; one left over from a stopped scan ends here.
         if (stream.current !== media) return;

@@ -101,7 +101,8 @@ const STATUS_LABELS: Record<string, string> = {
 
 /** One question or stage. `answers` are accepted answers, normalized; never sent to a player. */
 export type BirdStage = { prompt: string; answers: string[]; hint?: string };
-export type BirdRules = { stages: BirdStage[] };
+/** invite: the seller's own line in the cloud from the bird's beak; without one the cloud says the default. */
+export type BirdRules = { stages: BirdStage[]; invite?: string };
 
 export class BirdError extends Error {
   status: number;
@@ -316,8 +317,15 @@ export function birdMessage(
 }
 
 /** What the flying bird says before it is tapped: the advertiser and a surprise, never the prize or its terms. */
-export function birdInvite(facts: { advertiser: string }): string {
-  return `${facts.advertiser} يحضّر لك مفاجأة!`;
+export function birdInvite(facts: { advertiser: string }, rules?: unknown): string {
+  const own = (rules as BirdRules | null | undefined)?.invite?.trim();
+  return own || `${facts.advertiser} يحضّر لك مفاجأة!`;
+}
+
+/** The cloud line a seller writes: short, plain, no links or contact numbers. An empty one goes back to the default. */
+export function cleanBirdInvite(value: string | null): string | undefined {
+  const text = String(value ?? "").replace(/\s+/g, " ").trim();
+  return text ? cleanText(text, 70, "نص السحابة") : undefined;
 }
 
 // ─── Merchant: drafts, approval, lifecycle ──────────────────────────────────
@@ -337,6 +345,8 @@ export type BirdDraftPatch = {
   unlimited?: boolean;
   maxAttempts?: number;
   durationMinutes?: number;
+  /** The cloud line; null or empty puts the default back. Never a rules version change. */
+  invite?: string | null;
 };
 
 export function draftMissing(campaign: Pick<CampaignRow, "mechanic" | "rules" | "rewardKind" | "rewardLabel" | "inventoryTotal" | "unlimited">): string[] {
@@ -425,10 +435,17 @@ export async function updateBirdCampaign(input: { actorId: string; id: string; p
     let rulesChanged = false;
     if (patch.rules) {
       next.rules = validateRules(mechanic, patch.rules);
-      rulesChanged = JSON.stringify(next.rules) !== JSON.stringify(current.rules);
+      rulesChanged = JSON.stringify((next.rules as BirdRules).stages) !== JSON.stringify(((current.rules ?? {}) as BirdRules).stages ?? []);
     } else if (patch.mechanic && patch.mechanic !== current.mechanic) {
       const kept = ((current.rules ?? {}) as BirdRules).stages ?? [];
       next.rules = kept.length ? validateRules(mechanic, { stages: kept }) : { stages: [] };
+    }
+    // The cloud line lives beside the questions; it is kept through any change to them and never
+    // counts as a rules change, so an answer already given is judged as before.
+    const keptInvite = patch.invite !== undefined ? cleanBirdInvite(patch.invite) : ((current.rules ?? {}) as BirdRules).invite;
+    if (next.rules || patch.invite !== undefined) {
+      const { invite: _old, ...base } = ((next.rules as BirdRules | undefined) ?? (current.rules as BirdRules | null) ?? { stages: [] }) as BirdRules;
+      next.rules = keptInvite ? { ...base, invite: keptInvite } : base;
     }
     if (patch.rewardKind !== undefined) {
       if (!BIRD_REWARD_KINDS.includes(patch.rewardKind)) throw new BirdError(400, "REWARD_KIND_INVALID", "نوع جائزة غير معروف.");
@@ -995,6 +1012,8 @@ export type BirdMerchantCard = {
   mechanic: BirdMechanic;
   mechanicLabel: string;
   questions: { prompt: string; hint?: string; answersCount: number }[];
+  /** The line in the cloud from the bird's beak, as people see it, and whether the seller wrote it. */
+  invite: { text: string; own: boolean };
   reward: { kind: BirdRewardKind | null; kindLabel: string | null; label: string | null; valueLabel: string | null };
   winners: { total: number | null; unlimited: boolean; issued: number; remaining: number | null };
   maxAttempts: number;
@@ -1069,6 +1088,7 @@ export async function birdMerchantCard(campaign: CampaignRow, market: Market, no
     mechanicLabel: MECHANIC_LABELS[campaign.mechanic as BirdMechanic] ?? campaign.mechanic,
     // The merchant sees their own questions; accepted answers are never sent, only their count.
     questions: stages.map((stage) => ({ prompt: stage.prompt, ...(stage.hint ? { hint: stage.hint } : {}), answersCount: stage.answers.length })),
+    invite: { text: birdInvite(facts, campaign.rules), own: Boolean(((campaign.rules ?? {}) as BirdRules).invite) },
     reward: {
       kind: (campaign.rewardKind as BirdRewardKind | null) ?? null,
       kindLabel: campaign.rewardKind ? REWARD_KIND_LABELS[campaign.rewardKind as BirdRewardKind] : null,
@@ -1208,7 +1228,7 @@ async function viewOf(tx: Tx, exposure: typeof birdExposures.$inferSelect, campa
     expiresAt: exposure.expiresAt.toISOString(),
     msLeft: Math.max(0, exposure.expiresAt.getTime() - now.getTime()),
     opened: exposureOpened(exposure),
-    invite: birdInvite(facts),
+    invite: birdInvite(facts, campaign.rules),
     sponsoredLabel: BIRD_SPONSORED_LABEL,
     campaign: { id: campaign.id, advertiser: facts.advertiser, productTitle: facts.productTitle, listingId: campaign.listingId },
     message: birdMessage(campaign, facts),
@@ -1420,7 +1440,7 @@ export async function serveGuestBird(input: { guestKey: string; market: Market; 
       productTitle: facts.productTitle,
       rewardLabel: rewardLine(campaign),
       sponsoredLabel: BIRD_SPONSORED_LABEL,
-      invite: birdInvite(facts),
+      invite: birdInvite(facts, campaign.rules),
       message: birdMessage(campaign, facts),
       signupMessage: GUEST_BIRD_TAP_MESSAGE,
     },
