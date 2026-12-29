@@ -13,7 +13,7 @@ import { promotionPaymentAvailability } from "../src/lib/promotion-payments";
 import { isPaidAdsPaymentsEnabled } from "../src/lib/promotion-policy";
 import { ensureSandboxAdPrices, SANDBOX_AD_PRICES } from "../src/lib/ads/sandbox-ad-prices";
 import { assertPremiumAdProductAllowed, premiumAdsGateEnabled, subscriberDiscountPolicyBps, subscriberPromotionPrice } from "../src/lib/premium-ads-gate";
-import { ensureSandboxPlans, sandboxPaymentsEnabled } from "../src/lib/sandbox-payments";
+import { approvedPricesEnabled, ensureSandboxPlans, sandboxPaymentsEnabled } from "../src/lib/sandbox-payments";
 import { startSubscriptionCheckout } from "../src/lib/subscription-checkout";
 import { normalizeCommercial } from "../../dinar/src/features/ai/commercial-types";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
@@ -191,4 +191,20 @@ test("SP-5 every wording of an allowance or a plan opens its own card, with what
   assert.match(active.said, /لا تحتاج إلى اشتراك جديد/u);
   assert.deepEqual((await ask("بدي دقائق زيادة")).commerce.usage.extras.offers.map((offer: any) => offer.product).sort(), ["EXTRA_LISTINGS", "VOICE_TOPUP"]);
   await db.delete(businessSubscriptions).where(eq(businessSubscriptions.id, id));
+});
+
+test("SP-9 DINAR_APPROVED_PRICES writes the approved prices outside the Sandbox but opens no payment by itself", async () => {
+  assert.equal(approvedPricesEnabled({}), false);
+  assert.equal(approvedPricesEnabled({ DINAR_APPROVED_PRICES: "true", DINAR_DEPLOYMENT_ENV: "production", DINAR_WHOP_ENVIRONMENT: "production" }), true);
+  assert.equal(approvedPricesEnabled({ ...SANDBOX }), true, "the Sandbox keeps writing them");
+  process.env.DINAR_APPROVED_PRICES = "true";
+  try {
+    assert.equal(sandboxPaymentsEnabled(), false, "it is not the Sandbox");
+    await ensureSandboxPlans("JO");
+    await ensureSandboxAdPrices("JO");
+    await assert.rejects(startExtraCheckout({ userId, market, product: "EXTRA_LISTINGS" }), { code: "LEGAL_APPROVAL_REQUIRED_FOR_PAYMENTS" });
+    assert.equal(isPaidAdsPaymentsEnabled(), false);
+  } finally {
+    delete process.env.DINAR_APPROVED_PRICES;
+  }
 });

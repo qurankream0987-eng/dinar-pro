@@ -15,6 +15,16 @@ export function sandboxPaymentsEnabled(env: Env = process.env): boolean {
     && env.DINAR_WHOP_ENVIRONMENT?.trim().toLowerCase() === "sandbox";
 }
 
+/**
+ * DINAR_APPROVED_PRICES=true (off by default) writes the owner's approved Go/Pro plans and ad price table
+ * into a market that sells none, outside the Sandbox too, so a real deployment sells the same prices that
+ * Acceptance tried. Insert-only: a row an operator set is kept. It opens no payment by itself: the
+ * market's legal capability, the commercial policy and the provider still decide.
+ */
+export function approvedPricesEnabled(env: Env = process.env): boolean {
+  return sandboxPaymentsEnabled(env) || env.DINAR_APPROVED_PRICES?.trim().toLowerCase() === "true";
+}
+
 /** Electronic payment is refused in a market open only on technical readiness, except for Sandbox tests. */
 export const paymentsClosedBeforeLegal = (market: { operationMode?: string }, env: Env = process.env) =>
   market.operationMode === "PRE_LEGAL" && !sandboxPaymentsEnabled(env);
@@ -23,7 +33,7 @@ const PLANS = { DINAR_GO: "AI_USAGE_BUSINESS_GO", DINAR_PRO: "AI_USAGE_BUSINESS_
 
 /** Gives the test market the owner's Go and Pro prices when it sells neither; an existing plan is never changed. */
 export async function ensureSandboxPlans(marketId: string, env: Env = process.env) {
-  if (!sandboxPaymentsEnabled(env)) return [];
+  if (!approvedPricesEnabled(env)) return [];
   const { getCommercialPolicy } = await import("./commercial-policy");
   const policy = (await getCommercialPolicy(marketId)).subscriptionPlans;
   const added: string[] = [];
