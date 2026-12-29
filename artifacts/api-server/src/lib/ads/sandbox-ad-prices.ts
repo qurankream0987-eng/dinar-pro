@@ -10,7 +10,7 @@
 import { and, eq, isNull, like, notLike } from "drizzle-orm";
 import { db, markets, promotionProducts } from "@workspace/db";
 import { categoryIsRestricted, listMarketplaceCategories } from "../marketplace-categories";
-import { sandboxPaymentsEnabled } from "../sandbox-payments";
+import { approvedPricesEnabled } from "../sandbox-payments";
 
 type Row = { key: string; type: string; placement: string; days: number; jod: number; name: string } & Partial<typeof promotionProducts.$inferInsert>;
 const refreshUnits = (units: number) => ({ productType: "REFRESH_LISTING", units, durationDays: 1 });
@@ -43,7 +43,8 @@ export const SANDBOX_AD_PRICES: readonly Row[] = [
 
 /** Adds what the market lacks and returns how many rows were added. VIP and refresh are sold per category (a schema rule). */
 export async function ensureSandboxAdPrices(marketId: string, env: NodeJS.ProcessEnv = process.env): Promise<number> {
-  if (!sandboxPaymentsEnabled(env)) return 0;
+  // Acceptance's Sandbox, or a real deployment that opted in with DINAR_APPROVED_PRICES=true.
+  if (!approvedPricesEnabled(env)) return 0;
   return db.transaction(async (tx) => {
     const [market] = await tx.select().from(markets).where(eq(markets.id, marketId)).for("update");
     if (!market || market.currencyCode !== "JOD") return 0;
