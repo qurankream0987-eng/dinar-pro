@@ -208,3 +208,11 @@ test("SP-9 DINAR_APPROVED_PRICES writes the approved prices outside the Sandbox 
     delete process.env.DINAR_APPROVED_PRICES;
   }
 });
+
+test("SP-10 the approved 20% subscriber ad discount follows the approved prices outside the Sandbox too", () => {
+  assert.equal(subscriberDiscountPolicyBps(0, {}), 0, "no approved prices, no discount");
+  assert.equal(subscriberDiscountPolicyBps(0, { DINAR_APPROVED_PRICES: "true", DINAR_DEPLOYMENT_ENV: "production", DINAR_WHOP_ENVIRONMENT: "production" }), 2_000);
+  assert.equal(subscriberDiscountPolicyBps(0, { ...SANDBOX }), 2_000);
+  assert.equal(subscriberDiscountPolicyBps(1_000, { DINAR_APPROVED_PRICES: "true" }), 1_000, "a market policy's own discount wins");
+});
+

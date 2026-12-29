@@ -9,7 +9,7 @@
  * The tier comes only from the server's live subscription (aiPlanFor). Switch the flag on together
  * with activating Go and Pro; while they are only proposed it would refuse every seller.
  */
-import { sandboxPaymentsEnabled } from "./sandbox-payments";
+import { approvedPricesEnabled, sandboxPaymentsEnabled } from "./sandbox-payments";
 import { aiPlanFor } from "./business";
 
 export const PREMIUM_AD_PRODUCT_TYPES: ReadonlySet<string> = new Set(["DEMAND_CAPTURE"]);
@@ -47,9 +47,12 @@ export async function assertPremiumAdProductAllowed(actorId: string, market: { i
   if (!(await premiumAdsAllowed(actorId, market))) throw new PremiumAdsPlanRequired("GO_SELL_PAID");
 }
 
-/** The market policy's discount; a Sandbox payments test whose policy sets none uses the approved 20%. */
+/**
+ * The market policy's discount. A policy that sets none uses the approved 20% (owner, 2026-12-26) wherever the
+ * approved prices run: the Sandbox test, or a deployment with DINAR_APPROVED_PRICES=true (owner, 2026-12-29 «شغّلهما»).
+ */
 export const subscriberDiscountPolicyBps = (policyBps: number, env: NodeJS.ProcessEnv = process.env) =>
-  policyBps > 0 ? policyBps : sandboxPaymentsEnabled(env) ? 2_000 : 0;
+  policyBps > 0 ? policyBps : approvedPricesEnabled(env) ? 2_000 : 0;
 
 /** With the gate on, a subscriber-only product is priced for subscribers already: no second discount. */
 export const alreadySubscriberPrice = (productType: string) => premiumAdsGateEnabled() && PREMIUM_AD_PRODUCT_TYPES.has(productType);
