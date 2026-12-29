@@ -20,6 +20,7 @@ import { ensureSandboxAdPrices } from "./ads/sandbox-ad-prices";
 import { WHOP_PROMOTION_CURRENCIES } from "./billing/whop";
 import { parseBlockedCountries } from "./whop/config";
 import { ARAB_MARKET_IDS } from "./market-technical-readiness";
+import { ownerOpenPlatformPayments, stopPlatformPayments } from "./d16-readiness";
 
 /** A spending guard with no practical ceiling: one billion US dollars a period. `null` would mean «not configured» and close paid inference. */
 export const NO_CEILING_SPEND_MICROS = 1_000_000_000_000_000;
@@ -80,4 +81,37 @@ export async function openArabMarkets(actorId: string, env: NodeJS.ProcessEnv = 
     report.adPrices[row.id] = await ensureSandboxAdPrices(row.id, env, rate);
   }
   return report;
+}
+
+/**
+ * Owner action (2026-12-29, «اصلحه»): opens paid ads (and Jassim Bird campaigns) in the named markets, or in
+ * every Arab market. It records the owner's approval of electronic payment with the lawyer's review reference
+ * (d16-readiness.ts) and sets the market's ads billing to PROVIDER_DIRECT. Buyer-to-seller payments stay closed.
+ */
+export async function ownerOpenAdPayments(input: { actorId: string; marketIds?: string[]; reference: string; env?: NodeJS.ProcessEnv }) {
+  const env = input.env ?? process.env;
+  const ids = input.marketIds?.length ? input.marketIds : [...ARAB_MARKET_IDS];
+  const rows = await db.select({ id: markets.id }).from(markets).where(inArray(markets.id, ids));
+  const present = rows.map((row) => row.id);
+  const approval = await ownerOpenPlatformPayments({ actorId: input.actorId, marketIds: present, reference: input.reference, env });
+  const billing = await setAdsBilling(input.actorId, present, "PROVIDER_DIRECT");
+  return { ...approval, billingOn: billing, notFound: ids.filter((id) => !present.includes(id)) };
+}
+
+/** Stops paid ads in the named markets: records the stop and sets ads billing off. */
+export async function stopAdPayments(actorId: string, marketIds: string[]) {
+  const stopped = await stopPlatformPayments(actorId, marketIds);
+  const billingOff = await setAdsBilling(actorId, marketIds, "DISABLED");
+  return { stopped, billingOff };
+}
+
+/** Sets the ads billing of each market; a market already set is left as it is. */
+export async function setAdsBilling(actorId: string, marketIds: string[], activation: "PROVIDER_DIRECT" | "DISABLED") {
+  const changed: string[] = [];
+  for (const id of marketIds) {
+    if ((await getCommercialPolicy(id)).advertisingBillingActivation === activation) continue;
+    await appendCommercialPolicy({ marketId: id, policy: { advertisingBillingActivation: activation }, actorId });
+    changed.push(id);
+  }
+  return changed;
 }
