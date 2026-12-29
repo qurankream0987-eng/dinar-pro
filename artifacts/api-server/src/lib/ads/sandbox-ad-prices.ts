@@ -44,11 +44,12 @@ export const SANDBOX_AD_PRICES: readonly Row[] = [
 /**
  * A JOD price in another currency (owner, 2026-12-29: the Arab markets sell the same table converted
  * from the approved JOD prices). Rounded to a price a person reads easily: half a unit for two-decimal
- * currencies, a tenth for three-decimal ones, whole units for the rest; never below that step.
+ * currencies, a tenth for three-decimal ones, whole units for the rest and from 100 units up; never below that step.
  */
 export function convertedAdPriceMinor(jod: number, perJod: number, minorUnitScale: number): number {
   const scale = 10 ** minorUnitScale;
-  const step = minorUnitScale >= 3 ? scale / 10 : minorUnitScale === 2 ? scale / 2 : scale;
+  // A hundred units or more (pounds, Algerian dinars) reads best as a whole number.
+  const step = jod * perJod >= 100 ? scale : minorUnitScale >= 3 ? scale / 10 : minorUnitScale === 2 ? scale / 2 : scale;
   return Math.max(step, Math.round((jod * perJod * scale) / step) * step);
 }
 
