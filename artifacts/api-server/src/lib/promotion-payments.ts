@@ -7,7 +7,7 @@
  *   2. the market's provider is registered by the server (Whop: DINAR_WHOP_BILLING_ENABLED + keys);
  *   3. the market's commercial policy says advertisingBillingActivation = PROVIDER_DIRECT (and
  *      advertisingBillingProvider names the provider, "whop" by default);
- *   4. the market's legal file enables ELECTRONIC_PAYMENT (never in pre-legal operation);
+ *   4. the owner recorded electronic payment for the market (assertPlatformPaymentAllowed, 2026-12-29);
  *   5. the market currency is one the provider charges in (others stay closed, decision 2a).
  *
  * Payment success and campaign state are separate: the payment proves the right to the service;
@@ -30,7 +30,7 @@ import { and, eq, lte } from "drizzle-orm";
 import { billingWebhookEvents, db, listingPromotions, markets, offers, users } from "@workspace/db";
 import { chargeNote, paysPrice, promotionBillingProvider, providerMoneyToMinor, type PromotionProviderEvent } from "./promotion-billing";
 import { getCommercialPolicy } from "./commercial-policy";
-import { assertMarketLegalCapability } from "./d16-readiness";
+import { assertPlatformPaymentAllowed } from "./d16-readiness";
 import { logger } from "./logger";
 import { isPaidAdsPaymentsEnabled } from "./promotion-policy";
 import { sandboxPaymentsEnabled } from "./sandbox-payments";
@@ -73,7 +73,8 @@ export async function promotionPaymentAvailability(market: Market, tx: any = db)
   if (!provider.currencies.has(market.currencyCode))
     return { available: false, code: "CURRENCY_UNSUPPORTED", reason: "الدفع الإلكتروني للترويج غير متاح بعملة هذا السوق" };
   try {
-    if (!sandboxPaymentsEnabled()) await assertMarketLegalCapability(market.id, "ELECTRONIC_PAYMENT", tx);
+    // Jassim's own service: the owner's recorded approval opens it (2026-12-29); buyer-to-seller payments keep the full gate.
+    if (!sandboxPaymentsEnabled()) await assertPlatformPaymentAllowed(market.id, tx);
   } catch {
     return { available: false, code: "MARKET_NOT_APPROVED", reason: "الدفع الإلكتروني غير متاح في هذا السوق قبل اكتمال الاعتماد القانوني" };
   }

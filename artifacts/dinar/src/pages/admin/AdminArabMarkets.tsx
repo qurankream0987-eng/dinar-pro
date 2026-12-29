@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Globe2, Search, ShieldCheck, Wrench } from "lucide-react";
+import { CreditCard, Globe2, Search, ShieldCheck, Wrench } from "lucide-react";
 import { api } from "@/account/Account";
 import { friendlyError } from "@/lib/errors";
 import { Button } from "@/ui/Button";
@@ -63,6 +63,15 @@ export default function AdminArabMarketsPage() {
   const [legalFilter, setLegalFilter] = useState<LegalFilter>("ALL");
   const [openConfirm, setOpenConfirm] = useState(false);
   const [openReport, setOpenReport] = useState<OpenReport | null>(null);
+  const [payReference, setPayReference] = useState("");
+  const [payScope, setPayScope] = useState("ARAB");
+  const [payConfirm, setPayConfirm] = useState(false);
+  const [stopConfirm, setStopConfirm] = useState(false);
+  const [payNote, setPayNote] = useState("");
+  const ownerQuery = useQuery<{ owner: boolean }>({
+    queryKey: ["admin", "ad-payments-owner"],
+    queryFn: () => api("/admin/markets/ad-payments/owner"),
+  });
 
   const query = useQuery<{ markets: Row[] }>({
     queryKey: ["admin", "arab-readiness"],
@@ -98,6 +107,40 @@ export default function AdminArabMarketsPage() {
       setBusy(false);
     }
   };
+
+  const openPayments = async () => {
+    setPayConfirm(false);
+    setBusy(true);
+    setError("");
+    setPayNote("");
+    try {
+      const data = await api("/admin/markets/ad-payments/open", "POST", {
+        reference: payReference.trim(),
+        confirm: "OPEN_AD_PAYMENTS",
+        ...(payScope === "ARAB" ? {} : { marketIds: [payScope] }),
+      });
+      const r = data.result as { opened: string[]; alreadyOpen: string[]; billingOn: string[] };
+      setPayNote(`فُتح دفع الإعلانات في ${r.opened.length} دولة، وكان مفتوحًا في ${r.alreadyOpen.length}. سُجّلت موافقتك بالمرجع ${payReference.trim()}.`);
+    } catch (e) {
+      setError(friendlyError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const stopPayments = async () => {
+    setStopConfirm(false);
+    setBusy(true);
+    setError("");
+    try {
+      const data = await api("/admin/markets/ad-payments/stop", "POST", { confirm: "STOP_AD_PAYMENTS" });
+      setPayNote(`أُوقف دفع الإعلانات في ${new Set([...(data.stopped as string[]), ...(data.billingOff as string[])]).size} دولة.`);
+    } catch (e) {
+      setError(friendlyError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const referenceValid = /^[A-Za-z][A-Za-z0-9._/-]{2,199}$/.test(payReference.trim());
 
   const rows = query.data?.markets ?? [];
   const ready = rows.filter((r) => r.technicalStatus === "READY").length;
@@ -187,6 +230,46 @@ export default function AdminArabMarketsPage() {
         </div>
       </section>
 
+      {ownerQuery.data?.owner && (
+        <section aria-label="دفع الإعلانات" className="mb-4 space-y-3 rounded-2xl border border-border/80 bg-card/95 p-3.5 shadow-xs" data-testid="section-ad-payments">
+          <h2 className="flex items-center gap-2 text-base font-bold">
+            <CreditCard size={18} aria-hidden /> الدفع الإلكتروني للإعلانات
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            يفتح دفع الإعلانات وحملات جاسم الطائر بموافقتك، ويسجّل من وافق ومتى ومرجع مراجعة المحامي. دفع المشتري للبائع يبقى مغلقًا.
+          </p>
+          <Input
+            value={payReference}
+            onChange={(e) => setPayReference(e.target.value)}
+            placeholder="مرجع مراجعة المحامي، بحروف إنجليزية وأرقام، مثل LAWYER-2026-12-29"
+            aria-label="مرجع مراجعة المحامي"
+            dir="ltr"
+            data-testid="input-ad-payments-reference"
+          />
+          <select
+            className="min-h-11 w-full rounded-xl border border-border bg-background px-3 text-sm"
+            value={payScope}
+            onChange={(e) => setPayScope(e.target.value)}
+            aria-label="الدول"
+            data-testid="select-ad-payments-scope"
+          >
+            <option value="ARAB">كل الدول العربية</option>
+            {rows.map((row) => (
+              <option key={row.marketId} value={row.marketId}>{row.countryNameAr}</option>
+            ))}
+          </select>
+          <div className="flex flex-wrap gap-2">
+            <Button icon={<CreditCard size={18} />} loading={busy} disabled={!referenceValid} onClick={() => setPayConfirm(true)} data-testid="button-open-ad-payments">
+              افتح دفع الإعلانات
+            </Button>
+            <Button variant="secondary" loading={busy} onClick={() => setStopConfirm(true)} data-testid="button-stop-ad-payments">
+              أوقف دفع الإعلانات في كل الدول العربية
+            </Button>
+          </div>
+          {payNote && <InlineAlert tone="success" testId="text-ad-payments-result">{payNote}</InlineAlert>}
+        </section>
+      )}
+
       {openReport && (
         <InlineAlert tone="success" className="mb-4" testId="text-arab-open-report">
           فُتحت {openReport.opened.length} دولة، وكانت {openReport.alreadyOpen.length} مفتوحة. سقف إنفاق الذكاء موحّد بلا حد في{" "}
@@ -269,6 +352,22 @@ export default function AdminArabMarketsPage() {
         body="ستُفتح الدول العربية الـ22 للتصفح والنشر والطلبات، ويصير سقف إنفاق الذكاء موحّدًا بلا حد مع بقاء حدود الخطط، وتُضاف أسعار الإعلانات بعملة كل دولة محوّلة من أسعار الأردن. لا يُسجَّل أي إقرار قانوني، ويبقى الدفع الإلكتروني في كل دولة مغلقًا حتى تسجّل مراجعة المحامي وموافقتك. هل تريد المتابعة؟"
         confirmLabel="افتحها الآن"
         onConfirm={() => void openAll()}
+      />
+      <ConfirmDialog
+        open={payConfirm}
+        onOpenChange={setPayConfirm}
+        title="فتح الدفع الإلكتروني للإعلانات"
+        body={`ستُسجَّل موافقتك على الدفع الإلكتروني لخدمات جاسم (الإعلانات وجاسم الطائر) في ${payScope === "ARAB" ? "كل الدول العربية" : "الدولة المختارة"} بالمرجع ${payReference.trim()}، ويُفعَّل الدفع عبر مزوّد الدفع. الدول التي لا يقبل المزوّد عملتها تبقى بلا دفع. هل تريد المتابعة؟`}
+        confirmLabel="افتحه الآن"
+        onConfirm={() => void openPayments()}
+      />
+      <ConfirmDialog
+        open={stopConfirm}
+        onOpenChange={setStopConfirm}
+        title="إيقاف دفع الإعلانات"
+        body="سيتوقف الدفع الإلكتروني للإعلانات في كل الدول العربية. الحملات المدفوعة سابقًا تبقى كما هي. هل تريد المتابعة؟"
+        confirmLabel="أوقفه"
+        onConfirm={() => void stopPayments()}
       />
     </div>
   );
