@@ -143,7 +143,7 @@ function OfferView({
   // Ordered in Jassim at its price; a visitor sees the same button and is asked for an account when they press it.
   const ordersHere = directOrders && !requiresAgreement && !own && !out && ["PICKUP", "DELIVERY", "SERVICE", "DIGITAL"].includes(offer.fulfilmentType);
   const buyHere = () => {
-    if (onSend) onSend("اشتري هذا");
+    if (onSend) onSend("أشتري هذا");
     else if (user) setOrdering(true);
     else if (!requestListing({ action: "BUY", listingId: offer.id, title: offer.title })) navigate(`/register?next=${encodeURIComponent(`/listings/${offer.id}`)}`);
   };

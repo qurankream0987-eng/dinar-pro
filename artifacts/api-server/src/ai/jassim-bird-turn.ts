@@ -150,9 +150,15 @@ function ordinalOf(t: string): number | undefined {
 
 // ─── Draft fields from one merchant sentence ─────────────────────────────────
 
-const FIELD_CUE = /(?:السؤال|سؤال|الجواب|الاجابه|الجائزه|جائزه|فائز|فايز|رابح|يفوز|يربح|المده|مده|يوم|ايام|ساعه|ساعات|اسبوع|محاول|الجميع\s+يفوز|الكل\s+يفوز|غير\s+محدود|مراحل|كلمه\s+(?:سر|مفتاحيه)|الكميه|عدد)/u;
+/** «نص السحابة: …», «غيّر كلام الغيمة إلى …»: the line in the cloud from the bird's beak. */
+const CLOUD_CUE = /(?:نص|كلام|جمله|عباره)\s+(?:ال)?(?:سحابه|غيمه|فقاعه)/u;
+const CLOUD_LINE = /(?:(?:غي?ّ?ر|عدّ?ل|خل[يّ]|اجعل|حط|خلي)\s+)?(?:ال)?(?:نص|كلام|جملة|جمله|عبارة|عباره)\s+(?:ال)?(?:سحاب[ةه]|غيم[ةه]|فقاع[ةه])(?:\s+(?:الطائر|الطاير))?(?:\s+(?:إلى|الى|لـ|ل|ليصير|ليكون|يكون|تكون|هو|هي|يصير))?\s*[:：]?\s*([\s\S]*)$/u;
+/** «رجّع نص السحابة الأصلي», «احذف نص السحابة»: the default line again. */
+const CLOUD_RESET = /^(?:(?:رجع|ارجع|اعد|احذف|امسح|الغ)\S*\s+)(?:ال)?(?:نص|كلام)\s+(?:ال)?(?:سحابه|غيمه)(?:\s+(?:الاصلي|الافتراضي|القديم))?$|^(?:ال)?(?:نص|كلام)\s+(?:ال)?(?:سحابه|غيمه)\s+(?:الاصلي|الافتراضي)$/u;
 
-const FIELD_LABEL = /(?:^|\s)(?:ال)?(?:سؤال|جائزه|فائزين|فايزين|مده|محاولات)(?:\s|$)|لمده|عدد\s+(?:ال)?(?:فائزين|فايزين|محاولات)/u;
+const FIELD_CUE = /(?:السؤال|نص\s+(?:ال)?سحابه|سؤال|الجواب|الاجابه|الجائزه|جائزه|فائز|فايز|رابح|يفوز|يربح|المده|مده|يوم|ايام|ساعه|ساعات|اسبوع|محاول|الجميع\s+يفوز|الكل\s+يفوز|غير\s+محدود|مراحل|كلمه\s+(?:سر|مفتاحيه)|الكميه|عدد)/u;
+
+const FIELD_LABEL = /(?:نص|كلام)\s+(?:ال)?(?:سحابه|غيمه)|(?:^|\s)(?:ال)?(?:سؤال|جائزه|فائزين|فايزين|مده|محاولات)(?:\s|$)|لمده|عدد\s+(?:ال)?(?:فائزين|فايزين|محاولات)/u;
 
 const STAGE_ORDINALS: [RegExp, number][] = [
   [/^(?:الأول|الاول|1)$/u, 0],
@@ -202,6 +208,17 @@ export function specialPriceOf(folded: string): number | null {
 }
 
 export function parseBirdFields(message: string, minorUnitScale = 3): ParsedFields {
+  // The cloud line is the seller's own words: whatever follows its cue is the line, never a prize,
+  // a count or a duration. Fields said before it are read as usual.
+  if (CLOUD_RESET.test(normalizeBirdText(message))) return { patch: { invite: null } };
+  const cloud = CLOUD_CUE.test(normalizeBirdText(message)) ? message.replace(/\r/g, "").match(CLOUD_LINE) : null;
+  if (cloud) {
+    const line = cloud[1]!.replace(/\s+/g, " ").trim().replace(/^[«"“'(]+|[»"”')]+$/gu, "").trim();
+    const before = message.slice(0, cloud.index).trim();
+    const parsed = before ? parseBirdFields(before, minorUnitScale) : { patch: {} };
+    if (line) parsed.patch.invite = line;
+    return parsed;
+  }
   const raw = normalizeDigits(message).replace(/\r/g, "");
   const t = withDigits(normalizeBirdText(message));
   const patch: BirdDraftPatch = {};
