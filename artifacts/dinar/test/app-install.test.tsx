@@ -78,5 +78,11 @@ test("APP-HOME: the welcome screen's round button shows only where Jassim can be
   const { InstallAppButton } = await import("../src/components/InstallAppCard");
   const draw = (state: "HIDDEN" | "READY" | "IOS_STEPS") => renderToStaticMarkup(<InstallAppButton state={state} />);
   assert.equal(draw("HIDDEN"), "");
-  for (const state of ["READY", "IOS_STEPS"] as const) assert.match(draw(state), /aria-label="ثبّت جاسم كتطبيق على هاتفك"/);
+  for (const state of ["READY", "IOS_STEPS"] as const) assert.match(draw(state), /ثبّت جاسم كتطبيق/);
+  const installed = installState({ app: true, standalone: false, prompt: true, userAgent: ANDROID, touchPoints: 5, installed: true });
+  assert.equal(installed, "HIDDEN", "installed on this device: no button, even if the browser offers it again");
+  assert.equal(installState({ app: true, standalone: false, prompt: false, userAgent: PHONE, touchPoints: 5, installed: true }), "HIDDEN", "«أضفته» on an iPhone");
+  const css = readFileSync("src/pages/PremiumMaterials.css", "utf8");
+  assert.doesNotMatch(css, /\.home-install\s*\{[^}]*position:\s*absolute/u, "in the page flow, not floating over the corner");
+  assert.doesNotMatch(css, /\.home-install\s*\{\s*display:\s*none/u, "shown on wide screens too");
 });

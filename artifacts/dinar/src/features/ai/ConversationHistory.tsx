@@ -386,11 +386,11 @@ export const Welcome = memo(function Welcome({
   };
   return (
     <div className="ai-welcome premium-welcome">
-      <InstallAppButton />
       <div className="ai-welcome-copy">
         <InteractiveLogo />
         <h1>كيف أساعدك اليوم؟</h1>
         <p>اسألني عن أي شيء، أو كلّفني بمهمة — من الكتابة والتخطيط إلى البيع والشراء.</p>
+        <InstallAppButton />
       </div>
       <div
         className="premium-primary-actions"
