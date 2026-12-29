@@ -7,7 +7,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq, ne, sql } from "drizzle-orm";
-import { birdCampaigns, birdEvents, birdRewardContacts, birdRewards, businessDelegations, commercialLedger, db, offers, pool, promotionCampaigns, users } from "@workspace/db";
+import { birdCampaigns, birdEvents, birdRewardContacts, birdRewards, businessDelegations, commercialLedger, db, negotiations, offers, pool, promotionCampaigns, users } from "@workspace/db";
 import "./local-object-storage";
 import app from "../src/app";
 import { uploadListingPhoto } from "./listing-photo-fixture";
@@ -415,6 +415,103 @@ test("BR-10 the campaign is filled from the composer: the product itself as the 
     assert.equal(read.data.messages.findLast((item: any) => item.actor === "USER").fromCard, "card-message");
   } finally {
     on(false);
+  }
+});
+
+test("BR-11 the winner's price: only the winner buys at it, once; the public price stays; a cancelled order returns it", async () => {
+  const mode = process.env.BDINAR_COMMERCE_MODE;
+  delete process.env.BDINAR_COMMERCE_MODE;
+  assert.equal(parseBirdFields("الجائزة: المنتج بدينار بدل دينارين").winnerPrice, undefined, "off: the seller's own words");
+  process.env.DINAR_DIRECT_ORDERS = "true";
+  process.env.DINAR_BIRD_WINNER_PRICE = "true";
+  on(true);
+  try {
+    for (const [said, price] of [
+      ["الجائزة: المنتج بدينار بدل دينارين", { minor: 1000, subject: "" }],
+      ["الجائزة: المنتج بسعر 1.5 للفائز", { minor: 1500, subject: "" }],
+      ["الجائزة: المنتج نفسه بنص دينار", { minor: 500, subject: "" }],
+      ["الجائزة: مصباح طاولة بسعر ٣ دنانير", { minor: 3000, subject: "مصباح طاوله" }],
+      ["خلي المنتج بدينارين للفائز", { minor: 2000, subject: "" }],
+      ["خلي سعره دينار فقط للفائز", { minor: 1000, subject: "" }],
+      ["الجائزة: 5 دنانير نقداً", undefined],
+      ["الجائزة: خصم 5 دنانير", undefined],
+      ["الجائزة: المنتج نفسه مجانًا", undefined],
+      ["الجائزة: كوبون بدينار", undefined],
+      ["الجائزة: عشاء لشخصين", undefined],
+      ["خلي الفائزين 3", undefined],
+      ["المدة 3 أيام", undefined],
+    ] as const)
+      assert.deepEqual(parseBirdFields(said).winnerPrice, price, said);
+
+    const listingId = await publish(seller, "مصباح طاولة");
+    const room = await chat(seller);
+    const made = await turn(seller, room, "روّج بالطائر لإعلاني «مصباح طاولة»");
+    assert.equal(made.bird.card.winnerPriceBelow, "25.000 د.أ", made.raw.slice(0, 600));
+    const id = made.bird.card.id;
+    assert.match((await turn(seller, room, "الجائزة: المنتج بسعر 30")).body, /أقل من سعر المنتج/u);
+    const priced = await turn(seller, room, "الجائزة: المنتج بدينار بدل 25");
+    assert.deepEqual([priced.bird.card.reward.label, priced.bird.card.reward.kindLabel], ["مصباح طاولة بسعر 1.000 د.أ", "سعر خاص للفائز"], priced.body);
+    assert.match(priced.body, /يبقى سعر المنتج كما هو/u);
+    // Another term keeps it, and more winners than pieces cannot be paid for.
+    const many = await turn(seller, room, "خلي الفائزين 9");
+    assert.deepEqual([many.bird.card.reward.label, many.bird.card.winners.total], ["مصباح طاولة بسعر 1.000 د.أ", 9]);
+    await updateBirdCampaign({ actorId: seller.id, id, patch: { rules: question("ما لون المصباح؟", "أبيض") } });
+    await topUp(seller, 20_000);
+    const refused = await approveBirdCampaign({ actorId: seller.id, market, id });
+    assert.equal(refused.status === "REFUSED" && refused.code, "WINNER_PRICE_INVALID", JSON.stringify(refused));
+    await updateBirdCampaign({ actorId: seller.id, id, patch: { inventoryTotal: 2 } });
+    assert.equal((await approveBirdCampaign({ actorId: seller.id, market, id })).status, "ACTIVE");
+    await assert.rejects(updateBirdCampaign({ actorId: seller.id, id, patch: { winnerPriceMinor: 5000 } }), /ثابت بعد التفعيل/u);
+    await db.update(birdCampaigns).set({ status: "PAUSED" }).where(and(ne(birdCampaigns.id, id), eq(birdCampaigns.status, "ACTIVE")));
+
+    const win = async (label: string) => {
+      const winner = await account(label);
+      const shown = await request("/jassim-bird/current", "GET", undefined, winner.cookie);
+      assert.equal(shown.data.bird?.campaign.id, id, shown.raw);
+      await request(`/jassim-bird/exposures/${shown.data.bird.exposureId}/open`, "POST", {}, winner.cookie);
+      const won = await request(`/jassim-bird/exposures/${shown.data.bird.exposureId}/answer`, "POST", { answer: "أبيض", idempotencyKey: `k-${randomUUID()}` }, winner.cookie);
+      assert.equal(won.data.outcome, "WON", won.raw);
+      assert.match(won.data.message, /لتشتري بسعرك/u);
+      const pass = async () => (await request(`/jassim-bird/rewards/${won.data.rewardId}`, "GET", undefined, winner.cookie)).data.reward;
+      return { winner, rewardId: won.data.rewardId as string, pass };
+    };
+    const form = (who: Actor) => request(`/direct-orders/form?listingId=${listingId}&ref=${randomUUID()}&another=1`, "GET", undefined, who.cookie);
+    const order = (who: Actor, quantity: number, expectedSubtotalMinor: number) =>
+      request("/direct-orders", "POST", { listingId, ref: randomUUID(), quantity, method: "CASH_IN_PERSON", phone: "+962790000555", expectedSubtotalMinor, another: true }, who.cookie);
+    const first = await win("winner-one");
+    assert.deepEqual((await first.pass()).buy, { listingId, priceLabel: "1.000 د.أ" });
+    const outsider = await account("outsider");
+    assert.equal((await order(outsider, 1, 1_000)).status, 409, "nobody else buys at it");
+    assert.equal((await form(first.winner)).data.kind, "FORM");
+    assert.notEqual((await order(first.winner, 2, 2_000)).status, 201, "one piece only");
+    const placed = await order(first.winner, 1, 1_000);
+    assert.equal(placed.status, 201, placed.raw);
+    assert.deepEqual([(await first.pass()).status, (await first.pass()).buy], ["REDEEMED", null]);
+    assert.equal((await order(first.winner, 1, 1_000)).status, 409, "once only");
+    const [listing] = await db.select().from(offers).where(eq(offers.id, listingId));
+    assert.equal(listing!.unitPriceMinor, 25_000);
+    // The seller could not deliver: the prize is the winner's again.
+    for (const who of [first.winner, seller]) {
+      const ended = await request(`/orders/${placed.data.orderId}/not-completed`, "POST", { outcome: "NOT_COMPLETED" }, who.cookie);
+      assert.equal(ended.status, 200, ended.raw);
+    }
+    assert.equal((await first.pass()).status, "ISSUED");
+    assert.equal((await order(first.winner, 1, 1_000)).status, 201);
+    // Handed over in the shop by its code: no order can use it after that.
+    const second = await win("winner-two");
+    const done = await request("/jassim-bird/merchant/redeem", "POST", { code: (await second.pass()).code }, seller.cookie);
+    assert.equal(done.data.result.redeemed, true, done.raw);
+    assert.equal((await order(second.winner, 1, 1_000)).status, 409);
+    const [closed] = await db.select().from(negotiations).where(eq(negotiations.id, second.rewardId));
+    assert.equal(closed!.status, "WITHDRAWN");
+  } finally {
+    // The first campaign flies again for the tests after this one.
+    await db.update(birdCampaigns).set({ status: "PAUSED" }).where(eq(birdCampaigns.status, "ACTIVE"));
+    await db.update(birdCampaigns).set({ status: "ACTIVE" }).where(eq(birdCampaigns.id, campaignId));
+    on(false);
+    delete process.env.DINAR_DIRECT_ORDERS;
+    delete process.env.DINAR_BIRD_WINNER_PRICE;
+    if (mode !== undefined) process.env.BDINAR_COMMERCE_MODE = mode;
   }
 });
 

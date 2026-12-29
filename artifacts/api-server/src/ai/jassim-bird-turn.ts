@@ -66,6 +66,7 @@ import {
   type BirdStats,
   type BirdView,
 } from "../lib/ads/jassim-bird";
+import { winnerPriceEnabled } from "../lib/ads/bird-winner-price";
 import { walletCopy } from "../lib/ads/ad-wallet";
 import { SUGGESTED_WINNERS, fillBirdDraft } from "../lib/ads/bird-suggestion";
 
@@ -177,7 +178,7 @@ const answersOf = (value: string) =>
     .filter(Boolean);
 
 /** The campaign's own product as the prize (THIS), or a product of the seller's to be found by its name (NAMED). */
-type ParsedFields = { patch: BirdDraftPatch; product?: "THIS" | "NAMED"; stage?: { index: number | "APPEND"; insert?: boolean; prompt: string; answers: string[] } };
+type ParsedFields = { patch: BirdDraftPatch; winnerPrice?: { minor: number; subject: string }; product?: "THIS" | "NAMED"; stage?: { index: number | "APPEND"; insert?: boolean; prompt: string; answers: string[] } };
 
 const COUNTED: Record<string, number> = { ثلاث: 3, اربع: 4, خمس: 5, ست: 6, سبع: 7, ثمان: 8, ثماني: 8, تسع: 9, عشر: 10 };
 /** «ثلاثة فائزين», «خمسة أيام»: a number word beside its unit reads as its digits. */
@@ -186,6 +187,27 @@ const withDigits = (t: string) => t.replace(/(?<=^|\s)(ثلاث|اربع|خمس|
 const FREE = /(?:^|\s)(?:مجان\S*|ببلاش|بلاش|هديه)(?:\s|$)/u;
 /** «المنتج نفسه مجانًا», «نفس المنتج», «المنتج»: the whole prize is the advertised product. */
 const PRODUCT_ITSELF = /^(?:نفس\s+)?(?:ال)?(?:منتجي?|سلعه|سلعتي|قطعه)(?:\s+(?:نفسه|نفسها|ذاته|ذاتها|كاملا?|هذا|هذه|المعلن\s+عنه))*(?:\s+(?:مجان\S*|ببلاش|هديه))?(?:\s+لل?\s*(?:فائز|فايز|رابح)\S*)?$/u;
+
+/** An amount as people say it: «دينار», «دينارين», «نص دينار», «دينار ونص», «3 دنانير», «1_5 دينار», «5». */
+const AMOUNT = String.raw`(?:(?<half>نصف?)\s+(?:دينار|ريال|درهم|جنيه)|(?<n>\d+(?:_\d+)?|ثلاثه|اربعه|خمسه|سته|سبعه|ثمانيه|تسعه|عشره)(?:\s+(?:دينار|دنانير|ريال|ريالات|درهم|دراهم|جنيه|جنيهات))?|(?<two>دينارين|ريالين|درهمين)|(?<one>دينار|ريال|درهم|جنيه)(?:\s+واحد)?(?<plus>\s+ونصف?)?)(?=\s|$)(?!\s*(?:%|بالم|في\s+الم))`;
+const NUMBER_WORDS: Record<string, number> = { ثلاثه: 3, اربعه: 4, خمسه: 5, سته: 6, سبعه: 7, ثمانيه: 8, تسعه: 9, عشره: 10 };
+const PRICE_AT = new RegExp(String.raw`(?:^|\s)(?:(?:ب|على\s+|علي\s+)?سعر(?:ه|ها)?\s+(?:ب)?|يصير\s+ب|ب\s*)${AMOUNT}`, "u");
+const PRODUCT_WORDS = /^(?:(?:و|ف)?(?:نفس|شراء|يشتري|اجعل|خلي?|يكون|ياخذ|يحصل\s+علي)(?:ه|ها)?(?:\s+|$))*(?:(?:ال)?(?:منتجي?|سلعه|سلعتي|قطعه)(?:\s+(?:نفسه|نفسها|هذا|هذه|المعلن\s+عنه))*)?$/u;
+
+/**
+ * «المنتج بدينار بدل دينارين», «ساعة ذكية بسعر 1.5 للفائز»: the price a winner pays for the product,
+ * and what the sentence calls the product (empty for the campaign's own).
+ */
+export function winnerPriceIn(text: string, minorUnitScale: number): { minor: number; subject: string } | undefined {
+  const t = normalizeBirdText(normalizeDigits(text).replace(/(\d)\s*[.٫]\s*(?=\d)/gu, "$1_"));
+  if (/خصم|كوبون|توصيل|شحن|نقد|كاش|قسيمه|رصيد/u.test(t)) return undefined;
+  const said = PRICE_AT.exec(t);
+  if (!said) return undefined;
+  const { half, n, two, plus } = said.groups!;
+  const amount = half ? 0.5 : two ? 2 : n ? (NUMBER_WORDS[n] ?? Number(n.replace("_", "."))) : plus ? 1.5 : 1;
+  const subject = t.slice(0, said.index).trim();
+  return { minor: Math.round(amount * 10 ** minorUnitScale), subject: PRODUCT_WORDS.test(subject) ? "" : subject };
+}
 
 export function parseBirdFields(message: string, minorUnitScale = 3): ParsedFields {
   const raw = normalizeDigits(message).replace(/\r/g, "");
@@ -236,6 +258,16 @@ export function parseBirdFields(message: string, minorUnitScale = 3): ParsedFiel
     if (PRODUCT_ITSELF.test(normalizeBirdText(patch.rewardLabel))) product = "THIS";
   } else if (!question && FREE.test(t) && !/خصم|توصيل|شحن/u.test(t) && /فائز|فايز|رابح|يفوز|يربح/u.test(t))
     product = /منتج\S*(?:\s+(?:نفسه|نفسها|هذا|سيكون|يكون|راح|رح|يصير))*\s+(?:مجان|ببلاش|هديه)|(?:^|\s)(?:خل|اجعل)(?:ي|ي?ه|ي?ها)\s+(?:مجان|ببلاش|هديه)|(?:ياخذ|يربح|يفوز\s+ب)\S*\s*(?:ال)?منتج/u.test(t) ? "THIS" : "NAMED";
+
+  // «الجائزة: المنتج بدينار بدل دينارين», «خلي المنتج بدينار للفائز»: the winner's own price.
+  let winnerPrice: ParsedFields["winnerPrice"];
+  if (!product && winnerPriceEnabled()) {
+    if (patch.rewardLabel) winnerPrice = winnerPriceIn(patch.rewardLabel, minorUnitScale);
+    else if (!question && /(?:^|\s)(?:لل?|ال)?(?:فائز|فايز|رابح)|يفوز|يربح|يجيب|يجاوب/u.test(t)) {
+      const said = winnerPriceIn(message, minorUnitScale);
+      if (said && !said.subject) winnerPrice = said;
+    }
+  }
 
   // Winners or stock: «عدد الفائزين 10», «لأول 10», «10 فائزين», «الكمية 50».
   const winners =
@@ -290,7 +322,7 @@ export function parseBirdFields(message: string, minorUnitScale = 3): ParsedFiel
     const minutes = Math.round((days * 24 + hours) * 60);
     if (minutes > 0) patch.durationMinutes = minutes;
   }
-  return { patch, stage, product };
+  return { patch, stage, product, winnerPrice };
 }
 
 /** Half of a question said alone: «السؤال: ما لون الكرسي؟» or «الجواب: أسود». */
@@ -310,7 +342,7 @@ const HOW_TO_FILL =
   "السؤال يطرحه الطائر على الناس، والجواب هو ما يكتبه الفائز. اختر شيئًا يجده المشتري في إعلانك، مثل «السؤال: ما لون الكرسي؟ الجواب: أسود». والجائزة ما تسلّمه أنت للفائز: «الجائزة: خصم 15%» أو «الجائزة: المنتج نفسه مجانًا».";
 
 function hasPatch(fields: ParsedFields) {
-  return Boolean(fields.stage) || Boolean(fields.product) || Object.keys(fields.patch).length > 0;
+  return Boolean(fields.stage) || Boolean(fields.product) || Boolean(fields.winnerPrice) || Object.keys(fields.patch).length > 0;
 }
 
 /**
@@ -911,7 +943,7 @@ async function createFor(actorId: string, input: { conversationId: string; messa
 
 /** With DINAR_BIRD_ON_REQUEST the draft arrives ready; without it the seller fills it, as before. */
 async function suggestTerms(actorId: string, id: string, fields: ParsedFields) {
-  return birdOnRequestEnabled() ? fillBirdDraft({ actorId, id, said: fields.product ? { ...fields.patch, rewardKind: "PHYSICAL", inventoryTotal: fields.patch.inventoryTotal ?? 1 } : fields.patch, saidQuestion: Boolean(fields.stage) }) : "";
+  return birdOnRequestEnabled() ? fillBirdDraft({ actorId, id, said: fields.winnerPrice && !fields.patch.rewardKind ? { ...fields.patch, rewardKind: "COUPON" } : fields.product ? { ...fields.patch, rewardKind: "PHYSICAL", inventoryTotal: fields.patch.inventoryTotal ?? 1 } : fields.patch, saidQuestion: Boolean(fields.stage) }) : "";
 }
 
 async function applyEdits(actorId: string, input: { message: string; market: Market }, id: string, lead: string, parsed?: ParsedFields) {
@@ -923,6 +955,18 @@ async function applyEdits(actorId: string, input: { message: string; market: Mar
   if (fields.product && !prize && !fields.stage && !Object.keys(fields.patch).length)
     return merchantTurn(actorId, input.market, id, "لم أجد هذا المنتج بين منتجاتك المنشورة. اكتب اسمه كما في إعلانك، أو «الجائزة: المنتج نفسه مجانًا».");
   const patch: BirdDraftPatch = { ...fields.patch };
+  let priced = "";
+  if (fields.winnerPrice && current.listingId) {
+    const own = (await sellerAdsListings(actorId, input.market)).find((item) => item.id === current.listingId);
+    // Another product's name keeps the prize as the seller's own words.
+    if (own && (!fields.winnerPrice.subject || normalizeBirdText(own.title) === fields.winnerPrice.subject)) {
+      delete patch.rewardKind;
+      delete patch.rewardLabel;
+      delete patch.rewardValueMinor;
+      patch.winnerPriceMinor = fields.winnerPrice.minor;
+      priced = `الجائزة الآن: يشتري كل فائز قطعة واحدة بسعر ${formatMoneyLabel(fields.winnerPrice.minor, input.market.currencyCode)}، ويبقى سعر المنتج كما هو لغيرهم. يُقبل طلبه فورًا لأنك وافقت على السعر، ويدفع لك مباشرة.`;
+    }
+  }
   try {
     if (fields.stage) patch.rules = withStage(current.rules as BirdRules, fields.stage);
     await updateBirdCampaign({ actorId, id, patch });
@@ -930,7 +974,8 @@ async function applyEdits(actorId: string, input: { message: string; market: Mar
     if (error instanceof BirdError) return merchantTurn(actorId, input.market, id, `لم أغيّر شيئًا: ${error.message}`);
     throw error;
   }
-  if (prize) return merchantTurn(actorId, input.market, id, lead ? `${lead} ${prize}` : prize);
+  const told = priced || prize;
+  if (told) return merchantTurn(actorId, input.market, id, lead ? `${lead} ${told}` : told);
   return merchantTurn(actorId, input.market, id, lead ? `${lead} حدّثت التفاصيل.` : "حدّثت حملة جاسم الطائر.");
 }
 

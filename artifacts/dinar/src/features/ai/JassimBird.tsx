@@ -1,3 +1,4 @@
+import { DirectOrderForm } from "./DirectOrderCard";
 import { EmbeddedPayment } from "./EmbeddedPayment";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import QRCode from "qrcode";
@@ -46,6 +47,7 @@ type MerchantCard = {
   mechanicLabel: string;
   questions: { prompt: string; hint?: string; answersCount: number }[];
   reward: { kindLabel: string | null; label: string | null; valueLabel: string | null };
+  winnerPriceBelow?: string | null;
   winners: { total: number | null; unlimited: boolean; issued: number; remaining: number | null };
   maxAttempts: number;
   duration: { label: string };
@@ -256,7 +258,7 @@ function OutcomeLine({ outcome, onShowReward }: { outcome: Outcome; onShowReward
 // ─── Reward Pass ─────────────────────────────────────────────────────────────
 
 type PassContact = { eligible: boolean; shared: boolean; phone: string | null; sharedAt: string | null; suggestedPhone: string | null; consentText: string };
-type Pass = { id: string; kindLabel: string; label: string; valueLabel: string | null; status: string; statusLabel: string; advertiser: string; productTitle: string; expiresAt: string; qrPayload: string | null; code: string | null; cashState: string; contact?: PassContact | null };
+type Pass = { buy?: { listingId: string; priceLabel: string } | null; id: string; kindLabel: string; label: string; valueLabel: string | null; status: string; statusLabel: string; advertiser: string; productTitle: string; expiresAt: string; qrPayload: string | null; code: string | null; cashState: string; contact?: PassContact | null };
 
 /**
  * Draws the Reward Pass as one picture (QR, short code, advertiser, product, prize, expiry) that the
@@ -408,6 +410,8 @@ export function RewardPassSheet({ rewardId, onClose }: { rewardId: string | null
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [saved, setSaved] = useState("");
+  // The winner's price is used in the ordinary order card, opened here; each opening is its own card.
+  const [order, setOrder] = useState<{ listingId: string; ref: string } | null>(null);
   // The reward this sheet shows now: a slower answer for a reward the sheet has left is dropped.
   const current = useRef(rewardId);
   current.current = rewardId;
@@ -430,6 +434,7 @@ export function RewardPassSheet({ rewardId, onClose }: { rewardId: string | null
     setQr("");
     // The saved note belongs to the pass it was saved from, not to the next reward opened here.
     setSaved("");
+    setOrder(null);
     void load();
   }, [load]);
   const confirmCash = async () => {
@@ -447,11 +452,18 @@ export function RewardPassSheet({ rewardId, onClose }: { rewardId: string | null
   return (
     <Sheet open={Boolean(rewardId)} onOpenChange={(open) => !open && onClose()} title="جائزة جاسم الطائر" testId="jassim-bird-reward-pass">
       {error && <p className="jb-error" role="alert">{error}</p>}
-      {pass && (
+      {pass && order && <DirectOrderForm listingId={order.listingId} cardRef={order.ref} />}
+      {pass && !order && (
         <div className="jb-pass">
           <p className="jb-pass-title">{pass.kindLabel}: {pass.label}{pass.valueLabel ? ` (${pass.valueLabel})` : ""}</p>
           <p className="jb-note">{pass.advertiser} · «{pass.productTitle}»</p>
           <p className="jb-pass-status" data-testid="jassim-bird-pass-status" data-status={pass.status}>{pass.statusLabel}</p>
+          {pass.buy && (
+            <>
+              <Button variant="gold" onClick={() => setOrder({ listingId: pass.buy!.listingId, ref: crypto.randomUUID() })} data-testid="jassim-bird-buy">اشترِ بسعر {pass.buy.priceLabel}</Button>
+              <p className="jb-note">قطعة واحدة لك وحدك. تدفع للبائع مباشرة. أو أرِه الرمز في المتجر.</p>
+            </>
+          )}
           {qr && <img className="jb-qr" src={qr} alt="رمز QR للجائزة، يمسحه التاجر عند التسليم" data-testid="jassim-bird-qr" />}
           {pass.code && (
             <p className="jb-code num" dir="ltr" data-testid="jassim-bird-code">{pass.code}</p>
@@ -810,18 +822,22 @@ function EditTerms({ card, send }: { card: MerchantCard; send: Send }) {
   const [open, setOpen] = useState<(typeof TERMS)[number]["id"] | null>(null);
   const [value, setValue] = useState("");
   const [answer, setAnswer] = useState("");
+  const [pricing, setPricing] = useState(false);
+  const [price, setPrice] = useState("");
+  const amount = price.trim().replace(/[٠-٩]/gu, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit))).replace(/[٫,]/gu, ".");
   const pick = (id: (typeof TERMS)[number]["id"]) => {
     setOpen(open === id ? null : id);
+    setPricing(false);
     setAnswer("");
     setValue(id === "question" ? card.questions[0]?.prompt ?? "" : id === "reward" ? card.reward.label ?? "" : id === "winners" ? String(card.winners.total ?? 5) : "3");
   };
   const term = TERMS.find((item) => item.id === open);
   const said = value.trim();
-  const ready = open === "question" ? Boolean(said && answer.trim()) : open === "winners" || open === "days" ? /^[1-9]\d*$/u.test(said) : Boolean(said);
+  const ready = open === "reward" && pricing ? /^\d+(?:\.\d+)?$/u.test(amount) && Number(amount) > 0 : open === "question" ? Boolean(said && answer.trim()) : open === "winners" || open === "days" ? /^[1-9]\d*$/u.test(said) : Boolean(said);
   const save = (event: FormEvent) => {
     event.preventDefault();
     if (!open || !ready) return;
-    send(open === "question" ? `السؤال: ${said} الجواب: ${answer.trim()}` : open === "reward" ? `الجائزة: ${said}` : open === "winners" ? `عدد الفائزين ${said}` : `المدة ${said} أيام`);
+    send(open === "question" ? `السؤال: ${said} الجواب: ${answer.trim()}` : open === "reward" ? (pricing ? `الجائزة: المنتج بسعر ${amount} للفائز` : `الجائزة: ${said}`) : open === "winners" ? `عدد الفائزين ${said}` : `المدة ${said} أيام`);
     setOpen(null);
   };
   return (
@@ -841,11 +857,20 @@ function EditTerms({ card, send }: { card: MerchantCard; send: Send }) {
               {PRIZES.map((prize) => (
                 <Button key={prize} size="sm" variant="secondary" type="button" onClick={() => { send(`الجائزة: ${prize}`); setOpen(null); }} data-testid="jassim-bird-prize">{prize}</Button>
               ))}
+              {card.winnerPriceBelow && <Button size="sm" variant={pricing ? "primary" : "secondary"} type="button" aria-expanded={pricing} onClick={() => setPricing(!pricing)} data-testid="jassim-bird-winner-price">المنتج بسعر أقل للفائز</Button>}
             </div>
           )}
+          {open === "reward" && pricing ? (
+            <label className="jb-contact-field">
+              <b>كم يدفع الفائز؟</b>
+              <span className="jb-note" id="jb-price-hint">سعر المنتج الآن {card.winnerPriceBelow}، ويبقى كما هو لغير الفائزين.</span>
+              <input value={price} inputMode="decimal" placeholder="مثال: 1" aria-describedby="jb-price-hint" maxLength={9} onChange={(event) => setPrice(event.target.value)} data-testid="jassim-bird-winner-price-value" />
+            </label>
+          ) : (
           <label className="jb-contact-field">
             <input value={value} placeholder={`مثال: ${term!.example}`} aria-label={term!.field} aria-describedby="jb-edit-hint" onChange={(event) => setValue(event.target.value)} maxLength={open === "question" ? 160 : 80} inputMode={open === "winners" || open === "days" ? "numeric" : undefined} data-testid="jassim-bird-edit-value" />
           </label>
+          )}
           {open === "question" && (
             <label className="jb-contact-field">
               <b>الجواب الصحيح</b>
@@ -1114,7 +1139,7 @@ function RewardsCard({ rewards }: { rewards: RewardRow[] }) {
             <p className="text-sm font-semibold">{reward.kindLabel}: {reward.label}{reward.valueLabel ? ` (${reward.valueLabel})` : ""}</p>
             <p className="jb-note">{reward.advertiser} · {reward.statusLabel}</p>
             <Button size="sm" variant="secondary" onClick={() => setRewardId(reward.id)} data-testid="jassim-bird-open-reward">
-              {reward.status === "ISSUED" ? "عرض رمز الاستلام" : "التفاصيل"}
+              {reward.status === "ISSUED" ? "افتح الجائزة" : "التفاصيل"}
             </Button>
           </li>
         ))}

@@ -24,6 +24,7 @@ import {
 import { closeDearerOrders } from "./open-direct-order";
 import { announceOrder } from "./order-events";
 import { salesNoteFor } from "./sales-agent";
+import { useWinnerPrice } from "./ads/bird-winner-price";
 import type { marketFor } from "./markets";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -435,6 +436,7 @@ export async function consumeNegotiation(tx: any, negotiationId: string, orderId
     .where(and(eq(negotiations.id, negotiationId), eq(negotiations.status, "ACCEPTED")))
     .returning({ id: negotiations.id });
   if (!updated) throw fail(409, "تعذر استخدام السعر المتفق عليه");
+  await useWinnerPrice(tx, negotiationId);
 }
 
 /** A party's own negotiations, newest first; the other party's identity is never exposed. */

@@ -7,6 +7,7 @@ import {
   paymentIntents,
   sellerDues,
 } from "@workspace/db";
+import { returnWinnerPrice } from "./ads/bird-winner-price";
 import { settleOrderFulfillment } from "./delivery";
 import {
   postCompletedOrderJournal,
@@ -59,6 +60,7 @@ export async function applyTerminalOrderAccounting(
   }
 
   await settleOrderFulfillment(tx, order.id, status, now);
+  if (status === "CANCELLED") await returnWinnerPrice(tx, order.id, now);
 
   await recordOrderFinancialEvent(tx, {
     orderId: order.id,
