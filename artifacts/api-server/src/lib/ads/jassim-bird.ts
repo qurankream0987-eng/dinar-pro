@@ -16,7 +16,7 @@
  *  - The Reward Pass carries an opaque single-use token (QR) and a short fallback code, stored only
  *    as hashes. Only the campaign's own merchant can redeem it, once.
  */
-import { premiumAdsAllowed, PREMIUM_ADS_REFUSAL } from "../premium-ads-gate";
+import { birdCampaignAllowed } from "../premium-ads-gate";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { and, asc, count, countDistinct, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import {
@@ -375,8 +375,8 @@ async function ownedListing(tx: Tx, actorId: string, market: Market, listingId: 
 
 export async function createBirdDraft(input: { actorId: string; market: Market; listingId: string; conversationId?: string | null }) {
   // Owner decision 2026-12-21 (DINAR_PREMIUM_ADS_GATE): creating a Bird campaign is Go/Pro only.
-  if (!(await premiumAdsAllowed(input.actorId, input.market)))
-    throw new BirdError(403, "PREMIUM_ADS_PLAN_REQUIRED", PREMIUM_ADS_REFUSAL.JASSIM_BIRD_CAMPAIGN);
+  const gate = await birdCampaignAllowed(input.actorId, input.market);
+  if (!gate.allowed) throw new BirdError(403, "PREMIUM_ADS_PLAN_REQUIRED", gate.message);
   return db.transaction(async (tx: Tx) => {
     const row = await ownedListing(tx, input.actorId, input.market, input.listingId);
     if (!row) throw new BirdError(404, "NOT_OWNER", "هذا المنتج ليس من منتجاتك في هذا السوق.");
@@ -651,8 +651,9 @@ async function approvalReady(
 }
 
 export async function approveBirdCampaign(input: { actorId: string; market: Market; id: string; now?: Date }): Promise<BirdApproval> {
-  if (!(await premiumAdsAllowed(input.actorId, input.market)))
-    return { status: "REFUSED", code: "PREMIUM_ADS_PLAN_REQUIRED", message: PREMIUM_ADS_REFUSAL.JASSIM_BIRD_CAMPAIGN };
+  // Go/Pro, or (DINAR_BIRD_ONCE_FOR_REGISTERED) a registered account's one campaign; this one is not counted against itself.
+  const gate = await birdCampaignAllowed(input.actorId, input.market, input.id);
+  if (!gate.allowed) return { status: "REFUSED", code: "PREMIUM_ADS_PLAN_REQUIRED", message: gate.message };
   // PR-A4: where the market takes real promotion payments, the Bird is paid on the provider's page,
   // never from the wallet (the same gates as every other fixed-price campaign).
   const { promotionPaymentAvailability } = await import("../promotion-payments");

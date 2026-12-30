@@ -19,7 +19,7 @@
 import { randomUUID } from "node:crypto";
 import { ANSWERS_PROMOTE, birdIntent as readBirdIntent, birdNamedStore, birdNameMatches, type BirdIntent } from "./bird-phrases";
 import { premiumPlansTurn } from "./commerce-turn";
-import { PREMIUM_ADS_REFUSAL, premiumAdsAllowed } from "../lib/premium-ads-gate";
+import { birdCampaignAllowed } from "../lib/premium-ads-gate";
 import { and, desc, eq } from "drizzle-orm";
 import { aiUiBlocks, db, messages } from "@workspace/db";
 import { foldArabicLetters, normalizeDigits } from "./arabic-normalization";
@@ -109,7 +109,7 @@ export function normalizeBirdText(message: string) {
 
 /** «جاسم الطائر», «جاسم بيرد», «حملة الطائر», «حملات الطائر», «الطائر» as a campaign name. */
 const BIRD_NAME = /جاسم\s+(?:ال)?طا[ئي]ر|جاسم\s+بيرد|jassim\s+bird|حمل(?:ه|ات|تي|اتي)\s+(?:ال)?طا[ئي]ر/u;
-const CREATE_VERB = /(?:^|\s)(?:انشئ|انشي|انشاء|اعمل|اعملي|سوي|سو|جهز|جهزلي|ابدا|ابدء|اطلق|افتح|صمم|اريد\s+انشاء|ابي\s+انشاء|ابي\s+اسوي|اريد\s+اطلاق)(?:\s|$|لي)/u;
+const CREATE_VERB = /(?:^|\s)(?:انشئ|انشي|انشاء|اعمل|اعملي|سوي|سو|جهز|جهزلي|ابدا|ابدء|اطلق|افتح|صمم|اريد\s+انشاء|ابي\s+انشاء|ابي\s+اسوي|اريد\s+اطلاق|اشتري|اشتر|اشتريلي|اشتري\s+لي|ابي\s+اشتري|اريد\s+اشتري|بدي\s+اشتري|اطلب|اطلبلي|احجز|احجزلي)(?:\s|$|لي)/u;
 const MERCHANT_OWN = /حملاتي|حملتي|حملات[يى]\s+(?:لل)?طا[ئي]ر/u;
 const REWARDS = /(?:^|\s)(?:جوائزي|جائزتي|(?:اعرض|ورني|وين|اين|شوف)\s+(?:ال)?جوائز(?:ي)?)(?:\s|$)/u;
 const VERIFY = /(?:تحقق|تاكد|افحص|امسح|راجع)\s+(?:من\s+)?(?:ال)?(?:جائزه|جوائز|كود|رمز|qr|كيو\s*ار|باركود)/u;
@@ -765,7 +765,9 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
         return await applyEdits(actorId, said, draft.id, suggested || "لديك مسودة حملة جاسم الطائر مفتوحة في هذه المحادثة؛ أكملها أو قل «ألغِ المسودة».");
       }
       // Go/Pro only: said before a product is chosen, not after.
-      if (!(await premiumAdsAllowed(actorId, input.market))) return await premiumPlansTurn(PREMIUM_ADS_REFUSAL.JASSIM_BIRD_CAMPAIGN, actorId, input.market);
+      // Go/Pro, or a registered account's one campaign (DINAR_BIRD_ONCE_FOR_REGISTERED); else the plans card.
+      const gate = await birdCampaignAllowed(actorId, input.market);
+      if (!gate.allowed) return await premiumPlansTurn(gate.message, actorId, input.market);
       const listings = await sellerAdsListings(actorId, input.market);
       if (!listings.length) return notice(actorId, "لا توجد لديك منتجات منشورة في هذا السوق. انشر منتجك أولًا، ثم أنشئ له حملة جاسم الطائر.");
       // «روّج بالطائر لإعلاني «ساعة ذكية»» (the button on a listing) names it by its title.

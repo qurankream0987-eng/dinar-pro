@@ -79,7 +79,11 @@ const PLAN_WORD = /^(?:ب|لل|ال|ل)?(?:باقه|باقات|خطه|خطط|ج�
 const SUBSCRIBE_FILLER = /^(?:يا|ان|اني|انا|في|ب|مع|على|علي|الى|الي|من|معك|معكم|عندك|عندكم|او|ام|و|ولا|والا|احدى|احد|وحده|واحده|لو|سمحت|فضلك|الان|الحين|هلق|هلا|شهري|شهريا|الشهري|الشهريه|المدفوع|المدفوعه|مدفوعه|لي|هون|هنا|اليوم|كيف|شو|ما|هي|طيب|اوكي|ممكن)$/u;
 
 /** «بدي اشترك مع جاسم في خطة برو او جو»، «جاسم أريد أن أشترك»: asking for a JassimAI plan, in any wording. */
+/** «جاسم ادفع لي الاشتراك», «ادفع اشتراك جو»: paying a plan is asking for the plans card (each plan's button confirms its price). */
+const PAY_SUBSCRIPTION = /^(?:(?:يا\s+)?جاسم\s+)?(?:ادفع|ادفعلي|سدد|سددلي|اشتري|اشتر|اشتريلي|جدد|جددلي)\s+(?:لي\s+)?(?:ال)?اشتراك(?:ي)?(?:\s+(?:في\s+|ب)?(?:جاسم\s+)?(?:جو|برو|go|pro))?$/u;
+
 export function wantsJassimPlan(message: string): boolean {
+  if (PAY_SUBSCRIPTION.test(contextText(message).replace(/[أإآ]/gu, "ا"))) return true;
   const words = contextText(message).replace(/[أإآ]/gu, "ا").split(" ").filter(Boolean);
   if (words.length < 2 || words.length > 16) return false;
   const known = words.every((word) => SUBSCRIBE_WORD.test(word) || PLAN_WORD.test(word) || SUBSCRIBE_WISH.test(word) || SUBSCRIBE_FILLER.test(word));

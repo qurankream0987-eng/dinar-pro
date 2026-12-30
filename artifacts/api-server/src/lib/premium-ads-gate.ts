@@ -9,6 +9,8 @@
  * The tier comes only from the server's live subscription (aiPlanFor). Switch the flag on together
  * with activating Go and Pro; while they are only proposed it would refuse every seller.
  */
+import { and, eq, ne, notInArray } from "drizzle-orm";
+import { birdCampaigns, db } from "@workspace/db";
 import { approvedPricesEnabled, sandboxPaymentsEnabled } from "./sandbox-payments";
 import { aiPlanFor } from "./business";
 
@@ -19,6 +21,38 @@ export const PREMIUM_ADS_REFUSAL: Record<PremiumAdFeature, string> = {
   JASSIM_BIRD_CAMPAIGN: "إنشاء حملة جاسم الطائر متاح لمشتركي جاسم جو وجاسم برو. لم يُنشأ شيء ولم يُخصم أي مبلغ.",
   GO_SELL_PAID: "«روح بِع لي» المدفوع متاح لمشتركي جاسم جو وجاسم برو. لم يُنشأ شيء ولم يُخصم أي مبلغ.",
 };
+
+/** The registered, unsubscribed account's one Bird campaign is already used (DINAR_BIRD_ONCE_FOR_REGISTERED). */
+export const BIRD_ONCE_USED_REFUSAL =
+  "استخدمت حملة جاسم الطائر المتاحة لك مرة واحدة دون اشتراك. لحملة أخرى اشترك في جاسم جو أو جاسم برو. لم يُنشأ شيء ولم يُخصم أي مبلغ.";
+
+/**
+ * Owner decision 2026-12-30 (flag DINAR_BIRD_ONCE_FOR_REGISTERED, off by default): a registered
+ * account without Go or Pro may buy ONE Jassim Bird campaign at the same price; a second one
+ * asks for a subscription. A campaign counts as used once it left the draft (paid: active,
+ * paused, exhausted or ended); a draft, also one waiting on its payment page, and a cancelled one do not.
+ */
+export const birdOnceForRegisteredEnabled = (env: NodeJS.ProcessEnv = process.env) =>
+  env.DINAR_BIRD_ONCE_FOR_REGISTERED?.trim().toLowerCase() === "true";
+
+export async function birdCampaignAllowed(
+  actorId: string,
+  market: { id: string },
+  exceptCampaignId?: string,
+): Promise<{ allowed: true; once: boolean } | { allowed: false; message: string }> {
+  if (await premiumAdsAllowed(actorId, market)) return { allowed: true, once: false };
+  if (!birdOnceForRegisteredEnabled()) return { allowed: false, message: PREMIUM_ADS_REFUSAL.JASSIM_BIRD_CAMPAIGN };
+  const used = await db
+    .select({ id: birdCampaigns.id })
+    .from(birdCampaigns)
+    .where(and(
+      eq(birdCampaigns.sellerId, actorId),
+      notInArray(birdCampaigns.status, ["DRAFT", "CANCELLED"]),
+      ...(exceptCampaignId ? [ne(birdCampaigns.id, exceptCampaignId)] : []),
+    ))
+    .limit(1);
+  return used.length ? { allowed: false, message: BIRD_ONCE_USED_REFUSAL } : { allowed: true, once: true };
+}
 
 export function premiumAdsGateEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   // The Sandbox payments test runs with the approved rules, so what is tried is what will be sold.
