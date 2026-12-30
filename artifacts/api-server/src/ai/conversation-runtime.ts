@@ -1304,6 +1304,29 @@ const NO_MODEL_RESULT: RuntimeTurn = { tool: "__noModelResult", version: 1, resu
 /** A gift for someone, or traders/suppliers: what is asked for still has to be worked out (C1). */
 const NOT_A_PRODUCT_NAME = /(?:^|\s)(?:هدي[هة]|هدايا|تجار|موردين|مورد|موزعين|بالجمل[هة]|الجمل[هة]|جمل[هة])(?=\s|$)/u;
 /** An empty reading: DINAR searched and found nothing, or could only ask what was meant. */
+/** Published listings per market, read at most once a minute: the zero-token gate's only database cost. */
+const publishedCount = new Map<string, { count: number; at: number }>();
+const emptySecondLooks = new Map<string, number>();
+const SECOND_LOOK_MEMORY_MS = 10 * 60_000;
+const lookKey = (context: RuntimeContext) => `${context.conversationId}:${normalizeMarketplaceText(context.message)}`;
+function rememberEmptySecondLook(context: RuntimeContext) {
+  if (emptySecondLooks.size > 5_000) emptySecondLooks.clear();
+  emptySecondLooks.set(lookKey(context), Date.now());
+}
+async function secondLookCanFind(context: RuntimeContext): Promise<boolean> {
+  const seen = emptySecondLooks.get(lookKey(context));
+  if (seen && Date.now() - seen < SECOND_LOOK_MEMORY_MS) return false;
+  const cached = publishedCount.get(context.market.id);
+  if (cached && Date.now() - cached.at < 60_000) return cached.count > 0;
+  try {
+    const rows = await db.select({ id: offers.id }).from(offers).where(and(eq(offers.marketId, context.market.id), eq(offers.status, "PUBLISHED"))).limit(1);
+    publishedCount.set(context.market.id, { count: rows.length, at: Date.now() });
+    return rows.length > 0;
+  } catch {
+    return true;
+  }
+}
+
 function isSoftMiss(turn: RuntimeTurn): boolean {
   if (turn.result.kind === "SEARCH") return turn.result.listings.length === 0;
   return turn.tool === "openSurface" && turn.result.kind === "SURFACE" && turn.result.surface === "CLARIFY" && !turn.result.policyReview;
@@ -1391,7 +1414,13 @@ async function executeWithRoutingMode(context: RuntimeContext, options: RuntimeO
     // No model answered in time: say so rather than show the seller's offer as an empty search.
     if (readFailed && wrongSearch) return clarify("تأخر عليّ فهم طلبك الآن. أعد إرساله بعد لحظات. لم يتغير شيء.");
     // One model consultation; only a DINAR re-entry that found something replaces the empty reading.
+    // Zero-token gate (owner, 2026-12-30): a restated request can only find what the market's index holds. With
+    // nothing published in the market, or the same empty reading already looked at again in this conversation,
+    // the full model look (about 40k tokens on Dec 29) would be thrown away, so it is not asked.
+    if (legacy.result.kind === "SEARCH" && !wrongSearch && !(await secondLookCanFind(context)))
+      return legacy;
     const second = await executeRuntime(context, { ...options, modelStage: "ONLY" });
+    if (legacy.result.kind === "SEARCH" && (second === NO_MODEL_RESULT || isModelAnswer(second) || isSoftMiss(second))) rememberEmptySecondLook(context);
     if (second !== NO_MODEL_RESULT && !isModelAnswer(second) && !isSoftMiss(second)) return second;
   }
   return legacy;

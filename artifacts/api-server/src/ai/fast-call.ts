@@ -16,6 +16,11 @@ export const writtenStreaming = (env: NodeJS.ProcessEnv = process.env) => !isSpo
 export const FIRST_WORD_MS = 8_000;
 /** In a written turn a second model stands ready, so it is asked sooner: the first usually begins within three seconds. */
 export const WRITTEN_FIRST_WORD_MS = 4_000;
+/**
+ * DeepSeek V4.1 Flash, as primary (owner, 2026-12-30), began its answers in 1.7 to 4.2 s on Dec 29: cut at 4 s, a
+ * normal start would be thrown away and paid for twice. It is given the spoken-turn wait instead.
+ */
+export const writtenFirstWordMs = (model: string) => (/deepseek/iu.test(model) ? FIRST_WORD_MS : WRITTEN_FIRST_WORD_MS);
 /** Words outside the answer tool are thrown away at the end (NO_TOOL_CALL): given this long to turn into a call, no more. */
 export const OUTSIDE_ANSWER_MS = 2_500;
 /** The same for thoughts that never become an answer; some of them come before every answer of a thinking model. */

@@ -1,6 +1,7 @@
 import { connectVaultKeyId } from "./connect/network";
 import { startOpsWatch } from "./lib/ops-watch";
 import { reportPaymentReadiness } from "./lib/sandbox-payments";
+import { applyApprovedChatAllowances } from "./lib/approved-chat-allowances";
 import app from "./app";
 import { remindPendingConfirmations, sendClosureReminders } from "./lib/order-closure";
 import { logger } from "./lib/logger";
@@ -170,6 +171,8 @@ let stopSearchIndexMaintenance: (() => void) | undefined;
 let stopNotificationEmailWorker: (() => void) | undefined;
 // Acceptance only: demo products with every kind of ad, after the ad prices exist (lib/demo-market.ts).
 void reportPaymentReadiness().then(() => ensureDemoMarket());
+// Owner-approved chat allowances (lib/approved-chat-allowances.ts), only with DINAR_APPROVED_CHAT_ALLOWANCES=true.
+void applyApprovedChatAllowances();
 // Acceptance only: trial accounts of an earlier test are closed (lib/trial-accounts.ts).
 void closeTrialAccounts();
 const server = app.listen(port, (err) => {
