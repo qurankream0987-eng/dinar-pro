@@ -24,8 +24,10 @@ type Market = Awaited<ReturnType<typeof marketFor>>;
 type Turn = { tool: string; version: number; result: ToolResult };
 type Input = { conversationId: string; message: string; market: Market; actorId: string };
 
-export const ORDER_STEPS = ["ACCEPT", "DECLINE", "CANCEL", "RECEIVED", "HANDOVER_CODE", "SOLD_WITHOUT_CODE", "NOT_COMPLETED"] as const;
+export const ORDER_STEPS = ["ACCEPT", "DECLINE", "CANCEL", "RECEIVED", "HANDOVER_CODE", "SOLD_WITHOUT_CODE", "NOT_COMPLETED", "SHARE_PHONE", "SHARE_WHATSAPP", "STOP_SHARING", "FARE_PROPOSE", "FARE_ACCEPT"] as const;
 export type OrderStep = (typeof ORDER_STEPS)[number];
+
+const OPEN = ["CREATED", "PAYMENT_PENDING", "PAID", "ACCEPTED", "IN_PROGRESS", "SELLER_MARKED_DELIVERED"] as const;
 
 /** Who may take each step, in which order states (the authority re-checks both). */
 export const STEP_RULES: Record<OrderStep, { role: "SELLER" | "BUYER" | "EITHER"; statuses: readonly string[]; label: string }> = {
@@ -36,6 +38,12 @@ export const STEP_RULES: Record<OrderStep, { role: "SELLER" | "BUYER" | "EITHER"
   HANDOVER_CODE: { role: "SELLER", statuses: ["ACCEPTED", "IN_PROGRESS", "SELLER_MARKED_DELIVERED"], label: "تسجيل البيع برمز التسليم" },
   SOLD_WITHOUT_CODE: { role: "SELLER", statuses: ["ACCEPTED", "IN_PROGRESS", "SELLER_MARKED_DELIVERED"], label: "تسجيل البيع بدون رمز" },
   NOT_COMPLETED: { role: "EITHER", statuses: ["ACCEPTED", "IN_PROGRESS", "SELLER_MARKED_DELIVERED"], label: "الإبلاغ أن الصفقة لم تتم" },
+  // Batch 3: contact details and the courier's fare (the authorities re-check every rule).
+  SHARE_PHONE: { role: "EITHER", statuses: OPEN, label: "مشاركة رقمك" },
+  SHARE_WHATSAPP: { role: "EITHER", statuses: OPEN, label: "مشاركة رقمك وواتساب" },
+  STOP_SHARING: { role: "EITHER", statuses: [...OPEN, "COMPLETED", "CANCELLED", "DISPUTED"], label: "إيقاف مشاركة رقمك" },
+  FARE_PROPOSE: { role: "BUYER", statuses: OPEN, label: "اقتراح أجرة التوصيل" },
+  FARE_ACCEPT: { role: "BUYER", statuses: OPEN, label: "قبول أجرة التوصيل" },
 };
 
 export const STEP_EFFECT: Record<OrderStep, string> = {
@@ -46,6 +54,11 @@ export const STEP_EFFECT: Record<OrderStep, string> = {
   HANDOVER_CODE: "يُسجَّل البيع بالرمز الذي أعطاك إياه المشتري. الرمز الخاطئ يُحسب محاولة من خمس.",
   SOLD_WITHOUT_CODE: "يُسجَّل أنك بعت وسلّمت بدون رمز، وتكتمل الصفقة حين يؤكد المشتري الاستلام. لا يمكن التراجع.",
   NOT_COMPLETED: "يُسجَّل أن الصفقة لم تتم ويصل ذلك للطرف الآخر. لا يمكن التراجع.",
+  SHARE_PHONE: "يظهر رقم هاتف حسابك للطرف الآخر في هذا الطلب وحده. تستطيع إيقافه بكلمة.",
+  SHARE_WHATSAPP: "يظهر رقم هاتف حسابك للطرف الآخر في هذا الطلب، ويستطيع مراسلتك عليه بواتساب. تستطيع إيقافه بكلمة.",
+  STOP_SHARING: "يتوقف ظهور رقمك للطرف الآخر في هذا الطلب.",
+  FARE_PROPOSE: "يصل اقتراح الأجرة للمندوب، ولا تُثبَّت إلا بموافقته. الأجرة تُدفع للمندوب نفسه خارج جاسم.",
+  FARE_ACCEPT: "تُثبَّت أجرة المندوب التي اقترحها لهذا الطلب. الأجرة تُدفع للمندوب نفسه خارج جاسم.",
 };
 
 // ─── Words (normalized: folded letters, ة→ه, no punctuation) ─────────────────
@@ -59,15 +72,23 @@ const PATTERNS: [OrderStep, RegExp][] = [
   ["RECEIVED", new RegExp(`^(?:انا\\s+)?(?:استلمت|وصلني|وصلتني)\\s+(?:طلبي|${ORDER}\\s+(?:تبعي|حقي))${REF}$|^(?:انا\\s+)?وصلني\\s+${ORDER}${REF}$`, "u")],
   ["SOLD_WITHOUT_CODE", new RegExp(`^(?:تم|سجل)\\s+(?:ال)?بيع\\s+(?:بدون|بلا|من\\s+غير)\\s+(?:ال)?(?:رمز|كود)${REF}$`, "u")],
   ["NOT_COMPLETED", new RegExp(`^(?:ال)?(?:صفقه|طلب|بيعه)\\s+(?:ما|لم)\\s+(?:تمت|تتم|تم|اكتملت|تكتمل|صارت)${REF}$|^(?:ما|لم)\\s+(?:تمت|تتم)\\s+(?:ال)?(?:صفقه|عمليه|بيعه)${REF}$`, "u")],
+  ["SHARE_WHATSAPP", new RegExp(`^(?:شارك|ارسل|ابعث|اعط|اعطي)\\s+(?:(?:رقمي|جوالي|هاتفي)\\s+و\\s*)?(?:واتساب|واتسابي|الواتساب)(?:\\s+(?:مع|ل|لل)\\s*(?:ال)?(?:بائع|مشتري|زبون|عميل))?${REF}$`, "u")],
+  ["SHARE_PHONE", new RegExp(`^(?:شارك|ارسل|ابعث|اعط|اعطي)\\s+(?:رقمي|جوالي|هاتفي|رقم\\s+(?:جوالي|هاتفي))(?:\\s+(?:مع|ل|لل)\\s*(?:ال)?(?:بائع|مشتري|زبون|عميل))?${REF}$`, "u")],
+  ["STOP_SHARING", new RegExp(`^(?:اوقف|وقف|الغ|الغي|اخف|اخفي)\\s+(?:مشاركه\\s+)?(?:رقمي|جوالي|هاتفي|رقم\\s+(?:جوالي|هاتفي))(?:\\s+(?:مع|عن)\\s*(?:ال)?(?:بائع|مشتري|زبون|عميل))?${REF}$`, "u")],
+  ["FARE_ACCEPT", new RegExp(`^(?:اقبل|وافق\\s+علي|موافق\\s+علي)\\s+(?:ال)?اجره(?:\\s+(?:ال)?(?:توصيل|مندوب|سائق))?${REF}$`, "u")],
 ];
+const FARE = /^(?:اقترح|اعرض|حط|ضع)\s+(?:ال)?اجره\s+(?:ال)?(?:توصيل|مندوب|سائق)\s+(\d+(?:\.\d{1,3})?)(?:\s+(?:دينار|دنانير|دولار|ريال|درهم))?(?:\s+(?:لل)?(?:طلب\s+)?#?([0-9a-f]{8}))?$/u;
 const HANDOVER = /^(?:(?:رمز|كود)\s+(?:ال)?(?:تسليم|استلام)(?:\s+(?:هو|هي))?|تم\s+(?:ال)?بيع\s+(?:ب)?(?:ال)?(?:رمز|كود)?)\s*(\d{4})(?:\s+(?:لل)?(?:طلب\s+)?#?([0-9a-f]{8}))?$/u;
 
-export function orderStepRequest(text: string): { step: OrderStep; ref?: string; code?: string } | undefined {
+export function orderStepRequest(text: string): { step: OrderStep; ref?: string; code?: string; amount?: string } | undefined {
   const handover = HANDOVER.exec(text);
   if (handover) return { step: "HANDOVER_CODE", code: handover[1], ...(handover[2] ? { ref: handover[2] } : {}) };
+  const fare = FARE.exec(text);
+  if (fare) return { step: "FARE_PROPOSE", amount: fare[1], ...(fare[2] ? { ref: fare[2] } : {}) };
   for (const [step, pattern] of PATTERNS) {
     const match = pattern.exec(text);
-    if (match) return { step, ...(match[1] || match[2] ? { ref: match[1] ?? match[2] } : {}) };
+    const ref = match?.slice(1).find((group) => group && /^[0-9a-f]{8}$/u.test(group));
+    if (match) return { step, ...(ref ? { ref } : {}) };
   }
   return undefined;
 }
@@ -123,7 +144,7 @@ export async function executeOrderControlTurn(input: Input, text: string, env: N
     return notice(`لا يوجد طلب #${request.ref} ينتظر ${rule.label}`, ["تحقق من رقم الطلب في «طلباتي». لم يتغير شيء."], "REFUSED", [{ label: "طلباتي", message: "طلباتي" }]);
   }
   if (found.length > 1) {
-    const verb = { ACCEPT: "اقبل الطلب", DECLINE: "ارفض الطلب", CANCEL: "ألغِ طلبي", RECEIVED: "استلمت طلبي", HANDOVER_CODE: `رمز التسليم ${request.code ?? ""}`.trim(), SOLD_WITHOUT_CODE: "تم البيع بدون رمز", NOT_COMPLETED: "الصفقة ما تمت" }[request.step];
+    const verb = { ACCEPT: "اقبل الطلب", DECLINE: "ارفض الطلب", CANCEL: "ألغِ طلبي", RECEIVED: "استلمت طلبي", HANDOVER_CODE: `رمز التسليم ${request.code ?? ""}`.trim(), SOLD_WITHOUT_CODE: "تم البيع بدون رمز", NOT_COMPLETED: "الصفقة ما تمت", SHARE_PHONE: "شارك رقمي", SHARE_WHATSAPP: "شارك واتسابي", STOP_SHARING: "أوقف مشاركة رقمي", FARE_PROPOSE: `اقترح أجرة التوصيل ${request.amount ?? ""}`.trim(), FARE_ACCEPT: "اقبل الأجرة" }[request.step];
     return notice(`أي طلب تقصد؟ عندك ${found.length} طلبات`, found.slice(0, 5).map((row) => `#${short(row.id)} — ${titleOf(row)}`), "INFO",
       found.slice(0, 5).map((row) => ({ label: `#${short(row.id)} ${titleOf(row)}`.slice(0, 60), message: `${verb} #${short(row.id)}` })));
   }
@@ -139,6 +160,7 @@ export async function executeOrderControlTurn(input: Input, text: string, env: N
         structuredInput: {
           step: { value: request.step, source: "USER_DECLARED" },
           ...(request.code ? { code: { value: request.code, source: "USER_DECLARED" } } : {}),
+          ...(request.amount ? { amount: { value: request.amount, source: "USER_DECLARED" } } : {}),
         },
         missingFields: [],
         requiresConfirmation: true,
@@ -178,4 +200,9 @@ const STEP_DONE: Record<OrderStep, string> = {
   HANDOVER_CODE: "سجّلت البيع برمز التسليم.",
   SOLD_WITHOUT_CODE: "سجّلت البيع بدون رمز. تكتمل الصفقة حين يؤكد المشتري الاستلام.",
   NOT_COMPLETED: "سجّلت أن الصفقة لم تتم، ووصل ذلك للطرف الآخر.",
+  SHARE_PHONE: "صار رقمك ظاهرًا للطرف الآخر في هذا الطلب.",
+  SHARE_WHATSAPP: "صار رقمك وواتساب ظاهرين للطرف الآخر في هذا الطلب.",
+  STOP_SHARING: "أوقفت ظهور رقمك في هذا الطلب.",
+  FARE_PROPOSE: "أرسلت اقتراح الأجرة للمندوب، وتُثبَّت حين يوافق.",
+  FARE_ACCEPT: "ثبّت أجرة المندوب لهذا الطلب.",
 };
