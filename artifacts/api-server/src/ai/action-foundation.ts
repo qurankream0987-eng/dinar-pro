@@ -16,7 +16,7 @@ import {
   CONVERSATION_ACTION_REGISTRY,
   type ConversationActionId,
 } from "@workspace/api-zod/conversation-runtime";
-import { aiResultSets, aiUiBlocks, conversations, db, driverProfiles, markets, messages, offers, orders, paymentIntents, providerConnections, providerCredentials, users } from "@workspace/db";
+import { aiResultSets, aiUiBlocks, conversations, courierFareProposals, db, driverProfiles, markets, messages, offers, orders, paymentIntents, providerConnections, providerCredentials, users } from "@workspace/db";
 import { isMarketAvailable, resolveMarket, type marketFor } from "../lib/markets";
 import {
   assertSellerEmployeeCapabilityTx,
@@ -30,6 +30,8 @@ import { METHOD_LABELS, deliveryOptions, selectDeliveryMethod, type DeliveryMeth
 import { checkoutForActor, orderClosingStepForActor, runOrderAction } from "../routes/marketplace";
 import { STEP_EFFECT, STEP_RULES, type OrderStep } from "./order-control-turn";
 import { afterAcceptance } from "../lib/direct-orders";
+import { setOrderContactConsent } from "../lib/order-contact-consent";
+import { confirmCourierFare, proposeCourierFare } from "../lib/courier-economics";
 import { createTestPaymentIntent, paymentSimulationEnabled } from "../routes/payments";
 import {
   DRIVER_STATUS_LABELS,
@@ -554,14 +556,16 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
       if (rule.role !== "EITHER" && rule.role !== snapshot.orderRole) return rule.role === "SELLER" ? "هذه الخطوة للبائع" : "هذه الخطوة للمشتري";
       if (!rule.statuses.includes(snapshot.resourceStatus)) return "الطلب في حالة لا تسمح بهذه الخطوة الآن";
       if (input.step === "HANDOVER_CODE" && !/^\d{4}$/u.test(String(input.code ?? ""))) return "اكتب رمز التسليم من أربعة أرقام";
+      if (input.step === "FARE_PROPOSE" && !/^\d{1,4}(?:\.\d{1,3})?$/u.test(String(input.amount ?? ""))) return "اكتب الأجرة رقمًا، مثل «اقترح أجرة التوصيل 3»";
       return undefined;
     },
-    reviewLines: (snapshot, input) => [
+    reviewLines: (snapshot, input, market) => [
       `الطلب: «${snapshot.inquiryTitle || "طلب"}»`,
       ...(input.step === "HANDOVER_CODE" ? [`الرمز الذي كتبته: ${String(input.code)}`] : []),
+      ...(input.step === "FARE_PROPOSE" ? [`الأجرة المقترحة: ${String(input.amount)} ${market.currencyCode}`] : []),
       STEP_EFFECT[String(input.step) as OrderStep],
     ],
-    execute: async ({ actorId, market, resourceId, values }) => {
+    execute: async ({ actionId, actorId, market, resourceId, values }) => {
       const orderId = ORDER_KEY.exec(resourceId)?.[1];
       if (!orderId) throw fail(404, "الطلب غير موجود");
       const step = String(values.step) as OrderStep;
@@ -582,6 +586,23 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
         const result = await runOrderAction({ actor, params: { id: orderId, action }, body });
         if (result.expired) throw fail(409, "انتهت مهلة قبول الطلب وأُعيد المخزون");
         return { orderId, status: (result.order as { status?: string } | undefined)?.status ?? "" };
+      }
+      if (step === "SHARE_PHONE" || step === "SHARE_WHATSAPP" || step === "STOP_SHARING") {
+        const grant = step !== "STOP_SHARING";
+        await setOrderContactConsent({ actorId, orderId, marketId: market.id, phone: grant, whatsapp: step === "SHARE_WHATSAPP", confirmed: grant });
+        return { orderId, shared: grant };
+      }
+      if (step === "FARE_PROPOSE")
+        return db.transaction(async (tx) => ({ orderId, fare: await proposeCourierFare({ actorId, orderId, market, amount: String(values.amount), idempotencyKey: `chat-fare-${actionId}` }, tx) }));
+      if (step === "FARE_ACCEPT") {
+        const [proposal] = await db
+          .select({ id: courierFareProposals.id })
+          .from(courierFareProposals)
+          .where(and(eq(courierFareProposals.orderId, orderId), eq(courierFareProposals.status, "PENDING")))
+          .orderBy(desc(courierFareProposals.createdAt))
+          .limit(1);
+        if (!proposal) throw fail(409, "لا توجد أجرة مقترحة من المندوب بانتظار موافقتك");
+        return db.transaction(async (tx) => ({ orderId, fare: await confirmCourierFare({ actorId, orderId, market, proposalId: proposal.id }, tx) }));
       }
       const updated = await orderClosingStepForActor({ actorId, orderId, step, ...(step === "HANDOVER_CODE" ? { code: String(values.code) } : {}) });
       return { orderId, status: updated.status };

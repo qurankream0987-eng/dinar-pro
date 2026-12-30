@@ -86,6 +86,34 @@ test("phrases", () => {
   assert.equal(orderStepRequest("استلمت الطلب"), undefined, "a driver's pickup stays with the driver adapter");
   assert.equal(orderStepRequest("الغ الطلب"), undefined, "a purchase review's «الغ الطلب» stays with the buyer adapter");
   assert.equal(orderStepRequest("استلمت المبلغ"), undefined);
+  assert.deepEqual(orderStepRequest("شارك رقمي مع البائع"), { step: "SHARE_PHONE" });
+  assert.deepEqual(orderStepRequest("شارك رقمي و واتسابي"), { step: "SHARE_WHATSAPP" });
+  assert.deepEqual(orderStepRequest("اوقف مشاركه رقمي"), { step: "STOP_SHARING" });
+  assert.deepEqual(orderStepRequest("اقترح اجره التوصيل 3 دنانير"), { step: "FARE_PROPOSE", amount: "3" });
+  assert.deepEqual(orderStepRequest("اقبل الاجره"), { step: "FARE_ACCEPT" });
+});
+
+test("contact sharing is confirmed first and stops by a word; a fare waits for an assigned courier", async () => {
+  const seller = await account("بائع الرقم");
+  const buyer = await account("مشتري الرقم");
+  const id = await placed(buyer, await listing(seller, "مصباح تحكم"));
+  // The buyer's own recorded consent for this order (what the seller may see follows the order's rules).
+  const contact = async () => ((await req(`/orders/${id}/counterpart-contact`, "GET", undefined, buyer.cookie)).data?.myContactSharing?.phone ? "SHARED" : null);
+  assert.equal(await contact(), null);
+  let turn = await say(buyer.cookie, buyer.conv, "شارك رقمي مع البائع");
+  assert.match(turn.control.title, /مشاركة رقمك/, JSON.stringify(turn.control));
+  assert.equal(await contact(), null, "nothing is shared before the confirmation");
+  turn = await say(buyer.cookie, buyer.conv, "نعم");
+  assert.match(turn.control.title, /تم مشاركة رقمك/, JSON.stringify(turn.control));
+  assert.equal(await contact(), "SHARED", "the buyer's consent is recorded for this order");
+  await say(buyer.cookie, buyer.conv, "أوقف مشاركة رقمي");
+  await say(buyer.cookie, buyer.conv, "نعم");
+  assert.equal(await contact(), null);
+
+  turn = await say(buyer.cookie, buyer.conv, "اقترح أجرة التوصيل 3");
+  assert.match(turn.control.title, /أجرة التوصيل/);
+  turn = await say(buyer.cookie, buyer.conv, "نعم");
+  assert.equal(turn.control.tone, "REFUSED", "no courier is assigned to a pickup order");
 });
 
 test("seller accepts by typing after a confirmation; buyer confirms receipt; seller closes with the code", async () => {
