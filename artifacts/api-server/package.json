@@ -131,6 +131,7 @@
     "test:quick-sell": "env -u AI_INTEGRATIONS_OPENAI_API_KEY -u AI_INTEGRATIONS_OPENAI_BASE_URL -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u GROQ_API_KEY NODE_ENV=development BDINAR_TEST_DATABASE=development node test/run.mjs quick-sell.test",
     "test:listing-edit-model": "env -u AI_INTEGRATIONS_OPENAI_API_KEY -u AI_INTEGRATIONS_OPENAI_BASE_URL -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u GROQ_API_KEY NODE_ENV=development BDINAR_TEST_DATABASE=development node test/run.mjs listing-edit-model.test",
     "test:store-theme-speech": "env -u AI_INTEGRATIONS_OPENAI_API_KEY -u AI_INTEGRATIONS_OPENAI_BASE_URL -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u GROQ_API_KEY NODE_ENV=development BDINAR_TEST_DATABASE=development node test/run.mjs store-theme-speech.test",
+    "test:pdf-read": "env -u AI_INTEGRATIONS_OPENAI_API_KEY -u AI_INTEGRATIONS_OPENAI_BASE_URL -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u GROQ_API_KEY NODE_ENV=development BDINAR_TEST_DATABASE=development node test/run.mjs pdf-read.test",
     "test:chat-full-control": "env -u AI_INTEGRATIONS_OPENAI_API_KEY -u AI_INTEGRATIONS_OPENAI_BASE_URL -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u GROQ_API_KEY NODE_ENV=development BDINAR_TEST_DATABASE=development node test/run.mjs chat-full-control.test",
     "test:chat-full-control-orders": "env -u AI_INTEGRATIONS_OPENAI_API_KEY -u AI_INTEGRATIONS_OPENAI_BASE_URL -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u GROQ_API_KEY NODE_ENV=development BDINAR_TEST_DATABASE=development node test/run.mjs chat-full-control-orders.test"
   },

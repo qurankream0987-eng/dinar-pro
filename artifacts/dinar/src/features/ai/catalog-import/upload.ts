@@ -26,3 +26,24 @@ export async function uploadCatalogPdf(file: File, conversationId: string): Prom
   if (!response.ok) throw new Error(typeof body?.error === "string" ? body.error : "تعذر قراءة الملف الآن.");
   return { id: String(body.id) };
 }
+
+/** «جاسم يقرأ PDF»: the file is read into the conversation; a sale request with it goes to the catalog import. */
+export async function uploadDocumentPdf(file: File, conversationId: string, userText: string): Promise<
+  { mode: "CATALOG" } | { mode: "DOCUMENT"; messages: Array<{ id: string; role: "USER" | "ASSISTANT"; body: string; createdAt: string; blocks: never[] }> }
+> {
+  const problem = catalogPdfProblem(file);
+  if (problem) throw new Error(problem);
+  const response = await fetch(`/api/ai/conversations/${encodeURIComponent(conversationId)}/documents`, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "content-type": "application/pdf",
+      "X-File-Name": encodeURIComponent(file.name.slice(0, 200)),
+      ...(userText ? { "X-User-Text": encodeURIComponent(userText.slice(0, 500)) } : {}),
+    },
+    body: file,
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(typeof body?.error === "string" ? body.error : "تعذر قراءة الملف الآن.");
+  return body.mode === "CATALOG" ? { mode: "CATALOG" } : { mode: "DOCUMENT", messages: Array.isArray(body.messages) ? body.messages : [] };
+}

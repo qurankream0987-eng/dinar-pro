@@ -1,4 +1,5 @@
 import { fastCall } from "./fast-call";
+import { asksAboutDocument, pdfReadEnabled } from "../lib/pdf-read/document";
 import { lastDayReport } from "../lib/ops-watch";
 import { unavailableCapabilityTurn } from "./capability-honesty";
 import { cartDealsEnabled } from "../lib/commerce-mode";
@@ -1630,6 +1631,13 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
   if (!options.noModel && !options.planStep && context.modelToolContinuation) {
     const resumed = await modelFallback();
     if (resumed) return resumed;
+  }
+  // «جاسم يقرأ PDF»: a question about the file just attached, or one that names it («لخّص الملف»,
+  // «كم الإجمالي في الفاتورة»), goes to the model with the file's matching passages, not to search.
+  if (!modelStage && !options.noModel && !options.planStep && context.actorId && !context.imageObjectPaths?.length && context.location === undefined && pdfReadEnabled()
+    && (await asksAboutDocument(context.conversationId, context.actorId, context.message))) {
+    const answered = await modelFallback();
+    if (answered) return answered;
   }
   // Phase 2/3: a short request to work with what is on screen («اعرضها كجدول», «رتبهم من الأغلى»,
   // «خلني أشوف المتوفر بس», «أي شهر الأعلى؟», «خلها أعمدة») is neither a sale nor a purchase. It is

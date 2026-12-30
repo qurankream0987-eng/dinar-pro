@@ -67,6 +67,7 @@ import {
 import { newEmailVerificationCode, sendResendEmail } from "./resend-email";
 import { renderVerificationEmail } from "./resend-notifications";
 import { catalogImportEnabled } from "./catalog-import/flag";
+import { pdfReadEnabled } from "./pdf-read/flag";
 import { commerceMode, directOrdersEnabled } from "./commerce-mode";
 import { birdOnRequestEnabled } from "./ads/jassim-bird";
 import {
@@ -298,6 +299,8 @@ router.get("/auth/me", async (req, res): Promise<void> => {
     phoneVerification: phoneVerificationRequired(),
     // G-13: whether the client may offer PDF catalog upload (DINAR_CATALOG_IMPORT, off by default).
     catalogImport: catalogImportEnabled(),
+    // «جاسم يقرأ PDF»: whether the composer offers PDF files to read and ask about (DINAR_PDF_READ).
+    pdfRead: pdfReadEnabled(),
     // G-16: CONTACT_FIRST (1.0 default) hides order-only entries such as «طلباتي».
     commerceMode: commerceMode(),
     // Whether «شراء» opens an order card paid directly to the seller (DINAR_DIRECT_ORDERS).
