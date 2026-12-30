@@ -13,7 +13,7 @@
 import { currentTurnSignal, TurnCancelledError } from "./turn-cancel";
 import { extractReplyDraft } from "./reply-draft-stream";
 import { keepWrittenAnswer, unfinishedAnswer, type AnswerProgress } from "./unfinished-answer";
-import { CALL_ANSWER_MS, callInstructions, callTool, fastCall, FIRST_WORD_MS, WRITTEN_FIRST_WORD_MS, heardOnly } from "./fast-call";
+import { CALL_ANSWER_MS, callInstructions, callTool, fastCall, FIRST_WORD_MS, writtenFirstWordMs, heardOnly } from "./fast-call";
 import { leanAnswerTool, leanInstructions, leanPrompt } from "./lean-prompt";
 import { SEARCH_WEB_INSTRUCTION, SEARCH_WEB_TOOL } from "./web-research";
 import { compressConversationWindow } from "./context-compressor";
@@ -1050,7 +1050,7 @@ export async function interpretWithModel(
       issuedCalls += 1;
       call = await Promise.race([
         proposeThroughGateway(active, messages, [...(context.modelTools ?? []), answerTool], {
-          ...(inCall || (partnered && !onFallback) ? { firstWordMs: inCall ? FIRST_WORD_MS : WRITTEN_FIRST_WORD_MS } : {}),
+          ...(inCall || (partnered && !onFallback) ? { firstWordMs: inCall ? FIRST_WORD_MS : writtenFirstWordMs(attemptModel.model) } : {}),
           signal: controller.signal,
           progress,
           reasoningEffort: context.reasoningEffort,

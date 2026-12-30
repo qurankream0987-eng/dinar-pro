@@ -504,6 +504,8 @@ async function prepareCartChange(input: { listingId: string; quantity?: number }
 
 async function prepareInquiryMessage(input: { target: string; body: string }, context: ToolContext): Promise<ToolResult> {
   if (!context.actorId) throw new ModelCapabilityRejected("لا يمكن إعداد رسالة دون حساب.", "TOOL_NOT_ALLOWED");
+  // 12-29 production: the model named the listing by its bare id three times in one turn and was refused each time.
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(input.target)) input = { ...input, target: `listing:${input.target}` };
   if (!/^(?:listing|inquiry):.+/u.test(input.target))
     throw new ModelCapabilityRejected("وجهة الاستفسار غير صالحة.", "INVALID_ARGUMENTS");
   const review = await createPendingAction({

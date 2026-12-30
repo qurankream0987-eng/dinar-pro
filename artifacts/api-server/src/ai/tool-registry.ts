@@ -3,6 +3,7 @@ import type { UniversalCardsPayload } from "@workspace/api-zod/connect";
 import { complementListings, complementNote } from "../lib/complements";
 import { recordAdInterest } from "../lib/ad-interests";
 import { and, desc, eq, sql } from "drizzle-orm";
+import { cartAvailable, commerceMode } from "../lib/commerce-mode";
 import { z } from "zod";
 import type { DinarCapabilityCatalog } from "./dinar-capabilities";
 import { randomUUID } from "node:crypto";
@@ -1338,7 +1339,31 @@ export function modelToolDefinitions(
   return [
     ...readOnly,
     ...modelCapabilityToolDefinitions(roles ?? (context ? ["BUYER"] : ["BUYER", "SELLER"])),
-  ].filter((definition) => definition.name !== CONNECT_WORKFLOW_TOOL || connectWorkflowCardEnabled());
+  ]
+    .filter((definition) => definition.name !== CONNECT_WORKFLOW_TOOL || connectWorkflowCardEnabled())
+    // 12-29 production: «اشتري» led the model to the dormant checkout review, refused every time after a
+    // paid round. A tool this release can never run is not offered; execution still refuses it.
+    .filter((definition) => !CHECKOUT_ONLY_TOOLS.has(definition.name) || commerceMode() === "CHECKOUT")
+    .filter((definition) => !CART_TOOLS.has(definition.name) || cartAvailable());
+}
+const CHECKOUT_ONLY_TOOLS = new Set(["reviewCheckout"]);
+const CART_TOOLS = new Set(["prepareCartChange", "readCart"]);
+
+/** A model that writes no set, or something that is no set, means the latest result set holding that listing. */
+async function resourceArguments(raw: string, context: ToolContext): Promise<string> {
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw || "{}"); } catch { return raw; }
+  const args = z.object({ resultSetId: z.unknown(), resourceId: z.unknown() }).partial().safeParse(parsed);
+  if (!args.success || typeof args.data.resourceId !== "string" || z.string().uuid().safeParse(args.data.resultSetId).success) return raw;
+  const resourceId = args.data.resourceId.replace(/^listing:/u, "");
+  const sets = await db
+    .select({ id: aiResultSets.id, resourceIds: aiResultSets.resourceIds, expiresAt: aiResultSets.expiresAt })
+    .from(aiResultSets)
+    .where(and(eq(aiResultSets.conversationId, context.conversationId), eq(aiResultSets.marketId, context.market.id)))
+    .orderBy(desc(aiResultSets.createdAt))
+    .limit(12);
+  const holding = sets.find((set) => (!set.expiresAt || set.expiresAt.getTime() > Date.now()) && Array.isArray(set.resourceIds) && (set.resourceIds as unknown[]).includes(resourceId));
+  return holding ? JSON.stringify({ resultSetId: holding.id, resourceId }) : raw;
 }
 
 /** A model that leaves the set out, or writes something that is no set, means the latest results of this conversation. */
@@ -1391,6 +1416,7 @@ export async function executeModelTool(
     );
   }
   if (name === "compareListings") rawArguments = await comparisonArguments(rawArguments, context);
+  if (name === "getResource") rawArguments = await resourceArguments(rawArguments, context);
   // C02: model arguments may narrow a search, never erase the user's explicit price bounds.
   if (name === "searchListings" && context.userMessage) {
     const priceFilters = parseStructuredSearch(context.userMessage)?.filters.filter((filter) => filter.field === "price") ?? [];

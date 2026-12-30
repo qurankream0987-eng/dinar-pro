@@ -334,6 +334,8 @@ async function recentSets(conversationId: string, marketId: string) {
 }
 
 const live = (set: { expiresAt: Date | null }) => !set.expiresAt || set.expiresAt.getTime() > Date.now();
+/** Tools that only read a result set this conversation already has. */
+const RESULT_SET_TOOLS = new Set(["compareListings", "getResource"]);
 
 const CONDITIONAL_TASK_LANGUAGE =
   /(?:^|\s|و|ف)(?:if|when|once|unless|اذا|إذا|لو|لما|متى|عندما|حالما|بمجرد|في\s+حال)(?=\s|$)/iu;
@@ -2502,7 +2504,7 @@ export async function executeModelFallback(
         : [];
     // DINAR_LEAN_GREETING: «مرحبا» and «شكرا» need no tool list and no memory; both are paid input.
     const bareGreeting = process.env.DINAR_LEAN_GREETING === "on" && isGreetingOrThanks(input.message);
-    const availableTools =
+    let availableTools =
       // Structural injection defence: a turn that carries web page text offers the model no tools,
       // so nothing written in a page can lead to a read, a cart change or any other action.
       !bareGreeting && !premiumTrialSelected && !input.sellerEmployeeMode && input.currentMessageId && !webPage
@@ -2512,6 +2514,13 @@ export async function executeModelFallback(
             modelToolDefinitions(toolContext, toolRoles).filter((tool) => isSafeReadOnlyTool(tool.name))
           : [...relevantTools(modelToolDefinitions(toolContext, toolRoles), input.message, context.history), ...(webSearchEnabled() && input.actorId ? [SEARCH_WEB_TOOL] : []), ...(placesEnabled(input.market.id) && asksForPlace(input.message) ? [FIND_PLACES_TOOL] : [])]
         : [];
+    // 12-29 production: a comparison or an opened result asked for in a conversation that has no results
+    // yet was refused every time, after a paid round. Without a live result set neither is offered.
+    let withheldResultTools: typeof availableTools = [];
+    if (availableTools.some((tool) => RESULT_SET_TOOLS.has(tool.name)) && !(await recentSets(input.conversationId, input.market.id)).some(live)) {
+      withheldResultTools = availableTools.filter((tool) => RESULT_SET_TOOLS.has(tool.name));
+      availableTools = availableTools.filter((tool) => !RESULT_SET_TOOLS.has(tool.name));
+    }
     if (agentLoop)
       logger.info({ event: "dinar_ai_agent_loop", conversationId: input.conversationId, tools: availableTools.map((tool) => tool.name) }, "read-only agent loop active");
     const loopContext: ModelContext = {
@@ -2553,7 +2562,8 @@ export async function executeModelFallback(
           input.onAdviceResults?.(read.result);
           // What was found is in front of the model. Offered the same search, it asked for it twice more and the advice
           // came late or not at all; the other reads, a comparison among them, stay.
-          loopContext.modelTools = availableTools.filter((tool) => tool.name !== "searchListings");
+          loopContext.modelTools = [...availableTools, ...withheldResultTools].filter((tool) => tool.name !== "searchListings");
+          withheldResultTools = [];
           loopContext.maxReplyChars = MAX_ADVICE_CHARS;
           break;
         }
@@ -2653,7 +2663,12 @@ export async function executeModelFallback(
       } catch (error) {
         toolFailureRecorded = true;
         const code = error instanceof ToolRejectedError ? error.code : "READ_FAILED";
-        if (error instanceof ToolRejectedError) lastRejectedReadCode = error.code;
+        if (error instanceof ToolRejectedError) {
+          lastRejectedReadCode = error.code;
+          // 12-29 production: a refused tool was asked again with other words in the same turn (three
+          // refusals, 28 s). A refusal is about this conversation's state, so the turn stops offering it.
+          if (loopContext.modelTools?.length) loopContext.modelTools = loopContext.modelTools.filter((tool) => tool.name !== request.name);
+        }
         toolFeedback.push({
           tool: request.name,
           status: error instanceof ToolRejectedError ? "REJECTED" : "FAILED",
@@ -2697,6 +2712,11 @@ export async function executeModelFallback(
         });
         if (result.kind === "SURFACE" && result.surface === "COMPARISON")
           lastComparisonResult = result;
+        // A search in this turn made results: comparing or opening one of them is possible from now on.
+        if (result.kind === "SEARCH" && withheldResultTools.length && loopContext.modelTools?.length) {
+          loopContext.modelTools = [...loopContext.modelTools, ...withheldResultTools];
+          withheldResultTools = [];
+        }
         if (result.kind === "SEARCH") {
           lastSearchResult = result;
           lastResourceResult = undefined;
