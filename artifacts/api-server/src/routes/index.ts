@@ -39,6 +39,7 @@ import merchantPolicies from "./merchant-policies";
 import securityIncidents from "./security-incidents";
 import whop from "./whop";
 import catalogImports from "./catalog-imports";
+import aiDocuments from "./ai-documents";
 import contactFirst from "./contact-first";
 import directOrders from "./direct-orders";
 import salesAgent from "./sales-agent";
@@ -74,6 +75,8 @@ router.use(profileAvatar);
 router.use(listingPhotos);
 // PDF-to-Product-Catalog: owner-only review of a merchant PDF; approved items become DRAFT offers.
 router.use(catalogImports);
+// «جاسم يقرأ PDF»: a PDF read into the user's own conversation (DINAR_PDF_READ, off by default).
+router.use(aiDocuments);
 router.use(visualSearch);
 router.use(dealThread);
 router.use(chatVideo);

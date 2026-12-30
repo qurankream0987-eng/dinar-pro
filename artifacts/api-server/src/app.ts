@@ -1,4 +1,5 @@
 import { liveConnectOrigins } from "./lib/live-call";
+import { pdfReadEnabled } from "./lib/pdf-read/flag";
 import { noteOpsSignal } from "./lib/ops-watch";
 import { additionalAppOrigins } from "./lib/deployment-configuration";
 import { catalogImportEnabled } from "./lib/catalog-import/flag";
@@ -245,7 +246,9 @@ app.use((req, res, next) => {
     const catalogPdfUpload =
       req.method === "POST" &&
       contentType === "application/pdf" &&
-      ((catalogImportEnabled() && req.path === "/api/catalog-imports") || req.path === "/api/catalog/documents");
+      ((catalogImportEnabled() && req.path === "/api/catalog-imports") || req.path === "/api/catalog/documents" ||
+        // «جاسم يقرأ PDF»: a PDF read into the user's own conversation (DINAR_PDF_READ).
+        (pdfReadEnabled() && /^\/api\/ai\/conversations\/[^/]+\/documents$/u.test(req.path)));
     // The file itself, on its way to its signed storage URL (lib/upload-relay.ts bounds it).
     const relayedUpload = req.method === "PUT" && req.path === UPLOAD_RELAY_PATH && UPLOAD_RELAY_TYPES.has(contentType ?? "");
     // RFC 8058 unsubscribe POSTs carry a signed token in the URL. The signature is

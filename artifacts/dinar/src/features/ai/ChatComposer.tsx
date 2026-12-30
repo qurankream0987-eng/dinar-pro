@@ -52,6 +52,7 @@ export const ChatComposer = memo(function ChatComposer({
   reasoningEffort,
   onReasoningEffortChange,
   allowCatalogPdf = false,
+  pdfRead = false,
   onCall,
   onEndCall,
   muted = false,
@@ -71,6 +72,8 @@ export const ChatComposer = memo(function ChatComposer({
   onMute?: (muted: boolean) => void;
   /** G-13: PDF catalog import is offered only when the server reports it on (DINAR_CATALOG_IMPORT). */
   allowCatalogPdf?: boolean;
+  /** «جاسم يقرأ PDF»: any PDF can be attached to read and ask about (DINAR_PDF_READ). */
+  pdfRead?: boolean;
   draft: string;
   onDraftChange: (value: string) => void;
   onSubmit: () => void;
@@ -334,12 +337,12 @@ export const ChatComposer = memo(function ChatComposer({
     }
     // PDF-to-Product-Catalog: one PDF per message, read into products the merchant reviews.
     const pdfs = selected.filter(isCatalogPdf);
-    if (pdfs.length && !allowCatalogPdf) { setHint("استيراد المنتجات من ملف PDF غير متاح حاليًا. أرسل صور المنتج أو اكتب تفاصيله."); return; }
+    if (pdfs.length && !allowCatalogPdf && !pdfRead) { setHint("استيراد المنتجات من ملف PDF غير متاح حاليًا. أرسل صور المنتج أو اكتب تفاصيله."); return; }
     if (pdfs.length) {
       if (pdfs.length > 1 || selected.length > 1) { setHint("أرسل ملف PDF واحدًا في كل رسالة، من دون صور."); return; }
       const problem = catalogPdfProblem(pdfs[0]!);
       if (problem) { setHint(problem); return; }
-      setHint("سأقرأ المنتجات من الملف وأعرضها لتراجعها. لن يُحفظ شيء قبل موافقتك.");
+      setHint(pdfRead ? "سأقرأ الملف. اكتب سؤالك عنه إن أردت، أو أرسله كما هو." : "سأقرأ المنتجات من الملف وأعرضها لتراجعها. لن يُحفظ شيء قبل موافقتك.");
       onPhotosChange([pdfs[0]!]);
       return;
     }
@@ -469,7 +472,7 @@ export const ChatComposer = memo(function ChatComposer({
       <input
         ref={fileInput}
         type="file"
-        accept={`image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime${allowCatalogPdf ? ",application/pdf" : ""}`}
+        accept={`image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime${allowCatalogPdf || pdfRead ? ",application/pdf" : ""}`}
         multiple
         tabIndex={-1}
         aria-hidden="true"

@@ -34,7 +34,7 @@ import type {
 import { ChatComposer, type ReasoningEffort } from "@/features/ai/ChatComposer";
 import { publishCardSync, useCardSync } from "@/features/ai/card-sync";
 import { isChatVideoFile, uploadChatVideo, uploadListingPhoto, uploadVisualSearchPhoto } from "@/features/listing-photo-upload";
-import { isCatalogPdf, uploadCatalogPdf } from "@/features/ai/catalog-import/upload";
+import { isCatalogPdf, uploadCatalogPdf, uploadDocumentPdf } from "@/features/ai/catalog-import/upload";
 import { DEFAULT_PHOTO_SEARCH_MESSAGE, NEUTRAL_PHOTO_MESSAGE, NEUTRAL_PHOTOS_MESSAGE, isSearchPhoto, markSearchPhoto, saleRequested } from "@/features/ai/visual-search-photo";
 import { CardContinuityProvider, migrateCardContinuityScope } from "@/features/ai/surface/card-continuity";
 import {
@@ -378,6 +378,8 @@ export default function AiPage() {
 
   // G-13: whether the server offers PDF catalog import (off by default in 1.0).
   const [catalogImportOn, setCatalogImportOn] = useState(false);
+  // «جاسم يقرأ PDF» (DINAR_PDF_READ): any PDF is read and can be asked about.
+  const [pdfReadOn, setPdfReadOn] = useState(false);
   const [liveOffered, setLiveOffered] = useState(false);
   const [calling, setCalling] = useState(false);
   const [callMuted, setCallMuted] = useState(false);
@@ -397,7 +399,11 @@ export default function AiPage() {
     let alive = true;
     fetch("/api/auth/me", { credentials: "include" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((data: { catalogImport?: boolean } | null) => alive && setCatalogImportOn(data?.catalogImport === true))
+      .then((data: { catalogImport?: boolean; pdfRead?: boolean } | null) => {
+        if (!alive) return;
+        setCatalogImportOn(data?.catalogImport === true);
+        setPdfReadOn(data?.pdfRead === true);
+      })
       .catch(() => undefined);
     return () => { alive = false; };
   }, []);
@@ -1869,6 +1875,50 @@ export default function AiPage() {
     }
   };
 
+  /**
+   * «جاسم يقرأ PDF»: the server reads the file (no model) into this conversation; a question typed
+   * with it is then sent as an ordinary turn, which carries the file's matching passages.
+   */
+  const submitDocumentPdf = async (file: File, question: string) => {
+    if (streaming || createConversation.isPending || sending.current) return;
+    sending.current = true;
+    setError("");
+    setPdfUploading(file.name);
+    let conversationId = activeId;
+    let written: AiMessage[] | undefined;
+    try {
+      if (!conversationId) {
+        const conversation = await createConversation.mutateAsync();
+        conversationId = conversation.id;
+        setActiveId(conversation.id);
+      }
+      const result = await uploadDocumentPdf(file, conversationId, question);
+      setSelectedPhotos([]);
+      if (result.mode === "CATALOG") {
+        setDraft("");
+        initializedId.current = undefined;
+        setLocalMessages(null);
+        refreshConversationData(conversationId);
+        return;
+      }
+      written = result.messages;
+    } catch (cause) {
+      setError(friendlyError(cause, "تعذر قراءة الملف الآن."));
+      return;
+    } finally {
+      sending.current = false;
+      setPdfUploading("");
+    }
+    if (question && conversationId) {
+      await sendMessage(conversationId, question, [...messages, ...(written ?? [])], undefined, []);
+      return;
+    }
+    setDraft("");
+    initializedId.current = undefined;
+    setLocalMessages(null);
+    if (conversationId) refreshConversationData(conversationId);
+  };
+
   const submit = async () => {
     // «نعم» to the one price a card is asking about pays it there; it is not a chat message.
     if (activeId && !selectedPhotos.length && answerPayment(draft)) {
@@ -1877,7 +1927,7 @@ export default function AiPage() {
     }
     const pdf = selectedPhotos.find(isCatalogPdf);
     if (pdf) {
-      await submitCatalogPdf(pdf);
+      await (pdfReadOn ? submitDocumentPdf(pdf, draft.trim()) : submitCatalogPdf(pdf));
       return;
     }
     // One brain: an attached picture is not assumed to be a product for sale. It is a listing photo
@@ -2701,6 +2751,7 @@ export default function AiPage() {
   const chatComposer = (
     <ChatComposer
       allowCatalogPdf={catalogImportOn}
+      pdfRead={pdfReadOn}
       calling={calling}
       signedIn={Boolean(user)}
       onCall={!accountLoading && liveOffered && !calling ? startLive : undefined}
@@ -2729,7 +2780,7 @@ export default function AiPage() {
       {calling && user && <Suspense fallback={null}><LiveCall chat={liveChat} small={Boolean(cardsInReply)} muted={callMuted} searching={stage === "searching"} searchingWeb={stage === "searchingWeb"} onClose={endLive} /></Suspense>}
       {pdfUploading && (
         <p className="mx-4 mb-2 rounded-lg bg-muted px-3 py-2 text-sm md:mx-10" role="status" aria-live="polite" data-testid="status-pdf-uploading">
-          استلمتُ «{pdfUploading}» وأقرأ منتجاته الآن… لن يُحفظ شيء قبل موافقتك.
+          {pdfReadOn ? <>استلمتُ «{pdfUploading}» وأقرؤه الآن…</> : <>استلمتُ «{pdfUploading}» وأقرأ منتجاته الآن… لن يُحفظ شيء قبل موافقتك.</>}
         </p>
       )}
       {error && (
