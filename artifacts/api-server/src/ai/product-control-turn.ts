@@ -38,6 +38,7 @@ import { executeRegisteredTool, type ToolResult } from "./tool-registry";
 import { executePrivacyTurn } from "./privacy-turn";
 import { executeSettingsControlTurn } from "./settings-control-turn";
 import { decideOrderStep, executeOrderControlTurn } from "./order-control-turn";
+import { executeConnectStatusTurn } from "./connect-status-turn";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
 type Turn = { tool: string; version: number; result: ToolResult };
@@ -438,6 +439,8 @@ export async function executeProductControlTurn(input: Input): Promise<Turn | nu
   // Order steps by typing: accept, decline, cancel, received, handover code (DINAR_CHAT_FULL_CONTROL).
   const orderStep = await executeOrderControlTurn(actor, text);
   if (orderStep) return orderStep;
+  const connectStatus = await executeConnectStatusTurn(actor, text);
+  if (connectStatus) return connectStatus;
 
   // Notifications, smart ads, voice, public city/area and this conversation (DINAR_CHAT_FULL_CONTROL).
   const settings = await executeSettingsControlTurn({ conversationId: input.conversationId, message: input.message, actorId: input.actorId }, text);
