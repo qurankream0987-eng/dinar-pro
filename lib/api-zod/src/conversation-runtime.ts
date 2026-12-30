@@ -1506,6 +1506,19 @@ export const PRODUCT_CAPABILITY_CATALOG = [
     availability: "AVAILABLE", modelDiscoverable: false,
   },
   {
+    id: "ORDER_STEPS", intents: ["accept, decline or cancel an order", "I received my order", "enter the handover code", "share my number on an order", "propose or accept the courier fare"], input: [],
+    actor: "ORDER_PARTICIPANT", resourceScope: "one of the actor's own orders", marketScope: "RESOURCE_MARKET", access: "WRITE", confirmation: "REQUIRED",
+    executor: "order-control-turn → action-foundation:ORDER_STEP", surface: "PRODUCT_CONTROL_SURFACE",
+    idempotency: "pending action executes once after the party's «نعم»", errors: ["NOT_FOUND", "STATE_CHANGED", "ROLE_FORBIDDEN"],
+    availability: "AVAILABLE", modelDiscoverable: false,
+  },
+  {
+    id: "CONNECT_STATUS", intents: ["status of my Jassim Connect store link", "why my connected store products do not show", "diagnose my store connection"], input: [],
+    actor: "AUTHENTICATED", resourceScope: "own Connect businesses (read)", marketScope: "ACTIVE_MARKET", access: "READ", confirmation: "NONE",
+    executor: "connect-status-turn → connect/partners + connect/diagnostics", surface: "PRODUCT_CONTROL_SURFACE",
+    idempotency: "read only", errors: [], availability: "AVAILABLE", modelDiscoverable: true,
+  },
+  {
     id: "MARKETPLACE_INQUIRY", intents: ["ask the seller a question", "what did the seller reply"], input: [],
     actor: "AUTHENTICATED", resourceScope: "one buyer–seller relationship", marketScope: "ACTIVE_MARKET", access: "WRITE",
     confirmation: "REQUIRED", executor: "action-foundation:SEND_INQUIRY_MESSAGE", surface: "INQUIRY_SURFACE",
@@ -1530,6 +1543,9 @@ export function capabilityUtterance(
   switch (id) {
     case "ENABLE_PUSH":
       return "فعّل الإشعارات";
+    case "CONNECT_STATUS":
+      return "شخّص ربط متجري";
+    case "ORDER_STEPS":
     case "SMART_ADS":
     case "MANAGE_CONVERSATION":
       // Direction (on/off, new/delete) is the user's own words; the model's restatement carries it.

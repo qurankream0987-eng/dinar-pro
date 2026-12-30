@@ -147,6 +147,17 @@ test("conversation: rename, new, delete asks in the page dialog", async () => {
   assert.equal((await db.select({ id: conversations.id }).from(conversations).where(eq(conversations.id, a.conv))).length, 1, "nothing is deleted from a sentence");
 });
 
+test("Connect status and diagnosis answer in the chat; order status stays with its adapter", async () => {
+  const a = await account("تحكم كونكت");
+  const status = await say(a.cookie, a.conv, "حالة ربط متجري");
+  assert.equal(status.control?.view, "CONTROL_NOTICE", status.body);
+  assert.match(status.control.title, /لا يوجد نشاط مربوط/);
+  const diagnose = await say(a.cookie, a.conv, "جاسم شخّص ربط متجري");
+  assert.match(diagnose.control.title, /لا يوجد نشاط مربوط/);
+  const order = await say(a.cookie, a.conv, "حالة طلبي");
+  assert.doesNotMatch(order.control?.title ?? "", /كونكت|Connect/);
+});
+
 test("flag off: nothing is claimed", async () => {
   const a = await account("تحكم مطفأ");
   const off = await executeSettingsControlTurn({ conversationId: a.conv, message: "أوقف إشعارات الطلبات", actorId: a.id }, normalizeControlText("أوقف إشعارات الطلبات"), { DINAR_CHAT_FULL_CONTROL: "false" });
