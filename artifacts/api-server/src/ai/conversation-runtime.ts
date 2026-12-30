@@ -55,6 +55,7 @@ import { SearchFilterInput, SearchSortInput } from "./search-state";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { aiResultSets, aiUiBlocks, db, messages, offers , users } from "@workspace/db";
+import { learnedRewrite, rememberRewrite, spellingCorrection } from "./zero-token-search";
 import { isMarketAvailable, type marketFor } from "../lib/markets";
 import { publishedListingCities, searchMarketplaceListings } from "../lib/marketplace-listings";
 import {
@@ -1327,6 +1328,21 @@ async function secondLookCanFind(context: RuntimeContext): Promise<boolean> {
   }
 }
 
+/** The learned rewrite, else the spelling fix, run as typed text with no model; null when neither finds listings. */
+async function zeroTokenLook(context: RuntimeContext, options: RuntimeOptions): Promise<RuntimeTurn | null> {
+  try {
+    const learnedText = learnedRewrite(context.market.id, context.message);
+    const rewrite = learnedText ?? (await spellingCorrection(context.market.id, context.message));
+    if (!rewrite) return null;
+    const turn = await executeAiConversationTurn({ ...context, message: rewrite }, { ...options, planStep: true, noModel: true, commandReader: undefined });
+    const found = turn.result.kind === "SEARCH" && turn.result.listings.length > 0;
+    logger.info({ event: "zero_token_search", source: learnedText ? "LEARNED" : "SPELLING", found }, "search answered without the model");
+    return found ? turn : null;
+  } catch {
+    return null;
+  }
+}
+
 function isSoftMiss(turn: RuntimeTurn): boolean {
   if (turn.result.kind === "SEARCH") return turn.result.listings.length === 0;
   return turn.tool === "openSurface" && turn.result.kind === "SURFACE" && turn.result.surface === "CLARIFY" && !turn.result.policyReview;
@@ -1419,8 +1435,15 @@ async function executeWithRoutingMode(context: RuntimeContext, options: RuntimeO
     // the full model look (about 40k tokens on Dec 29) would be thrown away, so it is not asked.
     if (legacy.result.kind === "SEARCH" && !wrongSearch && !(await secondLookCanFind(context)))
       return legacy;
+    // zero-token-search.ts: a rewrite learned earlier, or a spelling fix from the market's own index, first.
+    if (legacy.result.kind === "SEARCH" && !wrongSearch) {
+      const local = await zeroTokenLook(context, options);
+      if (local) return local;
+    }
     const second = await executeRuntime(context, { ...options, modelStage: "ONLY" });
     if (legacy.result.kind === "SEARCH" && (second === NO_MODEL_RESULT || isModelAnswer(second) || isSoftMiss(second))) rememberEmptySecondLook(context);
+    else if (legacy.result.kind === "SEARCH" && second !== NO_MODEL_RESULT && second.result.kind === "SEARCH" && second.result.modelRouted?.canonicalRequest)
+      rememberRewrite(context.market.id, context.message, second.result.modelRouted.canonicalRequest);
     if (second !== NO_MODEL_RESULT && !isModelAnswer(second) && !isSoftMiss(second)) return second;
   }
   return legacy;
