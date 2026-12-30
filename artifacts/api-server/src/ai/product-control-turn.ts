@@ -36,6 +36,7 @@ import { shareBusinessPickupPoint, shareLocationWithAssignedDriver } from "./del
 import { draftPublicBusinessLocation } from "./inquiry-turn";
 import { executeRegisteredTool, type ToolResult } from "./tool-registry";
 import { executePrivacyTurn } from "./privacy-turn";
+import { executeSettingsControlTurn } from "./settings-control-turn";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
 type Turn = { tool: string; version: number; result: ToolResult };
@@ -429,6 +430,10 @@ export async function executeProductControlTurn(input: Input): Promise<Turn | nu
   const actor = { ...input, actorId: input.actorId };
 
   if (CONFIRM.test(text) || CANCEL.test(text)) return decide(actor, CONFIRM.test(text) ? "CONFIRM" : "CANCEL");
+
+  // Notifications, smart ads, voice, public city/area and this conversation (DINAR_CHAT_FULL_CONTROL).
+  const settings = await executeSettingsControlTurn({ conversationId: input.conversationId, message: input.message, actorId: input.actorId }, text);
+  if (settings) return settings;
 
   const location = locationRecipientRequest(input.message);
   if (location) return locationTurn(actor, location);
