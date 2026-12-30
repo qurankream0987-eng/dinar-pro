@@ -27,7 +27,9 @@ import {
 import { buildListingUpdateBody, parseListingPriceMinor, updateOwnedListing } from "../lib/listing-management";
 import { addMarketplaceCartItem } from "../lib/marketplace-cart";
 import { METHOD_LABELS, deliveryOptions, selectDeliveryMethod, type DeliveryMethod } from "../lib/delivery";
-import { checkoutForActor } from "../routes/marketplace";
+import { checkoutForActor, orderClosingStepForActor, runOrderAction } from "../routes/marketplace";
+import { STEP_EFFECT, STEP_RULES, type OrderStep } from "./order-control-turn";
+import { afterAcceptance } from "../lib/direct-orders";
 import { createTestPaymentIntent, paymentSimulationEnabled } from "../routes/payments";
 import {
   DRIVER_STATUS_LABELS,
@@ -345,6 +347,8 @@ type ServerSnapshot = {
   /** NEXT G2: the actor's role and the listing title in an inquiry thread. */
   inquiryRole?: "BUYER" | "SELLER";
   inquiryTitle?: string;
+  /** Batch 2 of full chat control: the actor's role in the order an ORDER_STEP targets. */
+  orderRole?: "BUYER" | "SELLER";
 };
 
 type ActionDefinition = {
@@ -459,6 +463,28 @@ async function readOwnProfile(actorId: string, key: string, tx: any = db): Promi
   };
 }
 
+const ORDER_KEY = /^order:([0-9a-f-]{36})$/;
+async function readOrderForStep(actorId: string, key: string, tx: any = db): Promise<ServerSnapshot | undefined> {
+  const match = ORDER_KEY.exec(key);
+  if (!match) return undefined;
+  const [order] = await tx.select().from(orders).where(eq(orders.id, match[1]!));
+  if (!order || (order.buyerId !== actorId && order.sellerId !== actorId)) return undefined;
+  const [actor] = await tx.select({ status: users.status }).from(users).where(eq(users.id, actorId));
+  if (!actor) return undefined;
+  return {
+    actorStatus: actor.status,
+    actorMarketId: order.marketId,
+    resourceMarketId: order.marketId,
+    resourceStatus: order.status,
+    ownerId: actorId,
+    unitPriceMinor: null,
+    available: null,
+    version: `${order.status}:${order.updatedAt.toISOString()}`,
+    orderRole: order.sellerId === actorId ? "SELLER" : "BUYER",
+    inquiryTitle: String(order.data?.listingTitle ?? ""),
+  };
+}
+
 /** Only these names can ever be reviewed or executed; each delegates to an existing authority. */
 export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
   /**
@@ -515,6 +541,50 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
         .returning({ displayName: users.displayName });
       if (!row) throw fail(404, "الحساب غير موجود");
       return { displayName: row.displayName };
+    },
+  },
+  /** Batch 2 of full chat control: one party's order step, run by the order card's own authority. */
+  ORDER_STEP: {
+    required: ["targetResource", "step"],
+    requiresConfirmation: true,
+    read: readOrderForStep,
+    allowed: (snapshot, _actorId, input) => {
+      const rule = STEP_RULES[String(input.step) as OrderStep];
+      if (!rule) return "خطوة غير معروفة";
+      if (rule.role !== "EITHER" && rule.role !== snapshot.orderRole) return rule.role === "SELLER" ? "هذه الخطوة للبائع" : "هذه الخطوة للمشتري";
+      if (!rule.statuses.includes(snapshot.resourceStatus)) return "الطلب في حالة لا تسمح بهذه الخطوة الآن";
+      if (input.step === "HANDOVER_CODE" && !/^\d{4}$/u.test(String(input.code ?? ""))) return "اكتب رمز التسليم من أربعة أرقام";
+      return undefined;
+    },
+    reviewLines: (snapshot, input) => [
+      `الطلب: «${snapshot.inquiryTitle || "طلب"}»`,
+      ...(input.step === "HANDOVER_CODE" ? [`الرمز الذي كتبته: ${String(input.code)}`] : []),
+      STEP_EFFECT[String(input.step) as OrderStep],
+    ],
+    execute: async ({ actorId, market, resourceId, values }) => {
+      const orderId = ORDER_KEY.exec(resourceId)?.[1];
+      if (!orderId) throw fail(404, "الطلب غير موجود");
+      const step = String(values.step) as OrderStep;
+      const actor = { id: actorId };
+      if (step === "ACCEPT") {
+        // A direct order (0130) is accepted through its own steps: payment agreement and delivery.
+        const [row] = await db.select({ data: orders.data }).from(orders).where(eq(orders.id, orderId));
+        const direct = row?.data?.direct as { method?: string } | undefined;
+        if (direct?.method === "CLIQ") throw fail(409, "هذا الطلب يُدفع عبر كليك؛ اقبله من بطاقة الطلب لتكتب اسم حساب كليك");
+        const result = await runOrderAction({ actor, params: { id: orderId, action: "accept" }, body: {} });
+        if (result.expired) throw fail(409, "انتهت مهلة قبول الطلب وأُعيد المخزون");
+        if (direct) await afterAcceptance({ actorId, orderId, market });
+        return { orderId, status: "ACCEPTED" };
+      }
+      if (step === "DECLINE" || step === "CANCEL" || step === "RECEIVED") {
+        const action = step === "RECEIVED" ? "confirm" : "cancel";
+        const body = step === "RECEIVED" ? { received: true } : { reason: step === "DECLINE" ? "رفض البائع الطلب من المحادثة" : "ألغى المشتري الطلب من المحادثة" };
+        const result = await runOrderAction({ actor, params: { id: orderId, action }, body });
+        if (result.expired) throw fail(409, "انتهت مهلة قبول الطلب وأُعيد المخزون");
+        return { orderId, status: (result.order as { status?: string } | undefined)?.status ?? "" };
+      }
+      const updated = await orderClosingStepForActor({ actorId, orderId, step, ...(step === "HANDOVER_CODE" ? { code: String(values.code) } : {}) });
+      return { orderId, status: updated.status };
     },
   },
   /** NEXT G2: one buyer–seller message, sent verbatim only after its author confirms it. */
