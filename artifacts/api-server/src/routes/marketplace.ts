@@ -1477,6 +1477,37 @@ router.post("/orders/:id/not-completed", async (req, res) => {
   const [view] = await orderViews([updated]);
   res.json(view);
 });
+/**
+ * The closing steps a party takes from the conversation (owner request 2026-12-30, batch 2 of
+ * «تحكّم جاسم الكامل»): the same authorities and checks as the routes above, after the party
+ * confirmed the review in the conversation. Ownership and state are re-checked under the lock.
+ */
+export async function orderClosingStepForActor(input: { actorId: string; orderId: string; step: "HANDOVER_CODE" | "SOLD_WITHOUT_CODE" | "NOT_COMPLETED"; code?: string }) {
+  const req = { actor: { id: input.actorId }, params: { id: input.orderId } };
+  let before = "";
+  if (input.step === "HANDOVER_CODE") {
+    const { code } = EnterOrderHandoverCodeBody.parse({ code: input.code });
+    const result = await db.transaction(async (tx) => {
+      const order = await authorizedOrder(req, tx, true);
+      before = order.status;
+      return enterHandoverCode(tx, order, input.actorId, code, new Date());
+    });
+    if (result.outcome === "REJECTED") throw fail(422, `رمز التسليم غير صحيح. بقيت ${result.attemptsRemaining} محاولات`);
+    if (result.outcome === "LOCKED") throw fail(423, "قُفل رمز التسليم بعد خمس محاولات خاطئة. قل «تم البيع بدون رمز»");
+    announceOrderChange(before, result.order, input.actorId);
+    return result.order as { id: string; status: string };
+  }
+  const updated = await db.transaction(async (tx) => {
+    const order = await authorizedOrder(req, tx, true);
+    before = order.status;
+    return input.step === "SOLD_WITHOUT_CODE"
+      ? sellWithoutCode(tx, order, input.actorId, new Date())
+      : reportNotCompleted(tx, order, input.actorId, "NOT_COMPLETED", new Date());
+  });
+  announceOrderChange(before, updated, input.actorId);
+  if (input.step === "NOT_COMPLETED") tellCompaniesInBackground(updated);
+  return updated as { id: string; status: string };
+}
 /** One party's step on their order; `req` needs only the actor, the params and the body. */
 export async function runOrderAction(req: any) {
   let before = "";

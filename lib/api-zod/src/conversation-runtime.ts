@@ -1019,6 +1019,16 @@ export const CONVERSATION_ACTION_REGISTRY = {
     canonicalService: "action-foundation:SWITCH_MARKET",
     allowedSurfaceResponse: "PRODUCT_CONTROL_SURFACE",
   },
+  ORDER_STEP: {
+    actionId: "ORDER_STEP",
+    routeKind: "STATE_CHANGING_ACTION",
+    capabilityId: "ORDERS",
+    authorization: "AUTHENTICATED",
+    marketRequired: true,
+    confirmationRequired: true,
+    canonicalService: "action-foundation:ORDER_STEP → routes/marketplace order authority",
+    allowedSurfaceResponse: "PRODUCT_CONTROL_SURFACE",
+  },
   UPDATE_DISPLAY_NAME: {
     actionId: "UPDATE_DISPLAY_NAME",
     routeKind: "STATE_CHANGING_ACTION",

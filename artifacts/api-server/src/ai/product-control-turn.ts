@@ -37,6 +37,7 @@ import { draftPublicBusinessLocation } from "./inquiry-turn";
 import { executeRegisteredTool, type ToolResult } from "./tool-registry";
 import { executePrivacyTurn } from "./privacy-turn";
 import { executeSettingsControlTurn } from "./settings-control-turn";
+import { decideOrderStep, executeOrderControlTurn } from "./order-control-turn";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
 type Turn = { tool: string; version: number; result: ToolResult };
@@ -429,7 +430,14 @@ export async function executeProductControlTurn(input: Input): Promise<Turn | nu
   if (!input.actorId) return null;
   const actor = { ...input, actorId: input.actorId };
 
-  if (CONFIRM.test(text) || CANCEL.test(text)) return decide(actor, CONFIRM.test(text) ? "CONFIRM" : "CANCEL");
+  if (CONFIRM.test(text) || CANCEL.test(text)) {
+    const decision = CONFIRM.test(text) ? "CONFIRM" : "CANCEL";
+    return (await decide(actor, decision)) ?? (await decideOrderStep(actor, decision));
+  }
+
+  // Order steps by typing: accept, decline, cancel, received, handover code (DINAR_CHAT_FULL_CONTROL).
+  const orderStep = await executeOrderControlTurn(actor, text);
+  if (orderStep) return orderStep;
 
   // Notifications, smart ads, voice, public city/area and this conversation (DINAR_CHAT_FULL_CONTROL).
   const settings = await executeSettingsControlTurn({ conversationId: input.conversationId, message: input.message, actorId: input.actorId }, text);
