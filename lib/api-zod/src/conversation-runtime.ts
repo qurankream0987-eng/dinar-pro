@@ -1325,6 +1325,18 @@ export const ProductControlPayload = z.discriminatedUnion("view", [
     notice: z.string().max(300),
   }).strict(),
   z.object({
+    // A step only this device can take (owner request 2026-12-30, DINAR_CHAT_FULL_CONTROL): the
+    // browser asks for notification permission only after a tap, a new conversation and the
+    // deletion dialog live in the page. The button runs it; deletion still asks in its dialog.
+    view: z.literal("DEVICE_ACTION"),
+    clientAction: z.object({
+      type: z.enum(["ENABLE_PUSH", "OPEN_NOTIFICATION_SETTINGS", "NEW_CONVERSATION", "DELETE_CONVERSATION", "OPEN_VOICE_SETTINGS"]),
+    }).strict(),
+    title: z.string().min(1).max(80),
+    lines: z.array(z.string().min(1).max(240)).max(4),
+    buttonLabel: z.string().min(1).max(40),
+  }).strict(),
+  z.object({
     view: z.literal("CONTROL_NOTICE"),
     tone: z.enum(["INFO", "UNAVAILABLE", "REFUSED"]),
     title: z.string().min(1).max(80),
@@ -1464,6 +1476,26 @@ export const PRODUCT_CAPABILITY_CATALOG = [
     availability: "AVAILABLE_INTERNAL", modelDiscoverable: true,
   },
   {
+    id: "ENABLE_PUSH", intents: ["turn on notifications on this phone or browser", "stop or start one type of notifications (orders, offers, ads, payments)", "quiet hours for notifications"], input: [],
+    actor: "AUTHENTICATED", resourceScope: "own notification settings and this device's permission", marketScope: "NONE", access: "CLIENT", confirmation: "NONE",
+    executor: "settings-control-turn → lib/notify-store + client push permission", surface: "PRODUCT_CONTROL_SURFACE",
+    idempotency: "same value is a no-op; the browser asks for permission once", errors: ["PUSH_NOT_CONFIGURED", "PERMISSION_DENIED"],
+    availability: "AVAILABLE", modelDiscoverable: true,
+  },
+  {
+    id: "SMART_ADS", intents: ["stop or allow ads chosen by my interests", "erase my ad interests"], input: [],
+    actor: "AUTHENTICATED", resourceScope: "own ad personalization", marketScope: "NONE", access: "WRITE", confirmation: "NONE",
+    executor: "settings-control-turn → lib/ad-interests", surface: "PRODUCT_CONTROL_SURFACE",
+    idempotency: "same value is a no-op", errors: [], availability: "AVAILABLE", modelDiscoverable: false,
+  },
+  {
+    id: "MANAGE_CONVERSATION", intents: ["start a new conversation", "rename this conversation", "delete this conversation"], input: [],
+    actor: "AUTHENTICATED", resourceScope: "own conversations", marketScope: "NONE", access: "CLIENT", confirmation: "REQUIRED",
+    executor: "settings-control-turn → conversations (rename) | client (new, delete dialog)", surface: "PRODUCT_CONTROL_SURFACE",
+    idempotency: "rename to the same title is a no-op; deletion asks in its dialog", errors: ["NOT_FOUND"],
+    availability: "AVAILABLE", modelDiscoverable: false,
+  },
+  {
     id: "MARKETPLACE_INQUIRY", intents: ["ask the seller a question", "what did the seller reply"], input: [],
     actor: "AUTHENTICATED", resourceScope: "one buyer–seller relationship", marketScope: "ACTIVE_MARKET", access: "WRITE",
     confirmation: "REQUIRED", executor: "action-foundation:SEND_INQUIRY_MESSAGE", surface: "INQUIRY_SURFACE",
@@ -1486,6 +1518,12 @@ export function capabilityUtterance(
   args: { theme?: ThemePreferenceValue; countryNameAr?: string } = {},
 ): string | undefined {
   switch (id) {
+    case "ENABLE_PUSH":
+      return "فعّل الإشعارات";
+    case "SMART_ADS":
+    case "MANAGE_CONVERSATION":
+      // Direction (on/off, new/delete) is the user's own words; the model's restatement carries it.
+      return undefined;
     case "SET_THEME":
       return args.theme ? `فعّل ${THEME_LABELS[args.theme]}` : undefined;
     case "SWITCH_MARKET":

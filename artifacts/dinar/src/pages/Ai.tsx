@@ -2441,6 +2441,16 @@ export default function AiPage() {
     setDeleteConversationError("");
     setConversationToDelete(item);
   });
+  // «احذف هذه المحادثة» in the conversation opens the same confirmation dialog as the history menu.
+  useEffect(() => {
+    const onDelete = (event: Event) => {
+      const id = (event as CustomEvent<{ id?: string }>).detail?.id;
+      if (!id || id !== activeConversation?.id) return;
+      handleDeleteConversationItem({ id, title: activeConversation.title || "هذه المحادثة" });
+    };
+    window.addEventListener("dinar:delete-conversation", onDelete);
+    return () => window.removeEventListener("dinar:delete-conversation", onDelete);
+  }, [activeConversation?.id, activeConversation?.title, handleDeleteConversationItem]);
   const handleUsePremiumTrial = useStableCallback(() => {
     setModelPreference("PREMIUM_TRIAL");
   });
