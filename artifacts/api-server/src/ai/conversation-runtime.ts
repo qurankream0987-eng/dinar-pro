@@ -1689,6 +1689,13 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
   // «اختر هذا» / «أريد الثاني» on Connect results, and the answers the store's order tool still needs
   // (DINAR_CONNECT_PICK). Only after a Connect result set, so marketplace ordinals keep their meaning.
   if (!options.planStep && context.actorId && !context.imageObjectPaths?.length && context.location === undefined) {
+    // «اشترِ من الموقع رقم N» on a Connect result: that store as one card (DINAR_CONNECT_STORE_CARD).
+    const { executeConnectStoreTurn } = await import("./connect-store-turn");
+    const store = await executeConnectStoreTurn({ market: context.market as never, conversationId: context.conversationId, message: context.message });
+    if (store) {
+      options.onToolSelected?.(store.tool);
+      return store as never;
+    }
     const { executeConnectPickTurn } = await import("./connect-pick-turn");
     const picked = await executeConnectPickTurn({ actorId: context.actorId, market: context.market as never, conversationId: context.conversationId, message: context.message });
     if (picked) {

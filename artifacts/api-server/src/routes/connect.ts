@@ -389,6 +389,30 @@ router.get("/connect/store-photo/:source/:id/:key", async (req, res) => {
   if (!photo) return missing();
   res.set({ "Content-Type": photo.type, "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" }).send(photo.bytes);
 });
+/**
+ * A shown store's own logo for its store card (DINAR_CONNECT_STORE_CARD), read by this server like product
+ * photos: only while the store is still shown (a listed public store, or an approved partner with a
+ * verified site), and only when the bytes are a raster image.
+ */
+router.get("/connect/store-logo/:source/:id", async (req, res) => {
+  const source = z.enum(["public", "partner"]).safeParse(req.params.source), id = z.string().uuid().safeParse(req.params.id);
+  const missing = () => void res.status(404).set("Cache-Control", "no-store").end();
+  const card = await import("../connect/store-card");
+  if (!card.connectStoreCardEnabled() || !source.success || !id.success) return missing();
+  const hostname = source.data === "public"
+    ? await (await import("../connect/public-catalog")).publicCatalogHost(id.data)
+    : (await card.verifiedPartnerHost(id.data))?.hostname;
+  if (!hostname) return missing();
+  if (await consumeRateLimit([{ scope: "connect-store-photo", value: req.ip ?? "unknown" }], 60, 120)) return void res.status(429).end();
+  const url = (await card.storeIdentity(hostname)).logoUrl;
+  if (!url) return missing();
+  let photo = cachedStorePhoto(url);
+  if (!photo) {
+    try { photo = await readStorePhoto(url, connectNetworkFor(req)); } catch { photo = undefined; }
+  }
+  if (!photo) return missing();
+  res.set({ "Content-Type": photo.type, "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" }).send(photo.bytes);
+});
 router.get("/connect/catalog", requireAuth, async (req, res) =>
   res.json(
     await partners.discoverConnectCatalog(

@@ -115,6 +115,7 @@ export async function connectPartnerSearchTurn(
         universalCards: payload,
         ...(await publicBasketFlag(payload)),
         ...(await connectPickFlag(payload)),
+        ...(await import("./store-card")).connectStoreCardFlag(payload),
         prompt: payload.cards.length
           ? "هذه عروض الشركاء المتاحة. الشراء والدفع خارج جاسم."
           : "لا توجد عروض شركاء معتمدة مطابقة حاليًا؛ لم أختلق عروضًا أو أسعارًا.",
@@ -304,6 +305,7 @@ export async function connectDealsTurn(market: ConnectMarket, topic: string): Pr
       resultSetId: randomUUID(),
       universalCards: payload,
       ...(await connectPickFlag(payload)),
+      ...(await import("./store-card")).connectStoreCardFlag(payload),
       prompt: `هذه عروض «${topic.slice(0, 60)}» لدى النشاطات المربوطة (${sources.map((name) => `«${name.slice(0, 40)}»`).join("، ")}) كما أعلنتها هي في مصدرها، مع آخر وقت فحص. الشراء والدفع لدى النشاط نفسه.`,
       query: { kind: "CONNECT", universalCards: payload },
       listings: [],
@@ -323,6 +325,7 @@ export async function connectBusinessSearchTurn(market: ConnectMarket, businesse
       resultSetId: randomUUID(),
       universalCards: payload,
       ...(await connectPickFlag(payload)),
+      ...(await import("./store-card")).connectStoreCardFlag(payload),
       prompt: payload.cards.length
         ? `هذه ${deals ? "عروض" : query ? `نتائج «${query.slice(0, 60)}» لدى` : "منتجات وخدمات"}${deals ? " لدى" : ""} ${names} كما قرأها جاسم من مصدرها. الشراء والدفع لدى النشاط نفسه.`
         : `لا توجد لدى ${names} ${deals ? "عروض سارية" : "عروض معتمدة"}${query ? ` تطابق «${query.slice(0, 60)}»` : ""} حاليًا؛ لم أختلق عروضًا أو أسعارًا.`,

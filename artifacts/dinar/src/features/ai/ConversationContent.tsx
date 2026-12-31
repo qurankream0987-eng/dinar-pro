@@ -1162,7 +1162,10 @@ function ResultBlock({
   if (block.type === "SURFACE" && block.payload.universalCards)
     return (
       <Suspense fallback={<SurfaceLoading />}>
-        <UniversalCards payload={block.payload.universalCards} resultSetId={block.payload.resultSetId} publicBasket={(block.payload as { publicBasket?: unknown }).publicBasket === true} pick={(block.payload as { connectPick?: unknown }).connectPick === true} active={activeResults !== false} onSend={onSend ? (text) => onSend(text) : undefined} />
+        {/* Store card (DINAR_CONNECT_STORE_CARD): the store's own card replaces the result grid it was built from. */}
+        {(block.payload as { connectStoreView?: unknown }).connectStoreView === true && block.payload.displaySurface !== undefined
+          ? <ComposedSurfaceView surface={block.payload.displaySurface} active={activeResults !== false} onSend={onSend} />
+          : <UniversalCards payload={block.payload.universalCards} resultSetId={block.payload.resultSetId} publicBasket={(block.payload as { publicBasket?: unknown }).publicBasket === true} pick={(block.payload as { connectPick?: unknown }).connectPick === true} storeCard={(block.payload as { connectStoreCard?: unknown }).connectStoreCard === true} active={activeResults !== false} onSend={onSend ? (text) => onSend(text) : undefined} />}
       </Suspense>
     );
   if (block.type === "SURFACE" && block.payload.delivery)
