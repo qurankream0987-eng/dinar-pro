@@ -4574,3 +4574,4 @@ export * from "./plan-advisor";
 export * from "./connect-trials";
 export * from "./connect-manual-requests";
 export * from "./sales-agent";
+export * from "./partner-registry";

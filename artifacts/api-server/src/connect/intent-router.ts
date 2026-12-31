@@ -13,6 +13,7 @@
  *     also be a marketplace product («أبغى برجر»), the marketplace answers instead.
  */
 import { connectAccess } from "./access-gate";
+import { withRideAccreditation } from "./partner-registry";
 import { marketCapabilityProfiles, SLOT_LABELS, type ConnectCapabilityProfile, type ConnectKindHint, type ConnectSlot } from "./capability-profile";
 import type { ConnectCapability } from "./binding";
 import { foldArabicLetters, normalizeDigits } from "../ai/arabic-normalization";
@@ -131,7 +132,8 @@ export async function routeConnectIntent(input: { marketId: string; message: str
 
 /** The market's connected businesses a customer may be offered now. */
 export async function openConnectProfiles(marketId: string): Promise<ConnectCapabilityProfile[]> {
-  const profiles = await marketCapabilityProfiles(marketId, 200, "CUSTOMER");
+  // Item 5 (DINAR_PARTNER_REGISTRY): passenger transport only once its licence and insurance were verified.
+  const profiles = await withRideAccreditation(await marketCapabilityProfiles(marketId, 200, "CUSTOMER"));
   const open: ConnectCapabilityProfile[] = [];
   const pausedByOwner = new Map<string, boolean>();
   for (const profile of profiles) {

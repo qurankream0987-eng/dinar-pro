@@ -988,6 +988,13 @@
       "when": 1798539600000,
       "tag": "0140_search_rewrites",
       "breakpoints": true
+    },
+    {
+      "idx": 141,
+      "version": "7",
+      "when": 1798626000000,
+      "tag": "0141_partner_registry",
+      "breakpoints": true
     }
   ]
 }
