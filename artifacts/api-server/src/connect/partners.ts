@@ -65,6 +65,7 @@ import {
   categoryIsRestricted,
 } from "../lib/marketplace-categories";
 import { tokenVariants } from "../lib/arabic-search-terms";
+import { orderByRelevance, searchRelevanceEnabled } from "../lib/search-relevance";
 import { isMarketAvailable, type marketFor } from "../lib/markets";
 import {
   normalizeWebsiteHost,
@@ -1688,6 +1689,8 @@ export function searchTokens(query: string) {
   };
   return [...new Set(foldSearchText(query).replace(/[^\p{L}\p{N}\s]/gu, " ").split(" ").filter((word) => word.length >= 2).map(stem))].slice(0, 6);
 }
+/** With DINAR_SEARCH_RELEVANCE, this many matching store items are read and the closest 12 shown. */
+const CONNECT_RELEVANCE_POOL = 60;
 /** DINAR_CONNECT_SEARCH_SYNONYMS (off by default): connected stores also match everyday Arabic synonyms. */
 export function connectSearchSynonymsEnabled(env: NodeJS.ProcessEnv = process.env) {
   return env.DINAR_CONNECT_SEARCH_SYNONYMS?.trim().toLowerCase() === "true";
@@ -1744,6 +1747,7 @@ export async function discoverConnectCatalog(
       note: "السوق غير متاح حاليًا.",
     });
   const needle = query.trim().slice(0, 120);
+  const connectRelevance = searchRelevanceEnabled() && searchTokens(needle).length > 0;
   const rows = await db
     .select({
       offer: connectOffers,
@@ -1795,7 +1799,12 @@ export async function discoverConnectCatalog(
       ),
     )
     .orderBy(connectOffers.id)
-    .limit(12);
+    .limit(connectRelevance ? CONNECT_RELEVANCE_POOL : 12);
+  // DINAR_SEARCH_RELEVANCE: the closest titles first (search-relevance.ts), instead of the order the rows were added.
+  if (connectRelevance) {
+    const tokens = searchTokens(needle);
+    rows.splice(0, rows.length, ...orderByRelevance(rows, (row) => foldSearchText(String(row.offer.title ?? "")), tokens).slice(0, 12));
+  }
   const cards: UniversalCard[] = [];
   const verifiedHosts = new Set<string>();
   for (const row of rows) {
