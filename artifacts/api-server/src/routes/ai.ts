@@ -3202,6 +3202,10 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         dealCard: toolResult.dealCard,
         merchantPolicy: toolResult.merchantPolicy,
       };
+      // Item 4 (DINAR_JASSIM_STORE_ADVICE): after an ordinary answer, at most one «قد يعجبك» card from
+      // Jassim's own stores, organic only (never an ad), and only when something matches the person's words.
+      const storeAdvice = await (await import("../lib/store-advice")).storeAdviceFor({ market, conversationId: conversation.id, message, actorId: req.actor?.id, result: toolResult });
+      if (storeAdvice) surfacePayload.displaySurface = storeAdvice.surface;
       const block = SurfaceBlock.parse({
         type: "SURFACE",
         version: 1,
@@ -3248,6 +3252,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
             // and a pending stop is remembered until the seller confirms or cancels it.
             metadata: {
               replyToMessageId: userMessageId,
+              ...(storeAdvice ? { storeAdvice: storeAdvice.record } : {}),
               ...(toolResult.inquiry ? { inquiryContent: true } : {}),
               ...(actionReceipts.length ? { actionReceipts } : {}),
               ...((toolResult.query as { taskSession?: unknown } | null)?.taskSession
