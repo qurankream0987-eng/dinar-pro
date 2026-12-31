@@ -27,3 +27,16 @@ test("the store's photo is shown through Jassim's own address only", () => {
   assert.equal(gallery?.type === "gallery" && gallery.items[0]?.src, photo);
   assert.throws(() => card({ photo: "https://shop.example/a.jpg" }));
 });
+
+test("store card (DINAR_CONNECT_STORE_CARD): «اشترِ من الموقع» first asks for the store's own card in the chat", () => {
+  const view = parseComposedSurface(universalCardSurface(card({}), resultSet, undefined, 3));
+  assert.ok(view);
+  const actions = view.sections.flatMap((section) => (section.type === "actions" ? section.items : []));
+  assert.equal(actions.some((action) => action.kind === "EXTERNAL_LINK"), false, "the store card opens the page, not the result");
+  const send = actions.find((action) => action.kind === "SEND");
+  assert.equal(send?.kind === "SEND" && send.message, "اشترِ من الموقع رقم 3");
+  assert.match(String(send?.testId), /^connect-external-/u, "a tap on the card presses it, as before");
+  // Without the flag (no position), the card keeps its own link.
+  const plain = parseComposedSurface(universalCardSurface(card({}), resultSet));
+  assert.equal(plain?.sections.flatMap((section) => (section.type === "actions" ? section.items : [])).some((action) => action.kind === "EXTERNAL_LINK"), true);
+});

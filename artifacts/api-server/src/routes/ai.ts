@@ -363,6 +363,9 @@ const SurfaceBlock = z.object({
     publicBasket: z.literal(true).optional(),
     // Connect pick (DINAR_CONNECT_PICK): each card offers «اختر هذا», sent as «اختر رقم N».
     connectPick: z.literal(true).optional(),
+    // Store card (DINAR_CONNECT_STORE_CARD): «اشترِ من الموقع» sends «اشترِ من الموقع رقم N»; the answer is the store's own card.
+    connectStoreCard: z.literal(true).optional(),
+    connectStoreView: z.literal(true).optional(),
     // Business AI: one connected-store tool use (read data is untrusted; a write is a confirmation card).
     connectToolResult: z.record(z.string(), z.unknown()).optional(),
     connectWorkflow: z.record(z.string(), z.unknown()).optional(),
@@ -3155,6 +3158,8 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         universalCards: toolResult.universalCards,
         ...((toolResult as { publicBasket?: unknown }).publicBasket === true ? { publicBasket: true as const } : {}),
         ...((toolResult as { connectPick?: unknown }).connectPick === true ? { connectPick: true as const } : {}),
+        ...((toolResult as { connectStoreCard?: unknown }).connectStoreCard === true ? { connectStoreCard: true as const } : {}),
+        ...((toolResult as { connectStoreView?: unknown }).connectStoreView === true ? { connectStoreView: true as const } : {}),
         connectToolResult: toolResult.connectToolResult,
         // Connect is hidden before launch (owner decision): no workflow card reaches the chat.
         ...(connectWorkflowCardEnabled() ? { connectWorkflow: toolResult.connectWorkflow } : {}),
@@ -3577,7 +3582,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
       ? SurfaceBlock.parse({
           type: "SURFACE",
           version: 1,
-          payload: { resultSetId: connectResultSetId, listings: [], surface: "CONNECT_RESULTS", universalCards: connectCards },
+          payload: { resultSetId: connectResultSetId, listings: [], surface: "CONNECT_RESULTS", universalCards: connectCards, ...(await import("../connect/store-card")).connectStoreCardFlag(connectCards) },
         })
       : null;
     if (connectBlock) blocks.push(connectBlock as never);

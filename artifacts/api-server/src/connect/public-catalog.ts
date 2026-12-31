@@ -369,32 +369,58 @@ export async function publicCatalogCards(market: ConnectMarket, query: string, o
     row.items.forEach((item, index) => {
       if (cards.length >= options.limit) return;
       const text = foldSearchText(`${item.title} ${item.description}`);
-      if (!matchesTokenForms(text, tokens) || !publicItemUrl(row.hostname, item.targetPath)) return;
-      const id = `${PUBLIC_PREFIX}${row.id}:${index}`;
-      const price = item.price && item.price.currency === market.currencyCode ? item.price : null;
-      cards.push({
-        version: 1,
-        id,
-        kind: item.kind === "SERVICE" ? "EXTERNAL_SERVICE" : "EXTERNAL_PRODUCT",
-        commerceMode: "EXTERNAL_REFERRAL",
-        title: item.title.slice(0, 180),
-        ...(item.description ? { description: item.description.slice(0, 700) } : {}),
-        ...(item.imageUrl ? { photo: storePhotoPath("public", row.id, item.imageUrl) } : {}),
-        providerId: `${PUBLIC_PREFIX}${row.id}`,
-        facts: [{ label: "التوثيق", value: "متجر غير موثّق", source: "PROVIDER_RECORD" }],
-        price: price ? { amountMinor: price.amountMinor, currency: price.currency, minorUnitScale: price.minorUnitScale } : null,
-        availability: item.availability,
-        checkedAt: row.observedAt.toISOString(),
-        sourceLabel: `${row.hostname} — غير موثّق، من صفحة الموقع العامة`,
-        externalActions: [{ kind: "EXTERNAL_LINK", providerId: `${PUBLIC_PREFIX}${row.id}`, targetId: id, intent: "VIEW_ON_PROVIDER", label: "اشترِ من موقع المتجر" }],
-        disclosure: UNVERIFIED_NOTICE,
-      });
+      if (!matchesTokenForms(text, tokens)) return;
+      const card = publicItemCard(row, index, market);
+      if (!card) return;
+      cards.push(card);
       hosts.add(row.hostname);
     });
     if (cards.length >= options.limit) break;
   }
   return cards;
 }
+
+type PublicCatalogRow = typeof connectPublicCatalogs.$inferSelect;
+
+/** One item of a shown store as an unverified external card (never internal); null when it has no same-host page. */
+function publicItemCard(row: PublicCatalogRow, index: number, market: ConnectMarket): UniversalCard | null {
+  const item = row.items[index];
+  if (!item || !publicItemUrl(row.hostname, item.targetPath)) return null;
+  const id = `${PUBLIC_PREFIX}${row.id}:${index}`;
+  const price = item.price && item.price.currency === market.currencyCode ? item.price : null;
+  return {
+    version: 1,
+    id,
+    kind: item.kind === "SERVICE" ? "EXTERNAL_SERVICE" : "EXTERNAL_PRODUCT",
+    commerceMode: "EXTERNAL_REFERRAL",
+    title: item.title.slice(0, 180),
+    ...(item.description ? { description: item.description.slice(0, 700) } : {}),
+    ...(item.imageUrl ? { photo: storePhotoPath("public", row.id, item.imageUrl) } : {}),
+    providerId: `${PUBLIC_PREFIX}${row.id}`,
+    facts: [{ label: "التوثيق", value: "متجر غير موثّق", source: "PROVIDER_RECORD" }],
+    price: price ? { amountMinor: price.amountMinor, currency: price.currency, minorUnitScale: price.minorUnitScale } : null,
+    availability: item.availability,
+    checkedAt: row.observedAt.toISOString(),
+    sourceLabel: `${row.hostname} — غير موثّق، من صفحة الموقع العامة`,
+    externalActions: [{ kind: "EXTERNAL_LINK", providerId: `${PUBLIC_PREFIX}${row.id}`, targetId: id, intent: "VIEW_ON_PROVIDER", label: "اشترِ من موقع المتجر" }],
+    disclosure: UNVERIFIED_NOTICE,
+  };
+}
+
+/**
+ * Store card (DINAR_CONNECT_STORE_CARD): the shown items of one store that is still live in this market,
+ * as the same unverified cards the search gives. Null when the store is no longer shown.
+ */
+export async function publicStoreCards(market: ConnectMarket, catalogId: string) {
+  if (!connectPublicPreviewEnabled()) return null;
+  const [row] = await db.select().from(connectPublicCatalogs).where(and(eq(connectPublicCatalogs.id, catalogId), liveRows()));
+  if (!row || row.marketId !== market.id) return null;
+  const cards = row.items.map((_, index) => publicItemCard(row, index, market)).filter((card): card is UniversalCard => card !== null);
+  return { catalogId: row.id, hostname: row.hostname, cards };
+}
+
+/** The live store a card id or provider id names (public:<catalog>[:<index>]). */
+export const publicCatalogIdOf = (providerId: string | undefined) => /^public:([0-9a-f-]{36})(?::\d{1,3})?$/.exec(providerId ?? "")?.[1];
 
 export const isPublicCatalogCard = (providerId: string | undefined) => typeof providerId === "string" && providerId.startsWith(PUBLIC_PREFIX);
 
@@ -410,6 +436,13 @@ export async function publicCatalogDestination(market: ConnectMarket, cardId: st
   const url = row && item && row.marketId === market.id ? publicItemUrl(row.hostname, item.targetPath) : null;
   if (!row || !url) throw connectError(404, "CARD_UNAVAILABLE", "المتجر غير متاح حاليًا");
   return { url, host: row.hostname, providerId: `${PUBLIC_PREFIX}${row.id}` };
+}
+
+/** The host of a store that is still shown (store card logo), or undefined. */
+export async function publicCatalogHost(catalogId: string): Promise<string | undefined> {
+  if (!connectPublicPreviewEnabled()) return undefined;
+  const [row] = await db.select({ hostname: connectPublicCatalogs.hostname }).from(connectPublicCatalogs).where(and(eq(connectPublicCatalogs.id, catalogId), liveRows()));
+  return row?.hostname;
 }
 
 /** The photo's address for a card of a store that is still shown. */
