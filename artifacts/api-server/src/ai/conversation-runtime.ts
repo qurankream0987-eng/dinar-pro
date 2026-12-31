@@ -1643,6 +1643,15 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
   // «خلني أشوف المتوفر بس», «أي شهر الأعلى؟», «خلها أعمدة») is neither a sale nor a purchase. It is
   // applied to the conversation's latest display, re-read under the actor's authority, without a
   // model call. Comparisons keep the existing compare handlers; other phrasings reach the model.
+  // Item 5 (DINAR_PARTNER_JOIN_CARD): the partners' registry as cards in the chat (join, own profile, directory).
+  if (!options.planStep && !context.imageObjectPaths?.length && context.location === undefined && context.message.length < 300) {
+    const { executePartnerRegistryTurn } = await import("./partner-registry-turn");
+    const partner = await executePartnerRegistryTurn({ actorId: context.actorId, market: context.market, message: context.message });
+    if (partner) {
+      options.onToolSelected?.(partner.tool);
+      return partner as never;
+    }
+  }
   // A guest asking for Jassim Connect is asked to register first (the trial is per account).
   if (!options.planStep && !context.actorId && !context.imageObjectPaths?.length) {
     const { connectJoinIntent, connectJoinTurn } = await import("./connect-merchant-turn");
