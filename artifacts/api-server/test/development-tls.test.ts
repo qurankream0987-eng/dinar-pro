@@ -166,11 +166,11 @@ test("clone migration accepts only the reviewed journal (every entry hashed and 
     sha256: createHash("sha256").update(readFileSync(new URL(`${tag}.sql`, migrations))).digest("hex"),
   }));
   assert.equal(entries.length, EXPECTED_JOURNAL_ENTRIES);
-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-48)?.tag, "0092_driver_public_card");
-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-47)?.tag, "0093_ad_personalization");
+  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-49)?.tag, "0092_driver_public_card");
+  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-48)?.tag, "0093_ad_personalization");
   // 0094 stays the Arab-markets migration already applied on Acceptance; the Ads migrations follow it.
-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-46)?.tag, "0094_arab_markets_open_at_launch");
-  assert.deepEqual(REVIEWED_PENDING_MIGRATIONS.slice(-45).map(({ tag }) => tag), [
+  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-47)?.tag, "0094_arab_markets_open_at_launch");
+  assert.deepEqual(REVIEWED_PENDING_MIGRATIONS.slice(-46).map(({ tag }) => tag), [
     "0095_ad_catalog_completion",
     "0096_ad_placement_preferences",
     "0097_ad_creative_reviews",
@@ -216,6 +216,7 @@ test("clone migration accepts only the reviewed journal (every entry hashed and 
     "0137_sales_store_package",
     "0138_store_ad_orders",
     "0139_connect_offer_photo",
+    "0140_search_rewrites",
   ]);
   // Drizzle applies a migration only if its journal timestamp is newer than the last applied one:
   // an out-of-order `when` is skipped silently (found 2026-11-25 when 0067 outdated 0068/0069).

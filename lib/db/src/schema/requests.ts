@@ -332,3 +332,26 @@ export const accountPlaces = pgTable(
   },
   (t) => [check("account_places_point_valid", sql`${t.lat} BETWEEN -90 AND 90 AND ${t.lng} BETWEEN -180 AND 180`)],
 );
+
+/**
+ * Learned search rewrites (migration 0140, DINAR_SEARCH_REWRITES_DB): what the model once restated for a
+ * request that found nothing, and that then found listings, kept per market so it is not asked again after a
+ * deploy or on another replica. The key is the normalized request words only (no figures, at most 80
+ * characters, no account); a row older than seven days is not used.
+ */
+export const searchRewrites = pgTable(
+  "search_rewrites",
+  {
+    marketId: text("market_id").notNull(),
+    messageKey: text("message_key").notNull(),
+    rewrite: text("rewrite").notNull(),
+    hits: integer("hits").default(0).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "search_rewrites_pk", columns: [t.marketId, t.messageKey] }),
+    index("search_rewrites_updated_idx").on(t.updatedAt),
+    check("search_rewrites_lengths_valid", sql`char_length(${t.messageKey}) BETWEEN 1 AND 200 AND char_length(${t.rewrite}) BETWEEN 1 AND 160 AND ${t.hits} >= 0`),
+  ],
+);

@@ -56,7 +56,7 @@ import { SearchFilterInput, SearchSortInput } from "./search-state";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { aiResultSets, aiUiBlocks, db, messages, offers , users } from "@workspace/db";
-import { learnedRewrite, rememberRewrite, spellingCorrection } from "./zero-token-search";
+import { learnedRewriteDurable, rememberRewrite, spellingCorrection } from "./zero-token-search";
 import { isMarketAvailable, type marketFor } from "../lib/markets";
 import { publishedListingCities, searchMarketplaceListings } from "../lib/marketplace-listings";
 import {
@@ -1332,7 +1332,7 @@ async function secondLookCanFind(context: RuntimeContext): Promise<boolean> {
 /** The learned rewrite, else the spelling fix, run as typed text with no model; null when neither finds listings. */
 async function zeroTokenLook(context: RuntimeContext, options: RuntimeOptions): Promise<RuntimeTurn | null> {
   try {
-    const learnedText = learnedRewrite(context.market.id, context.message);
+    const learnedText = await learnedRewriteDurable(context.market.id, context.message);
     const rewrite = learnedText ?? (await spellingCorrection(context.market.id, context.message));
     if (!rewrite) return null;
     const turn = await executeAiConversationTurn({ ...context, message: rewrite }, { ...options, planStep: true, noModel: true, commandReader: undefined });
