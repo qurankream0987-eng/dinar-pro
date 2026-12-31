@@ -6,10 +6,10 @@
 import "./listing-photo-shim";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
-import { db, deliveryEvents, driverProfiles, markets, orderDeliveries, orders, pool } from "@workspace/db";
+import { connectIntegrations, db, deliveryEvents, driverProfiles, markets, orderDeliveries, orders, pool } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 
@@ -17,6 +17,7 @@ requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 delete process.env.BDINAR_COMMERCE_MODE;
 process.env.DINAR_DIRECT_ORDERS = "true";
 process.env.DINAR_DELIVERY_STANDARD = "true";
+process.env.DINAR_DELIVERY_WEBHOOK_STATUS = "true";
 process.env.DINAR_MY_PLACE = "true";
 process.env.DINAR_CONNECT_ENABLED = "true";
 process.env.DINAR_CONNECT_LIVE_CALLS = "true";
@@ -175,6 +176,53 @@ await test("DS-04 off: nothing is logged and the company's word is read as befor
     assert.equal((await logOf(id)).length, 0);
   } finally {
     process.env.DINAR_DELIVERY_STANDARD = "true";
+  }
+});
+
+await test("DS-05 a company's signed webhook moves its own delivery forward once; another reference, another company or a replay changes nothing", async () => {
+  const { network } = stubCompanySystem(() => ({ shipment_id: "SHP-501" }));
+  setOrderDeliveryNetworkForTests(network);
+  const tools = [{ name: "createShipment", capability: "CREATE", properties: ["pickupAddress", "deliveryAddress", "customerPhone", "description"], required: ["pickupAddress", "deliveryAddress", "customerPhone", "description"], operation: { protocol: "OPENAPI", method: "POST", path: "/shipments", pathParams: [], queryParams: [], body: true } }];
+  const partnerId = await company(system!, "شحن الإشعارات", tools);
+  const strangerPartner = await company(office!, "شركة أخرى", tools);
+  const integrationOf = async (partner: string) => (await db.select({ id: connectIntegrations.id }).from(connectIntegrations).where(eq(connectIntegrations.partnerId, partner)))[0]!.id;
+  const [mine, theirs] = [await integrationOf(partnerId), await integrationOf(strangerPartner)];
+  const secretOf = async (integration: string, who: { cookie: string }) => { const issued = await post(`/connect/integrations/${integration}/webhook-secret`, {}, who); assert.equal(issued.status, 201, issued.raw); return issued.data.secret as string; };
+  const [secret, strangerSecret] = [await secretOf(mine, system!), await secretOf(theirs, office!)];
+  const send = async (integration: string, key: string, body: object) => {
+    const raw = JSON.stringify({ occurredAt: new Date().toISOString(), ...body });
+    const at = Date.now();
+    const response = await fetch(`${base}/connect/integrations/${integration}/webhooks`, { method: "POST", headers: { "content-type": "application/json", "x-dinar-timestamp": String(at), "x-dinar-signature": createHmac("sha256", key).update(`${at}.${raw}`, "utf8").digest("hex") }, body: raw });
+    return { status: response.status, data: await response.json() as any };
+  };
+  const id = await live("DELIVERY");
+  assert.equal((await post(`/direct-orders/${id}/carrier`, { option: `c:${partnerId}` }, seller!)).status, 201);
+  const statusNow = async () => (await db.select().from(orderDeliveries).where(eq(orderDeliveries.orderId, id)))[0]!.status;
+  assert.equal((await send(mine, secret, { eventId: "e-1", type: "DELIVERY_STATUS_CHANGED", shipmentRef: "SHP-999", status: "PICKED_UP" })).status, 200);
+  assert.equal((await send(theirs, strangerSecret, { eventId: "e-2", type: "DELIVERY_STATUS_CHANGED", shipmentRef: "SHP-501", status: "DELIVERED" })).status, 200);
+  assert.equal(await statusNow(), "REQUESTED", "an unknown reference or another company's word changes nothing");
+  const pickedUp = { eventId: "e-3", type: "DELIVERY_STATUS_CHANGED", shipmentRef: "SHP-501", status: "PICKED_UP", occurredAt: new Date().toISOString() };
+  assert.equal((await send(mine, secret, pickedUp)).data.duplicate, false);
+  assert.equal(await statusNow(), "ON_THE_WAY");
+  assert.equal((await send(mine, secret, pickedUp)).data.duplicate, true, "a replay is acknowledged and changes nothing");
+  assert.equal((await send(mine, secret, { eventId: "e-4", type: "DELIVERY_STATUS_CHANGED", shipmentRef: "SHP-501", status: "ACCEPTED" })).status, 200);
+  assert.equal(await statusNow(), "ON_THE_WAY", "never backwards");
+  assert.equal((await send(mine, secret, { eventId: "e-5", type: "DELIVERY_STATUS_CHANGED", shipmentRef: "SHP-501", status: "FAILED", reason: "ADDRESS_UNREACHABLE", amount: 5 })).status, 422, "no money field is accepted");
+  assert.equal((await send(mine, secret, { eventId: "e-6", type: "DELIVERY_STATUS_CHANGED", shipmentRef: "SHP-501", status: "FAILED", reason: "ADDRESS_UNREACHABLE" })).status, 200);
+  assert.equal(await statusNow(), "CANCELLED");
+  const log = await logOf(id);
+  assert.deepEqual(log.map((row) => [row.status, row.source]), [["REQUESTED", "REQUEST"], ["PICKED_UP", "CARRIER_WEBHOOK"], ["ACCEPTED", "CARRIER_WEBHOOK"], ["FAILED", "CARRIER_WEBHOOK"]], "what the company said is kept as said, the late ACCEPTED included");
+  assert.equal(log.at(-1)!.reason, "ADDRESS_UNREACHABLE");
+  const [row] = await db.select().from(orderDeliveries).where(eq(orderDeliveries.orderId, id));
+  assert.equal(std.standardStatusOf(row!.status, (await deliveryTimelines([row!.id])).get(row!.id)!), "FAILED");
+  process.env.DINAR_DELIVERY_WEBHOOK_STATUS = "false";
+  try {
+    const next = await live("DELIVERY");
+    assert.equal((await post(`/direct-orders/${next}/carrier`, { option: `c:${partnerId}` }, seller!)).status, 201);
+    assert.equal((await send(mine, secret, { eventId: "e-7", type: "DELIVERY_STATUS_CHANGED", shipmentRef: "SHP-501", status: "IN_TRANSIT" })).status, 200);
+    assert.equal((await db.select().from(orderDeliveries).where(eq(orderDeliveries.orderId, next)))[0]!.status, "REQUESTED", "off: recorded for the owner only, as before");
+  } finally {
+    process.env.DINAR_DELIVERY_WEBHOOK_STATUS = "true";
   }
 });
 
