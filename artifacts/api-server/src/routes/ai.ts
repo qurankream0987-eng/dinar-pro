@@ -1042,6 +1042,12 @@ function guestKeyFor(req: Request, res: Response): string {
 /** Guest policy v2: one address may start a bounded number of guest model replies per UTC day. */
 const guestClientIp = (req: Request) => normalizeClientIp(req.ip || req.socket.remoteAddress || "");
 
+/** DINAR_SEARCH_BASIC_MODE (off by default): see searchInsteadOfRefusing in the guest preview. */
+export const searchBasicModeEnabled = (env: NodeJS.ProcessEnv = process.env) => env.DINAR_SEARCH_BASIC_MODE?.trim().toLowerCase() === "true";
+/** Request verbs a sentence may open with; they never name the item («جيب لي…», «ساعدني أختار…»). */
+const BASIC_MODE_LEAD_WORDS = /^(?:جيب|جيبلي|ساعدني|اختار|اختر|بدي|ابي|ابغى|اريد|لاقي|دور|دورلي|شوف|اعطيني|عطيني|ورني|وريني)$/u;
+export const BASIC_MODE_NOTE = "انتهت ردودي الذكية لك اليوم، فبحثت في السوق بكلماتك. سجّل مجانًا لتحصل على ردود أكثر.\n\n";
+
 export const GUEST_DAY_EXHAUSTED_MESSAGE =
   "انتهت ردودك المجانية لهذا اليوم. البحث في السوق وتصفح العروض والتواصل مع البائعين متاحة بلا حد، وتتجدد الردود غدًا. سجّل مجانًا لتحصل على ردود أكثر.";
 
@@ -1538,7 +1544,25 @@ router.post("/ai/preview", async (req, res) => {
     });
   }
 
-  if (generalTurn) {
+  // Phase 1 basic mode (DINAR_SEARCH_BASIC_MODE, off by default): a visitor whose free replies are spent, or who
+  // finds no model with room, still gets the market searched with their own words instead of only a refusal,
+  // when those words name something that is on sale. No model is asked and nothing is counted.
+  let basicModeNote = "";
+  let basicModeQuery: string | undefined;
+  const searchInsteadOfRefusing = async (): Promise<boolean> => {
+    if (!searchBasicModeEnabled() || !marketAvailable || sellerAdviceQuestion || GUEST_SELLER_INTENT.test(normalizeSearch(message))) return false;
+    if (!bareWords.length || isRequestOnly(bareWords) || isDescriptiveOnly(bareWords)) return false;
+    // The whole wording first, else the item it opens with («لابتوب» in «بدي لابتوب للبرمجة بسعر مناسب»).
+    const probe = async (search: string) => (await searchMarketplaceListings(market, { search, conversational: true, sponsoredPlacement: false, limit: 1 }).catch(() => [])).length > 0;
+    const head = bareWords.find((word) => !BASIC_MODE_LEAD_WORDS.test(word) && [...word].length >= 3);
+    const query = (await probe(bareWords.join(" "))) ? bareWords.join(" ") : head && !isDescriptiveOnly([head]) && (await probe(head)) ? head : undefined;
+    if (!query) return false;
+    basicModeQuery = query;
+    basicModeNote = BASIC_MODE_NOTE;
+    return true;
+  };
+
+  guestModelTurn: if (generalTurn) {
     // G1: guests have their own small allowance keyed by an HMAC of the client address; it is
     // never merged into an account after sign-in (the account starts its own FREE allowance).
     const guestOwner = { kind: "GUEST" as const, guestKey: guestKeyFor(req, res), market };
@@ -1552,8 +1576,10 @@ router.post("/ai/preview", async (req, res) => {
         body: "في وضع الضيف تتوفر النماذج المجانية فقط. لم أرسل طلبًا إلى نموذج مدفوع ولم يُخصم شيء.",
         blocks: [],
       });
-    if (prepared.kind === "NO_CAPACITY")
+    if (prepared.kind === "NO_CAPACITY") {
+      if (await searchInsteadOfRefusing()) break guestModelTurn;
       return sendGuestPreview(res, { body: NO_CAPACITY_MESSAGE, blocks: [] });
+    }
     if (prepared.kind === "FREE_MODEL_REFUSED")
       return sendGuestPreview(res, {
         body: "لم يُعتمد نموذج مجاني ثابت من OpenRouter لهذا الطلب؛ لم أرسل أي طلب إلى مزود آخر.",
@@ -1570,6 +1596,8 @@ router.post("/ai/preview", async (req, res) => {
         : {}),
     });
     if (!reserved.ok) {
+      if ((reserved.reason === "USER_ALLOWANCE_EXHAUSTED" || reserved.reason === "TOKEN_ALLOWANCE_EXHAUSTED") && (await searchInsteadOfRefusing()))
+        break guestModelTurn;
       // Plan advisor: Guest→Free as one card at most once a day; the refusal text is unchanged.
       const planRecommendation = await planCardForRefusal(reserved, guestOwner);
       return sendGuestPreview(res, {
@@ -1581,6 +1609,7 @@ router.post("/ai/preview", async (req, res) => {
     }
     if (await guestAddressDayLimited(guestClientIp(req))) {
       await releaseAiUsage(reserved.reservation.id).catch(() => undefined);
+      if (await searchInsteadOfRefusing()) break guestModelTurn;
       return sendGuestPreview(res, { body: GUEST_DAY_EXHAUSTED_MESSAGE, blocks: [] });
     }
     let outcome: Awaited<ReturnType<typeof executeGuestModelTurn>>;
@@ -1767,14 +1796,21 @@ router.post("/ai/preview", async (req, res) => {
     const relaxed = await boundedItemRelaxation(activeSearchState.search, normalizeSearch, runPreview);
     if (relaxed) { listings = relaxed.listings; dropped = relaxed.dropped; }
   }
+  // Basic mode: the words that found listings when the visitor's replies were spent, and which words they left out.
+  if (!listings.length && !reference && basicModeQuery) {
+    listings = await runPreview(basicModeQuery);
+    const kept = new Set(basicModeQuery.split(/\s+/u));
+    const left = bareWords.filter((word) => !kept.has(word) && !BASIC_MODE_LEAD_WORDS.test(word));
+    if (listings.length && left.length) dropped = left;
+  }
   return sendGuestPreview(res, {
     query: reference ? previous : query,
     searchState: activeSearchState,
-    body: dropped
+    body: basicModeNote + (dropped
       ? `لم أجد ما يذكر «${dropped.join(" ")}»، وهذه أقرب العروض لبقية طلبك.`
       : listings.length
       ? `وجدت ${countAr(listings.filter((listing) => !listing.isSponsored).length || listings.length, { one: "نتيجة واحدة", two: "نتيجتين", few: "نتائج", many: "نتيجة" })} في ${marketUnchosen ? `سوق ${market.countryNameAr}. لدولة أخرى غيّر السوق من القائمة الجانبية` : "سوقك"}.`
-      : `${activeSearchState.search ? `لا يوجد «${activeSearchState.search}» معروض` : "لا توجد عروض مطابقة"} في سوق ${market.countryNameAr} الآن. جرّب اسمًا آخر أو وصفًا أقصر. سجّل الدخول لحفظ المحادثة ومتابعة البحث بسياقه.`,
+      : `${activeSearchState.search ? `لا يوجد «${activeSearchState.search}» معروض` : "لا توجد عروض مطابقة"} في سوق ${market.countryNameAr} الآن. جرّب اسمًا آخر أو وصفًا أقصر. سجّل الدخول لحفظ المحادثة ومتابعة البحث بسياقه.`),
     blocks: [
       {
         type: "LISTING_RESULTS",
