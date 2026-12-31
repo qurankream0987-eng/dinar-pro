@@ -297,7 +297,7 @@ await test("readiness derives its expected head from the current migration journ
   assert.equal(expectedJournal.at(-48)?.tag, "0092_driver_public_card");
   assert.equal(expectedJournal.at(-47)?.tag, "0093_ad_personalization");
   assert.equal(expectedJournal.at(-46)?.tag, "0094_arab_markets_open_at_launch");
-  assert.equal(expectedJournal.at(-1)?.tag, "0139_connect_offer_photo");
+  assert.equal(expectedJournal.at(-1)?.tag, "0140_search_rewrites");
   assert.equal(
     String(expectedJournal.at(-1)?.when),
     expectedApplied.at(-1)?.created_at,

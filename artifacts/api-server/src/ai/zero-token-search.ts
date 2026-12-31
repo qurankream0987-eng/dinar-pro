@@ -11,7 +11,8 @@
  * are rewritten, so a price bound the user wrote is never dropped. The model is asked only when both find nothing.
  */
 import { and, desc, eq, sql } from "drizzle-orm";
-import { db, offerSearchDocuments, offers } from "@workspace/db";
+import { db, offerSearchDocuments, offers, searchRewrites } from "@workspace/db";
+import { logger } from "../lib/logger";
 import { normalizeMarketplaceText } from "./arabic-normalization";
 import { itemTokens } from "../lib/arabic-search-terms";
 
@@ -29,10 +30,62 @@ const keyOf = (marketId: string, message: string) => `${marketId}:${normalizeMar
 /** Words with figures carry the user's own bounds; they are never rewritten or learned. */
 export const rewritable = (message: string) => !/[0-9٠-٩]/u.test(message) && message.trim().length <= 80;
 
-export function rememberRewrite(marketId: string, message: string, rewrite: string): void {
-  if (!rewritable(message) || !rewrite.trim() || normalizeMarketplaceText(rewrite) === normalizeMarketplaceText(message)) return;
+/** Resolves once the database copy (with the flag) is written; callers need not wait for it. */
+export function rememberRewrite(marketId: string, message: string, rewrite: string): Promise<void> {
+  if (!rewritable(message) || !rewrite.trim() || normalizeMarketplaceText(rewrite) === normalizeMarketplaceText(message)) return Promise.resolve();
   if (learned.size >= LEARNED_MAX) learned.delete(learned.keys().next().value!);
   learned.set(keyOf(marketId, message), { rewrite: rewrite.trim().slice(0, 160), at: Date.now() });
+  const messageKey = normalizeMarketplaceText(message).slice(0, 200);
+  return rewritesInDatabase() && messageKey ? storeRewrite(marketId, messageKey, rewrite.trim().slice(0, 160)) : Promise.resolve();
+}
+
+/** Tests only: what a restart does to the memory copy. */
+export function forgetLearnedRewritesInMemory(): void {
+  learned.clear();
+}
+
+/**
+ * DINAR_SEARCH_REWRITES_DB=true (off by default): learned rewrites are also kept in search_rewrites (migration
+ * 0140), so a deploy, a restart or another replica reuses them instead of asking the model again. The memory
+ * copy is still read first; the database is only read when it misses. A database failure only loses the reuse.
+ */
+export const rewritesInDatabase = (env: NodeJS.ProcessEnv = process.env) => env.DINAR_SEARCH_REWRITES_DB?.trim().toLowerCase() === "true";
+
+async function storeRewrite(marketId: string, messageKey: string, rewrite: string): Promise<void> {
+  try {
+    await db
+      .insert(searchRewrites)
+      .values({ marketId, messageKey, rewrite })
+      .onConflictDoUpdate({ target: [searchRewrites.marketId, searchRewrites.messageKey], set: { rewrite, updatedAt: sql`now()` } });
+  } catch (error) {
+    logger.warn({ event: "search_rewrite_store_failed", reason: error instanceof Error ? error.name : "unknown" }, "learned rewrite not stored");
+  }
+}
+
+/** The learned rewrite from memory, else (with the flag) from the database; undefined when none is fresh. */
+export async function learnedRewriteDurable(marketId: string, message: string, now = Date.now()): Promise<string | undefined> {
+  const remembered = learnedRewrite(marketId, message);
+  if (remembered || !rewritesInDatabase() || !rewritable(message)) return remembered;
+  const messageKey = normalizeMarketplaceText(message).slice(0, 200);
+  if (!messageKey) return undefined;
+  try {
+    const [row] = await db
+      .select({ rewrite: searchRewrites.rewrite, updatedAt: searchRewrites.updatedAt })
+      .from(searchRewrites)
+      .where(and(eq(searchRewrites.marketId, marketId), eq(searchRewrites.messageKey, messageKey)))
+      .limit(1);
+    if (!row || now - row.updatedAt.getTime() > LEARNED_TTL_MS) return undefined;
+    if (learned.size >= LEARNED_MAX) learned.delete(learned.keys().next().value!);
+    learned.set(keyOf(marketId, message), { rewrite: row.rewrite, at: row.updatedAt.getTime() });
+    void db
+      .update(searchRewrites)
+      .set({ hits: sql`${searchRewrites.hits} + 1` })
+      .where(and(eq(searchRewrites.marketId, marketId), eq(searchRewrites.messageKey, messageKey)))
+      .catch(() => undefined);
+    return row.rewrite;
+  } catch {
+    return undefined;
+  }
 }
 
 export function learnedRewrite(marketId: string, message: string): string | undefined {

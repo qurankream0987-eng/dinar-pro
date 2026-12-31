@@ -981,6 +981,13 @@
       "when": 1798453200000,
       "tag": "0139_connect_offer_photo",
       "breakpoints": true
+    },
+    {
+      "idx": 140,
+      "version": "7",
+      "when": 1798539600000,
+      "tag": "0140_search_rewrites",
+      "breakpoints": true
     }
   ]
 }

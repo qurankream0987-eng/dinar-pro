@@ -2,7 +2,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { pool } from "@workspace/db";
-import { learnedRewrite, rememberRewrite, rewritable, trigramSimilarity, spellingCorrection } from "../src/ai/zero-token-search";
+import { forgetLearnedRewritesInMemory, learnedRewrite, learnedRewriteDurable, rememberRewrite, rewritable, trigramSimilarity, spellingCorrection } from "../src/ai/zero-token-search";
 
 after(() => pool.end());
 
@@ -43,5 +43,30 @@ test("a misspelt item word is corrected from the market's own published listings
   } finally {
     await pool.query(`delete from offers where id = $1`, [id]);
     await pool.query(`delete from users where id = $1`, [id]);
+  }
+});
+
+test("with DINAR_SEARCH_REWRITES_DB a learned rewrite outlives a restart, per market, and expires after a week", async () => {
+  const before = process.env.DINAR_SEARCH_REWRITES_DB;
+  try {
+    process.env.DINAR_SEARCH_REWRITES_DB = "false";
+    await rememberRewrite("JO", "بدي بوط شتوي", "حذاء شتوي");
+    forgetLearnedRewritesInMemory();
+    assert.equal(await learnedRewriteDurable("JO", "بدي بوط شتوي"), undefined, "off: the memory copy only, lost on restart");
+
+    process.env.DINAR_SEARCH_REWRITES_DB = "true";
+    await rememberRewrite("JO", "بدي بوط شتوي", "حذاء شتوي");
+    forgetLearnedRewritesInMemory();
+    assert.equal(await learnedRewriteDurable("JO", "بدي بوط شتوي"), "حذاء شتوي", "read back from the database");
+    assert.equal(learnedRewrite("JO", "بدي بوط شتوي"), "حذاء شتوي", "and kept in memory again");
+    forgetLearnedRewritesInMemory();
+    assert.equal(await learnedRewriteDurable("SA", "بدي بوط شتوي"), undefined, "another market does not see it");
+    assert.equal(await learnedRewriteDurable("JO", "بدي بوط شتوي", Date.now() + 8 * 24 * 60 * 60_000), undefined, "older than a week is not used");
+    await rememberRewrite("JO", "بوط تحت 30", "حذاء");
+    assert.equal(await learnedRewriteDurable("JO", "بوط تحت 30"), undefined, "words with figures are never stored");
+  } finally {
+    if (before === undefined) delete process.env.DINAR_SEARCH_REWRITES_DB;
+    else process.env.DINAR_SEARCH_REWRITES_DB = before;
+    forgetLearnedRewritesInMemory();
   }
 });

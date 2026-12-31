@@ -224,6 +224,8 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   { tag: "0138_store_ad_orders", sha256: "c300f62c97abc7588371261ea3533a1c3efca85155206b0e3ab1c2dcfe55a775" },
   // 0139 (2026-12-28, connected stores' photos): one nullable column; additive.
   { tag: "0139_connect_offer_photo", sha256: "bf5a2908469efa4cd5d392bd6817b38731ce33f5cc05b669430229eb94c21276" },
+  // 0140 (2026-12-31, learned search rewrites): one new table; additive.
+  { tag: "0140_search_rewrites", sha256: "944f1e2dd4da140202bacf78ec4066c54044d5d8b6de475ea194c8e45124e931" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

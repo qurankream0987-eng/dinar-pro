@@ -216,6 +216,7 @@ test("clone migration accepts only the reviewed journal (every entry hashed and 
     "0137_sales_store_package",
     "0138_store_ad_orders",
     "0139_connect_offer_photo",
+    "0140_search_rewrites",
   ]);
   // Drizzle applies a migration only if its journal timestamp is newer than the last applied one:
   // an out-of-order `when` is skipped silently (found 2026-11-25 when 0067 outdated 0068/0069).
