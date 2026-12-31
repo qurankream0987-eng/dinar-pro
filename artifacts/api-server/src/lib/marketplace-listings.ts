@@ -47,6 +47,7 @@ import { SEARCH_PLACEMENTS, SERVING_PAYMENT_STATUSES } from "./promotions";
 import { redactListingContactText } from "./listing-contact";
 import { assertMarketLegalCapability } from "./d16-readiness";
 import { semanticRerank } from "../ai/hybrid-search";
+import { orderByRelevance, RELEVANCE_POOL, searchRelevanceEnabled } from "./search-relevance";
 
 export type OfferRow = {
   offer: typeof offers.$inferSelect;
@@ -509,13 +510,16 @@ export async function searchMarketplaceListingsSplit(
     options.ownSellerId || options.sponsoredPlacement === false || !defaultView || options.allowedIds
       ? 0
       : options.sponsoredSlots ?? (await getCommercialPolicy(market.id)).searchSponsoredSlots;
+  // Phase 1 (DINAR_SEARCH_RELEVANCE): a conversational word search in the default order reads a bounded pool of
+  // its matches and orders them by how closely their titles match (search-relevance.ts), not newest first.
+  const relevance = searchRelevanceEnabled() && Boolean(options.conversational) && !sortField && !options.allowedIds && tokens.length > 0;
   const matchedRows: OfferRow[] =
     engine === "LEGACY"
       ? await legacyCandidates(market.id, accepted)
       : await sqlCandidates({
           market,
           accepted,
-          limit,
+          limit: relevance ? Math.max(limit, RELEVANCE_POOL) : limit,
           options,
           categoryRow,
           sortField,
@@ -554,12 +558,19 @@ export async function searchMarketplaceListingsSplit(
     });
   }
   // H6 hybrid stage: reorders only what the lexical search admitted; off unless enabled with an adapter.
+  let hybridApplied = false;
   if (!sortField && !options.allowedIds && term.trim() && matchedRows.length > 1) {
     const hybrid = await semanticRerank({ query: term, marketId: market.id, lexicalIds: matchedRows.map((row) => row.offer.id) });
     if (hybrid.applied) {
+      hybridApplied = true;
       const position = new Map(hybrid.order.map((id, index) => [id, index]));
       matchedRows.sort((a, b) => (position.get(a.offer.id) ?? Number.MAX_SAFE_INTEGER) - (position.get(b.offer.id) ?? Number.MAX_SAFE_INTEGER));
     }
+  }
+  // Meaning already ordered the matches when the hybrid stage ran; otherwise the words do (no model, no tokens).
+  if (relevance && !hybridApplied && matchedRows.length > 1) {
+    const ordered = orderByRelevance(matchedRows, (row) => normalizeSearch(String(row.offer.data.title ?? "")), tokens);
+    matchedRows.splice(0, matchedRows.length, ...ordered);
   }
   // «سماعات» lists headphones before a watch that comes with them, in every order (stable: ties keep theirs).
   if (options.conversational && !options.allowedIds && tokens.length) {
