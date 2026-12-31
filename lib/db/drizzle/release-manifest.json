@@ -566,5 +566,9 @@
   {
     "tag": "0141_partner_registry",
     "sha256": "73595e5822e84cf0dc763864e90f669ced2d20ffbb3faee0588e41cb00cec8d1"
+  },
+  {
+    "tag": "0142_delivery_events",
+    "sha256": "a2a35b213d803c2d9bca90ff81210febaeb1311cd172bc2aca273f70ee6d80da"
   }
 ]

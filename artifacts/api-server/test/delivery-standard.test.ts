@@ -1,0 +1,183 @@
+/**
+ * Jassim's one delivery standard (delivery phase 1, DINAR_DELIVERY_STANDARD): every carrier's word in one
+ * vocabulary, logged append-only beside order_deliveries. Same harness as order-delivery.test.ts: disposable
+ * loopback DB, the company's system is a stub, no network.
+ */
+import "./listing-photo-shim";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
+import { randomBytes } from "node:crypto";
+import { db, deliveryEvents, driverProfiles, markets, orderDeliveries, orders, pool } from "@workspace/db";
+import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
+
+requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
+delete process.env.BDINAR_COMMERCE_MODE;
+process.env.DINAR_DIRECT_ORDERS = "true";
+process.env.DINAR_DELIVERY_STANDARD = "true";
+process.env.DINAR_MY_PLACE = "true";
+process.env.DINAR_CONNECT_ENABLED = "true";
+process.env.DINAR_CONNECT_LIVE_CALLS = "true";
+process.env.DINAR_PUSH = "true";
+process.env.DINAR_CONNECT_VAULT_KEY = randomBytes(32).toString("base64");
+const { default: app } = await import("../src/app");
+const { cancelArguments, carrierArguments, carrierStatusOf, receiptOf, setOrderDeliveryNetworkForTests, suggestCarrier } = await import("../src/lib/order-delivery");
+const { company, stubCompanySystem } = await import("./delivery-company-fixture");
+const { getRecentNotifyLogsForTests } = await import("../src/lib/notify");
+const { orderAnnouncementsSettled } = await import("../src/lib/order-events");
+/** Who was told what since `from`. */
+const told = async (from: number) => { await orderAnnouncementsSettled(); return getRecentNotifyLogsForTests().slice(from).map((log) => [log.event, log.recipientId]); };
+app.locals.conversationModelGateway = {
+  async proposeToolCall() {
+    return { id: "c", name: "dinarConversationTurn", arguments: JSON.stringify({ responseKind: "CONVERSATIONAL_RESPONSE", confidence: 0.9, conversationalReply: "إجابة عامة." }) };
+  },
+};
+const server = app.listen(0, "127.0.0.1");
+await new Promise<void>((resolve) => server.once("listening", resolve));
+const base = `http://127.0.0.1:${(server.address() as any).port}/api`;
+let ip = 0;
+async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie), cookie);
+  const response = await fetch(base + path, {
+    method,
+    headers: { ...(method !== "GET" ? { "content-type": "application/json" } : {}), ...(cookie ? { cookie } : {}), ...(path.startsWith("/auth/") ? { "X-Forwarded-For": `198.49.${Math.floor(ip / 250)}.${(ip++ % 250) + 1}` } : {}) },
+    body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
+  });
+  const raw = await response.text();
+  let data: any;
+  try { data = JSON.parse(raw); } catch { data = undefined; }
+  return { status: response.status, data, raw, cookie: response.headers.get("set-cookie")?.split(";")[0] ?? "" };
+}
+const phoneBase = 56_600_000 + ((Date.now() + process.pid) % 90_000);
+let offset = 0;
+async function register(name: string) {
+  const phoneNumber = String(phoneBase + 3 * offset++);
+  const started = await request("/auth/phone-verification/challenges", "POST", { phoneCountryCode: "+965", phoneNumber });
+  const verified = await request("/auth/phone-verification/challenges/verify", "POST", { challengeId: started.data.challengeId, code: started.data.developmentCode });
+  const password = `Direct-${randomUUID().slice(0, 10)}!`;
+  const created = await request("/auth/register", "POST", { displayName: name, phoneCountryCode: "+965", phoneNumber, accountCountry: "KW", password, confirmPassword: password, acceptTerms: true, verificationToken: verified.data.verificationToken });
+  assert.equal(created.status, 201, created.raw);
+  assert.equal((await request("/account/market", "PATCH", { marketId: "JO" }, created.cookie)).status, 200);
+  return { id: created.data.user.id as string, cookie: created.cookie };
+}
+await db.update(markets).set({ isActive: true, status: "ACTIVE" }).where(eq(markets.id, "JO"));
+const [seller, buyer, driver, other, office, system] = await Promise.all(["بائع التوصيل", "مشتري التوصيل", "سائق أول", "سائق ثان", "صاحب مكتب", "صاحب نظام"].map(register));
+const TOKEN = [...randomUUID().slice(0, 6)].map((char) => "قمزدلفنسعرطبكهوج"[parseInt(char, 16)] ?? "ق").join("");
+async function publish(title: string, fulfilmentType: "PICKUP" | "DELIVERY" | "SERVICE", extra: object = {}) {
+  const made = await request("/listings", "POST", { title: `${title} ${TOKEN}`, description: "منتج للاختبار فقط من المجموعة", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان", attributes: {}, unitPrice: "10.000", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType, imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, contactPhone: "+962790000321", ...extra }, seller!.cookie);
+  assert.equal(made.status, 201, made.raw);
+  return made.data.id as string;
+}
+
+const ADDRESS = { city: "عمان", area: "الجبيهة", details: "شارع الاختبار 5" };
+const get = (path: string, who: { cookie: string }) => request(path, "GET", undefined, who.cookie);
+const post = (path: string, body: object, who: { cookie: string }) => request(path, "POST", body, who.cookie);
+/** A live order of one unit at 10 dinars. */
+async function live(fulfilment: "PICKUP" | "DELIVERY", method: "CASH_IN_PERSON" | "CLIQ" = "CASH_IN_PERSON") {
+  const listingId = await publish("طرد", fulfilment);
+  const placed = await post("/direct-orders", { listingId, ref: randomUUID(), quantity: 1, method, phone: "+962790000555", expectedSubtotalMinor: 10_000, ...(fulfilment === "DELIVERY" ? { address: ADDRESS } : {}) }, buyer!);
+  assert.equal(placed.status, 201, placed.raw);
+  const accepted = await post(`/direct-orders/${placed.data.orderId}/accept`, method === "CLIQ" ? { cliq: "SELLER1" } : {}, seller!);
+  assert.equal(accepted.data.status, "ACCEPTED", accepted.raw);
+  return placed.data.orderId as string;
+}
+const codeOf = async (id: string) => (await get(`/orders/${id}/closure`, buyer!)).data.handoverCode as string;
+const wrong = (code: string) => (code === "0000" ? "1111" : "0000");
+const carriers = async (id: string, who: { cookie: string }) => (await get(`/direct-orders/${id}/carriers`, who)).data.options as { id: string; kind: string; name: string; fee: string | null }[];
+const profile = { marketId: "JO", status: "APPROVED", availability: "AVAILABLE", serviceCity: "عمان" };
+const [first, second] = [randomUUID(), randomUUID()];
+await db.insert(driverProfiles).values([
+  { id: first, userId: driver!.id, ...profile, vehicleType: "CAR", serviceAreas: ["خلدا"], deliveryPriceNote: "2 دينار داخل عمان", publicPhone: "+962790000777", publicPhoneConsentAt: new Date() },
+  { id: second, userId: other!.id, ...profile, vehicleType: "MOTORCYCLE" },
+]);
+const std = await import("../src/lib/delivery-standard");
+const { deliveryTimelines } = await import("../src/lib/delivery-events");
+const logOf = async (orderId: string) => (await db.select().from(deliveryEvents).where(eq(deliveryEvents.orderId, orderId))).sort((a, b) => a.observedAt.getTime() - b.observedAt.getTime() || a.createdAt.getTime() - b.createdAt.getTime());
+
+await test("DS-01 pure: one vocabulary, forward only, every old word read, unknown words change nothing", () => {
+  assert.equal(std.canAdvance("REQUESTED", "ACCEPTED"), true);
+  assert.equal(std.canAdvance("IN_TRANSIT", "ACCEPTED"), false, "never backwards");
+  assert.equal(std.canAdvance("DELIVERED", "FAILED"), false, "an end is final");
+  assert.equal(std.canAdvance("ACCEPTED", "EXPIRED"), false, "only an unanswered request expires");
+  assert.equal(std.canAdvance("REQUESTED", "DELIVERED"), false, "nobody delivers what nobody accepted");
+  assert.equal(std.canAdvance("PICKED_UP", "FAILED"), true);
+  assert.deepEqual(["picked_up", "Out for delivery", "Delivery failed - customer no answer", "Returned to sender", "canceled", "Delivered", "rejected", "تم الاستلام", "???", ""].map(std.carrierWordOf), ["PICKED_UP", "IN_TRANSIT", "FAILED", "FAILED", "CANCELLED", "DELIVERED", "DECLINED", "PICKED_UP", null, null]);
+  assert.equal(std.failureReasonOf("customer no answer"), "BUYER_UNAVAILABLE");
+  assert.equal(std.failureReasonOf("wrong address"), "ADDRESS_UNREACHABLE");
+  assert.deepEqual(["ON_THE_WAY", "SENT", "READY_FOR_PICKUP", "HANDED_OFF"].map((word, i) => [std.fromOrderDelivery, std.fromManualRequest, std.fromFulfillment, std.fromProgressEvent][i]!(word)), ["IN_TRANSIT", "REQUESTED", "ACCEPTED", "DELIVERED"]);
+  assert.equal(std.fromOrderDelivery("SOMETHING"), null);
+  assert.equal(std.rowStatusOf("FAILED"), "CANCELLED", "a failure frees the order for another carrier");
+  assert.equal(std.rowStatusOf("PICKED_UP"), "ON_THE_WAY");
+  assert.equal(std.standardStatusOf("ON_THE_WAY", [{ status: "REQUESTED" }, { status: "ACCEPTED" }, { status: "PICKED_UP" }]), "PICKED_UP", "the row's coarser word does not undo a logged pick-up");
+  assert.equal(std.standardStatusOf("CANCELLED", [{ status: "REQUESTED" }, { status: "FAILED" }]), "FAILED");
+  assert.equal(std.standardStatusOf("ACCEPTED", []), "ACCEPTED", "a step taken before the log existed still shows");
+  assert.equal(std.standardStatusOf("ACCEPTED", [{ status: "DELIVERED" }, { status: "ACCEPTED" }]), "ACCEPTED", "an out-of-order word is ignored");
+  assert.deepEqual(std.trackingSteps("PICKED_UP").map((step) => step.state), ["done", "done", "current", "ahead", "ahead"]);
+  assert.equal(std.deliveryStandardOn({}), false, "off unless the owner turns it on");
+});
+
+await test("DS-02 an independent driver: each step logged once, by who said it, and the log cannot be changed", async () => {
+  const id = await live("DELIVERY");
+  assert.equal((await post(`/direct-orders/${id}/carrier`, { option: `d:${first}` }, seller!)).status, 201);
+  const job = `/delivery-jobs/${(await get("/delivery-jobs", driver!)).data.jobs[0].id}`;
+  await post(job, { action: "ACCEPT" }, driver!);
+  await post(job, { action: "ON_THE_WAY" }, driver!);
+  await post(job, { action: "ON_THE_WAY" }, driver!);
+  assert.equal((await post(job, { action: "DELIVERED", code: await codeOf(id) }, driver!)).status, 200);
+  const log = await logOf(id);
+  assert.deepEqual(log.map((row) => [row.status, row.source]), [["REQUESTED", "REQUEST"], ["ACCEPTED", "DRIVER"], ["IN_TRANSIT", "DRIVER"], ["DELIVERED", "BUYER_CODE"]]);
+  assert.doesNotMatch(JSON.stringify(log), /شارع الاختبار|790000555/u, "the log holds no address or number");
+  await assert.rejects(db.update(deliveryEvents).set({ status: "FAILED" }).where(eq(deliveryEvents.orderId, id)), (error: any) => /append-only/u.test(String(error?.cause?.message ?? error?.message)));
+  const [row] = await db.select().from(orderDeliveries).where(eq(orderDeliveries.orderId, id));
+  const timeline = (await deliveryTimelines([row!.id])).get(row!.id)!;
+  assert.equal(std.standardStatusOf(row!.status, timeline), "DELIVERED");
+});
+
+await test("DS-03 a company's system: picked up kept apart from on the road, a failure logged with its reason and the order freed", async () => {
+  let state = "accepted";
+  const { network } = stubCompanySystem((path) => (path.endsWith("/track") ? { status: state, reason: "customer no answer" } : { trackingNumber: "TRK-S1" }));
+  setOrderDeliveryNetworkForTests(network);
+  const read = (path: string, queryParams: string[]) => ({ protocol: "OPENAPI", method: "GET", path, pathParams: [], queryParams, body: false });
+  const partnerId = await company(system!, "شحن المعيار", [
+    { name: "createShipment", capability: "CREATE", properties: ["pickupAddress", "deliveryAddress", "customerPhone", "description"], required: ["pickupAddress", "deliveryAddress", "customerPhone", "description"], operation: { protocol: "OPENAPI", method: "POST", path: "/shipments", pathParams: [], queryParams: [], body: true } },
+    { name: "track", capability: "TRACK", properties: ["trackingNumber"], required: ["trackingNumber"], operation: read("/track", ["trackingNumber"]) },
+  ]);
+  const id = await live("DELIVERY");
+  assert.equal((await post(`/direct-orders/${id}/carrier`, { option: `c:${partnerId}` }, seller!)).status, 201);
+  const look = async () => {
+    await db.update(orderDeliveries).set({ syncedAt: null }).where(eq(orderDeliveries.orderId, id));
+    return (await get(`/direct-orders/${id}`, buyer!)).data.carrier;
+  };
+  assert.equal((await look()).current.status, "ACCEPTED");
+  state = "picked_up";
+  assert.equal((await look()).current.status, "ON_THE_WAY", "the row's own word is unchanged for the cards of today");
+  state = "picked_up";
+  await look();
+  state = "delivery_failed";
+  await look();
+  const log = await logOf(id);
+  assert.deepEqual(log.map((row) => [row.status, row.source, row.providerStatus]), [["REQUESTED", "REQUEST", null], ["ACCEPTED", "CARRIER_API", "accepted"], ["PICKED_UP", "CARRIER_API", "picked_up"], ["FAILED", "CARRIER_API", "delivery_failed"]]);
+  assert.equal(log.at(-1)!.reason, "BUYER_UNAVAILABLE");
+  const [row] = await db.select().from(orderDeliveries).where(eq(orderDeliveries.orderId, id));
+  assert.equal(row!.status, "CANCELLED", "the order can ask another carrier");
+  assert.equal((row!.receipt as Record<string, unknown>).jassimCancellationNotice, undefined, "the company is not told to cancel what it reported failed");
+  assert.equal(std.standardStatusOf(row!.status, (await deliveryTimelines([row!.id])).get(row!.id)!), "FAILED");
+  assert.ok((await carriers(id, seller!)).some((option) => option.id === `d:${first}`), "another carrier may be asked");
+});
+
+await test("DS-04 off: nothing is logged and the company's word is read as before", async () => {
+  process.env.DINAR_DELIVERY_STANDARD = "false";
+  try {
+    const id = await live("DELIVERY");
+    assert.equal((await post(`/direct-orders/${id}/carrier`, { option: `d:${first}` }, seller!)).status, 201);
+    assert.equal((await logOf(id)).length, 0);
+  } finally {
+    process.env.DINAR_DELIVERY_STANDARD = "true";
+  }
+});
+
+setOrderDeliveryNetworkForTests(undefined);
+server.close();
+await pool.end();

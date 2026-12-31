@@ -30,6 +30,8 @@ import { CANCEL_MARK, OPEN_DELIVERY, carrierCancelSyncOn, closeDeliveryLink, mar
 import { resolveMarket } from "./markets";
 import { readDeliveryRequest } from "./notify-store";
 import { driverProfileFor, driverWorkBlock, VEHICLE_LABELS, type VehicleType } from "./driver";
+import { noteDelivery } from "./delivery-events";
+import { canAdvance, carrierWordOf, deliveryStandardOn, failureReasonOf, fromOrderDelivery, rowStatusOf, type DeliveryStatus } from "./delivery-standard";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
 type Row = typeof orderDeliveries.$inferSelect;
@@ -249,9 +251,10 @@ async function expireStale(orderId: string) {
   await db.transaction(async (tx) => {
     const gone = await tx.update(orderDeliveries).set({ status: "EXPIRED", updatedAt: now })
       .where(and(eq(orderDeliveries.orderId, orderId), eq(orderDeliveries.status, "REQUESTED"), inArray(orderDeliveries.kind, ["DRIVER", "LINK"]), lt(orderDeliveries.createdAt, new Date(now.getTime() - ANSWER_MS))))
-      .returning({ requestId: orderDeliveries.manualRequestId });
+      .returning({ requestId: orderDeliveries.manualRequestId, id: orderDeliveries.id, orderId: orderDeliveries.orderId, marketId: orderDeliveries.marketId });
     for (const { requestId } of gone) await closeDeliveryLink(tx, requestId, "CANCELLED", now);
-  });
+    return gone;
+  }).then(async (gone) => { for (const row of gone) await noteDelivery(row, { status: "EXPIRED", source: "SYSTEM", at: now }); });
 }
 
 async function ownOrder(actorId: string, orderId: string, market: Market): Promise<Order> {
@@ -321,6 +324,7 @@ export async function requestCarrier(input: { actorId: string; orderId: string; 
   if (chosen.kind === "DRIVER") {
     const [profile] = await db.select({ userId: driverProfiles.userId }).from(driverProfiles).where(eq(driverProfiles.id, target));
     await insert({ driverId: profile!.userId });
+    await noteDelivery({ id, orderId: trip.order.id, marketId: input.market.id }, { status: "REQUESTED", source: "REQUEST" });
     announceCarrierAsked(trip.order.id, { userId: profile!.userId });
     return;
   }
@@ -343,9 +347,12 @@ export async function requestCarrier(input: { actorId: string; orderId: string; 
     await db.update(orderDeliveries)
       .set(company.manual ? { manualRequestId: data?.requestId ?? null } : { receipt: receiptOf(data), syncedAt: new Date(), ...(base.feeNote ? {} : { feeNote: quoteLine(data) }) })
       .where(eq(orderDeliveries.id, id));
+    await noteDelivery({ id, orderId: trip.order.id, marketId: input.market.id }, { status: "REQUESTED", source: "REQUEST" });
     announceCarrierAsked(trip.order.id, { partnerId: target });
   } catch (error) {
     await db.update(orderDeliveries).set({ status: "DECLINED", updatedAt: new Date() }).where(eq(orderDeliveries.id, id));
+    const refused = (error as { code?: string }).code === "CARRIER_REFUSED";
+    await noteDelivery({ id, orderId: trip.order.id, marketId: input.market.id }, { status: "DECLINED", source: refused ? "CARRIER_API" : "SYSTEM" });
     if ((error as { expose?: boolean }).expose && (error as { code?: string }).code === "CARRIER_REFUSED") throw error;
     logger.warn({ orderId: input.orderId, code: (error as { code?: string }).code ?? "PROVIDER_ERROR" }, "carrier did not take the delivery");
     throw fail(502, "تعذر الوصول إلى نظام الشركة، ولا أعرف إن وصلها الطلب. اسألها أو اختر غيرها.", "CARRIER_UNREACHABLE");
@@ -361,7 +368,8 @@ export async function cancelCarrier(input: { actorId: string; orderId: string; m
       .returning();
     if (!row) throw fail(409, "لا يمكن إلغاء التوصيل بعد خروجه.", "DELIVERY_LOCKED");
     await closeDeliveryLink(tx, row.manualRequestId, "CANCELLED", now);
-  });
+    return row;
+  }).then((row) => noteDelivery(row, { status: "CANCELLED", source: "PARTY", at: now }));
   await tellCompaniesCancelled(input.orderId);
 }
 
@@ -466,9 +474,29 @@ async function syncSystem(row: Row, market: Market): Promise<Row> {
   const read = await callConnectTool({ actorId: row.requestedBy, market, integrationId: tracker.integrationId, toolName: tracker.name, arguments: args, ...connect() }).catch(() => null);
   if (read?.status !== "EXECUTED") return row;
   const data = read.result.data as Record<string, unknown> | null;
-  const next = carrierStatusOf(typeof data === "object" && data ? data.status ?? data.state : data);
+  const word = typeof data === "object" && data ? data.status ?? data.state : data;
+  if (deliveryStandardOn()) return applyCarrierWord(row, word, "CARRIER_API", { reason: typeof data === "object" && data ? data.reason ?? data.failure_reason : null, at: now });
+  const next = carrierStatusOf(word);
   if (!next || (next !== "CANCELLED" && ORDER_OF.indexOf(next) <= ORDER_OF.indexOf(row.status))) return row;
   const [updated] = await db.update(orderDeliveries).set({ status: next, updatedAt: now }).where(and(eq(orderDeliveries.id, row.id), eq(orderDeliveries.status, row.status))).returning();
+  if (updated && next === "ON_THE_WAY") announceOrder(row.orderId, "picked_up");
+  return updated ?? row;
+}
+
+/**
+ * A company's own word about its delivery (its system read, or its signed webhook), applied as the standard:
+ * logged as said, and the row moves forward only. A failure closes the row (CANCELLED, without telling the
+ * company back, since the word came from it) so that another carrier can be asked; the log keeps FAILED.
+ */
+export async function applyCarrierWord(row: Row, word: unknown, source: "CARRIER_API" | "CARRIER_WEBHOOK", extra: { reason?: unknown; providerEventId?: string | null; at?: Date } = {}): Promise<Row> {
+  const status: DeliveryStatus | null = carrierWordOf(word);
+  if (!status) return row;
+  const at = extra.at ?? new Date();
+  await noteDelivery(row, { status, source, providerStatus: String(word ?? "").slice(0, 80), providerEventId: extra.providerEventId ?? null, reason: status === "FAILED" ? failureReasonOf(extra.reason ?? word) : null, at });
+  const current = fromOrderDelivery(row.status);
+  const next = rowStatusOf(status);
+  if (!current || next === row.status || !canAdvance(current, status === "PICKED_UP" ? "IN_TRANSIT" : status)) return row;
+  const [updated] = await db.update(orderDeliveries).set({ status: next, updatedAt: at }).where(and(eq(orderDeliveries.id, row.id), eq(orderDeliveries.status, row.status))).returning();
   if (updated && next === "ON_THE_WAY") announceOrder(row.orderId, "picked_up");
   return updated ?? row;
 }
@@ -571,6 +599,7 @@ async function move(row: Row, to: "ACCEPTED" | "DECLINED" | "ON_THE_WAY" | "CANC
   if (row.status === to) return;
   const [updated] = await db.update(orderDeliveries).set({ status: to, updatedAt: new Date() }).where(and(eq(orderDeliveries.id, row.id), inArray(orderDeliveries.status, FROM[to]!))).returning();
   if (!updated) throw fail(409, "تغيّرت حالة التوصيل. حدّث البطاقة.", "DELIVERY_CHANGED");
+  await noteDelivery(row, { status: fromOrderDelivery(to)!, source: actorId ? (row.kind === "DRIVER" ? "DRIVER" : "PARTY") : row.kind === "LINK" ? "CARRIER_LINK" : "SYSTEM" });
   if (to === "ON_THE_WAY") announceOrder(row.orderId, "picked_up", actorId);
   // A company's link already tells whoever asked; the driver's answer is told here.
   else if (row.kind === "DRIVER" && to !== "CANCELLED") announceCarrierAnswer(row.orderId, row.requestedBy, to);
@@ -596,6 +625,7 @@ async function handOver(row: Row, driverId: string | null, code: string) {
   });
   if (result.outcome === "REJECTED") throw fail(422, `رمز التسليم غير صحيح. المحاولات المتبقية: ${result.attemptsRemaining}`, "HANDOVER_CODE_WRONG");
   if (result.outcome === "LOCKED") throw fail(423, "قُفل رمز التسليم. يؤكد المشتري الاستلام من حسابه.", "HANDOVER_LOCKED");
+  await noteDelivery(row, { status: "DELIVERED", source: "BUYER_CODE" });
   announceOrderChange(before, result.order, driverId);
 }
 
