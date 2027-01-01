@@ -30,6 +30,8 @@ import { METHOD_LABELS, deliveryOptions, selectDeliveryMethod, type DeliveryMeth
 import { checkoutForActor, orderClosingStepForActor, runOrderAction } from "../routes/marketplace";
 import { STEP_EFFECT, STEP_RULES, type OrderStep } from "./order-control-turn";
 import { afterAcceptance } from "../lib/direct-orders";
+import { answerFare, answerJob, cancelCarrier, deliverOwn, latestDeliveryOf, requestCarrier } from "../lib/order-delivery";
+import { DELIVERY_STEPS, DELIVERY_STEP_EFFECT, type DeliveryStep } from "./delivery-control-turn";
 import { setOrderContactConsent } from "../lib/order-contact-consent";
 import { confirmCourierFare, proposeCourierFare } from "../lib/courier-economics";
 import { createTestPaymentIntent, paymentSimulationEnabled } from "../routes/payments";
@@ -351,6 +353,8 @@ type ServerSnapshot = {
   inquiryTitle?: string;
   /** Batch 2 of full chat control: the actor's role in the order an ORDER_STEP targets. */
   orderRole?: "BUYER" | "SELLER";
+  /** The delivery steps by words: whether the actor is a party to the order or the driver carrying it. */
+  deliveryActor?: "PARTY" | "DRIVER";
 };
 
 type ActionDefinition = {
@@ -487,6 +491,27 @@ async function readOrderForStep(actorId: string, key: string, tx: any = db): Pro
   };
 }
 
+const DELIVERY_KEY = /^delivery:([0-9a-f-]{36})$/;
+async function readDeliveryForStep(actorId: string, key: string, tx: any = db): Promise<ServerSnapshot | undefined> {
+  const match = DELIVERY_KEY.exec(key);
+  if (!match) return undefined;
+  const [order] = await tx.select().from(orders).where(eq(orders.id, match[1]!));
+  if (!order) return undefined;
+  const row = await latestDeliveryOf(order.id);
+  const party = order.buyerId === actorId || order.sellerId === actorId;
+  if (!party && row?.driverId !== actorId) return undefined;
+  const [actor] = await tx.select({ status: users.status }).from(users).where(eq(users.id, actorId));
+  if (!actor) return undefined;
+  return {
+    actorStatus: actor.status, actorMarketId: order.marketId, resourceMarketId: order.marketId, resourceStatus: order.status, ownerId: actorId,
+    unitPriceMinor: null, available: null,
+    version: `${order.status}:${row?.id ?? "-"}:${row?.status ?? "-"}:${row?.fareState ?? "-"}:${row?.fareMinor ?? "-"}`,
+    deliveryActor: party ? "PARTY" : "DRIVER",
+    inquiryTitle: String(order.data?.listingTitle ?? ""),
+  };
+}
+const DRIVER_STEP_ACTION = { DRIVER_ACCEPT: "ACCEPT", DRIVER_DECLINE: "DECLINE", DRIVER_QUOTE: "QUOTE", DRIVER_WAY: "ON_THE_WAY", DRIVER_DONE: "DELIVERED" } as const;
+
 /** Only these names can ever be reviewed or executed; each delegates to an existing authority. */
 export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
   /**
@@ -606,6 +631,35 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
       }
       const updated = await orderClosingStepForActor({ actorId, orderId, step, ...(step === "HANDOVER_CODE" ? { code: String(values.code) } : {}) });
       return { orderId, status: updated.status };
+    },
+  },
+  /** Delivery steps by typing, voice or call (DINAR_DELIVERY_CHAT): the card's own authorities, after «نعم». */
+  DELIVERY_STEP: {
+    required: ["targetResource", "step", "summary"],
+    requiresConfirmation: true,
+    read: readDeliveryForStep,
+    allowed: (snapshot, _actorId, input) => {
+      const step = String(input.step);
+      if (!DELIVERY_STEPS.includes(step as DeliveryStep)) return "خطوة غير معروفة";
+      if (step.startsWith("DRIVER_") !== (snapshot.deliveryActor === "DRIVER")) return step.startsWith("DRIVER_") ? "هذه الخطوة لمن يوصل الطلب" : "هذه الخطوة لطرفي الطلب";
+      return undefined;
+    },
+    reviewLines: (snapshot, input) => [`الطلب: «${snapshot.inquiryTitle || "طلب"}»`, String(input.summary).slice(0, 300), DELIVERY_STEP_EFFECT[String(input.step) as DeliveryStep]],
+    execute: async ({ actorId, market, resourceId, values }) => {
+      const orderId = DELIVERY_KEY.exec(resourceId)?.[1];
+      if (!orderId) throw fail(404, "الطلب غير موجود");
+      const step = String(values.step) as DeliveryStep;
+      const input = { actorId, orderId, market };
+      if (step === "REQUEST") await requestCarrier({ ...input, option: String(values.option), ...(values.address ? { address: JSON.parse(String(values.address)) } : {}) });
+      else if (step === "FARE_YES" || step === "FARE_NO") await answerFare({ ...input, accept: step === "FARE_YES", ...(step === "FARE_YES" ? { fare: Number(values.fare) } : {}) });
+      else if (step === "OWN_START" || step === "OWN_WAY") await deliverOwn({ ...input, step: step === "OWN_START" ? "START" : "ON_THE_WAY" });
+      else if (step === "CANCEL") await cancelCarrier(input);
+      else {
+        const row = await latestDeliveryOf(orderId);
+        if (!row || row.driverId !== actorId) throw fail(409, "تغيّرت حالة التوصيل");
+        await answerJob({ actorId, id: row.id, market, action: DRIVER_STEP_ACTION[step], ...(step === "DRIVER_QUOTE" ? { fare: String(values.amount) } : {}), ...(step === "DRIVER_DONE" ? { code: String(values.code) } : {}) });
+      }
+      return { orderId, step };
     },
   },
   /** NEXT G2: one buyer–seller message, sent verbatim only after its author confirms it. */

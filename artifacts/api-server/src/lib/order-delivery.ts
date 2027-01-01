@@ -827,6 +827,32 @@ export async function ownDeliveryHandedOver(orderId: string): Promise<void> {
   }
 }
 
+// ─── Delivery steps by typing, voice or call (DINAR_DELIVERY_CHAT, with DINAR_CHAT_FULL_CONTROL) ──────────────────
+
+/** The conversation's delivery steps: the same authorities as the card's buttons, found by code, never by a model. */
+export const deliveryChatOn = (env: NodeJS.ProcessEnv = process.env) => deliveryStandardOn(env) && env.DINAR_CHAT_FULL_CONTROL === "true" && env.DINAR_DELIVERY_CHAT?.trim().toLowerCase() === "true";
+export type ChatDeliveryTarget = { orderId: string; title: string; as: "PARTY" | "DRIVER"; card: Awaited<ReturnType<typeof carrierView>> | null; job: ReturnType<typeof jobView> | null; row: Row | null };
+/** What the person can move by words right now: their own open direct orders, and the deliveries they carry. */
+export async function chatDeliveryTargets(actorId: string, market: Market): Promise<ChatDeliveryTarget[]> {
+  const own = await db.select().from(orders)
+    .where(and(eq(orders.marketId, market.id), or(eq(orders.buyerId, actorId), eq(orders.sellerId, actorId)), inArray(orders.status, ["ACCEPTED", "IN_PROGRESS"]), sql`${orders.data} ? 'direct'`))
+    .orderBy(desc(orders.createdAt)).limit(6);
+  const party = await Promise.all(own.map(async (order): Promise<ChatDeliveryTarget> => {
+    const card = await carrierView({ actorId, order, market }).catch(() => null);
+    const [row] = await deliveriesOf(order.id);
+    return { orderId: order.id, title: titleOf(order.data), as: "PARTY", card, job: null, row: row ?? null };
+  }));
+  const carried = await db.select({ row: orderDeliveries, order: orders }).from(orderDeliveries).innerJoin(orders, eq(orders.id, orderDeliveries.orderId))
+    .where(and(eq(orderDeliveries.driverId, actorId), eq(orderDeliveries.marketId, market.id), eq(orderDeliveries.kind, "DRIVER"), inArray(orderDeliveries.status, ["REQUESTED", "ACCEPTED", "ON_THE_WAY"]), notInArray(orders.status, NOTHING_TO_CARRY)))
+    .orderBy(desc(orderDeliveries.createdAt)).limit(6);
+  const agreements = await agreementsOf(carried.map(({ order }) => order.id));
+  return [...party, ...carried.map(({ row, order }): ChatDeliveryTarget => ({ orderId: order.id, title: titleOf(order.data), as: "DRIVER", card: null, job: jobView(row, order, agreements.get(order.id)), row }))];
+}
+/** The open or latest delivery of an order, for the review's state check. */
+export async function latestDeliveryOf(orderId: string): Promise<Row | null> {
+  return (await deliveriesOf(orderId))[0] ?? null;
+}
+
 // ─── The company without a system, through its link (called by connect/manual-link) ──────────────
 
 export async function deliveryOfLink(requestId: string) {

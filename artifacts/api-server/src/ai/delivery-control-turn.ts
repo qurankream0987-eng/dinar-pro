@@ -1,0 +1,215 @@
+/**
+ * Delivery steps from the one Jassim conversation (owner rule 2026-12-31: every party can do every step by
+ * typing, voice or call, the same path as the card; flag DINAR_DELIVERY_CHAT with DINAR_CHAT_FULL_CONTROL and
+ * the delivery standard, all off by default):
+ *  - whoever needs a carrier: «ابعتلي سائق», «اقبل أجرة السائق», «ارفض أجرة السائق», «ألغِ التوصيل»;
+ *  - the seller who carries it: «سأوصّله بنفسي», «خرجت للتوصيل»;
+ *  - the driver: «اقبل التوصيل», «أعتذر عن التوصيل», «أجرتي 3», «أنا في الطريق», «سلمت الطلب برمز 1234».
+ *
+ * Words are read by code, never by a model. Each step reaches someone else or binds the person, so it is an F0
+ * pending action (DELIVERY_STEP): the review says what will happen, with the carrier and the amount, and the step
+ * runs only after «نعم» or the card's button, through the same authority as the order card. Anything else is null.
+ */
+import { randomUUID } from "node:crypto";
+import { and, desc, eq } from "drizzle-orm";
+import { ProductControlPayload } from "@workspace/api-zod/conversation-runtime";
+import { aiResultSets, db } from "@workspace/db";
+import type { marketFor } from "../lib/markets";
+import { carrierOptions, chatDeliveryTargets, deliveryChatOn, type ChatDeliveryTarget } from "../lib/order-delivery";
+import { confirmPendingAction, createPendingAction } from "./action-foundation";
+import type { ToolResult } from "./tool-registry";
+
+type Market = Awaited<ReturnType<typeof marketFor>>;
+type Turn = { tool: string; version: number; result: ToolResult };
+type Input = { conversationId: string; message: string; market: Market; actorId: string };
+
+export const DELIVERY_STEPS = ["REQUEST", "FARE_YES", "FARE_NO", "OWN_START", "OWN_WAY", "CANCEL", "DRIVER_ACCEPT", "DRIVER_DECLINE", "DRIVER_QUOTE", "DRIVER_WAY", "DRIVER_DONE"] as const;
+export type DeliveryStep = (typeof DELIVERY_STEPS)[number];
+
+const LABEL: Record<DeliveryStep, string> = {
+  REQUEST: "طلب التوصيل", FARE_YES: "قبول أجرة السائق", FARE_NO: "رفض أجرة السائق", OWN_START: "توصيله بنفسك", OWN_WAY: "خروجك للتوصيل", CANCEL: "إلغاء التوصيل",
+  DRIVER_ACCEPT: "قبول التوصيل", DRIVER_DECLINE: "الاعتذار عن التوصيل", DRIVER_QUOTE: "عرض أجرتك", DRIVER_WAY: "خروجك بالطلب", DRIVER_DONE: "تسجيل التسليم",
+};
+export const DELIVERY_STEP_EFFECT: Record<DeliveryStep, string> = {
+  REQUEST: "يصل الطلب للموصّل ويرى المناطق فقط حتى يقبل. تُدفع الأجرة له مباشرة خارج جاسم.",
+  FARE_YES: "يبدأ التوصيل بهذه الأجرة، ويراها الطرفان والسائق نفسها. تُدفع للسائق مباشرة خارج جاسم.",
+  FARE_NO: "ينتهي هذا الطلب مع السائق، وتختار موصّلًا غيره.",
+  OWN_START: "يتابع المشتري التوصيل بالخطوات نفسها، وينتهي برمز الاستلام منه.",
+  OWN_WAY: "يصل للمشتري أن الطلب خرج إليه.",
+  CANCEL: "يُلغى التوصيل ويصل ذلك للموصّل.",
+  DRIVER_ACCEPT: "يصبح التوصيل لك، ويظهر لك العنوان ورقم الهاتف.",
+  DRIVER_DECLINE: "يُعرض الطلب على موصّل غيرك.",
+  DRIVER_QUOTE: "تصل أجرتك لمن طلب التوصيل، ويبدأ حين يقبلها.",
+  DRIVER_WAY: "يصل للطرفين أن الطلب معك في الطريق.",
+  DRIVER_DONE: "يُسجَّل التسليم بالرمز الذي أعطاك إياه المشتري. الرمز الخاطئ يُحسب محاولة من خمس.",
+};
+
+// ─── Words (normalized by normalizeControlText: folded letters, ة→ه, no punctuation) ───────────────────────────
+
+type Intent = { kind: "REQUEST" | "FARE_YES" | "FARE_NO" | "OWN_START" | "WAY" | "CANCEL" | "DRIVER_ACCEPT" | "DRIVER_DECLINE" | "QUOTE" | "DONE"; ref?: string; amount?: string; code?: string };
+const REF = String.raw`(?:\s+(?:لل)?(?:طلب\s+)?(?:رقم\s+)?#?([0-9a-f]{8}))?`;
+const CARRIER = String.raw`(?:ال)?(?:سائق|سواق|موصل|مندوب|كابتن)`;
+const PATTERNS: [Intent["kind"], RegExp][] = [
+  ["REQUEST", new RegExp(String.raw`^(?:ابعتلي|ابعثلي|ابعت\s+لي|ابعث\s+لي|ارسل\s+لي|ارسللي|جيبلي|جيب\s+لي|اطلب\s+لي|اطلبلي|اطلب)\s+(?:${CARRIER}|توصيل)(?:\s+(?:لل)?(?:طلب|طلبي))?${REF}$`, "u")],
+  ["FARE_YES", new RegExp(String.raw`^(?:اقبل|وافق\s+علي|موافق\s+علي)\s+(?:ال)?اجره\s+${CARRIER}${REF}$`, "u")],
+  ["FARE_NO", new RegExp(String.raw`^(?:ارفض|رفض|لا\s+اقبل)\s+(?:ال)?اجره(?:\s+${CARRIER})?${REF}$`, "u")],
+  ["OWN_START", new RegExp(String.raw`^(?:انا\s+)?(?:ساوصل|سوف\s+اوصل|راح\s+اوصل|رح\s+اوصل|بوصل|اوصل)(?:ه|ها)?(?:\s+(?:ال)?طلب)?\s+بنفسي${REF}$`, "u")],
+  ["WAY", new RegExp(String.raw`^(?:خرجت|طلعت)(?:\s+(?:لل|بال)?(?:توصيل|طلب))?${REF}$|^(?:(?:استلمته|استلمت\s+(?:ال)?طلب)\s+)?(?:و\s*)?(?:انا\s+)?(?:في|ف|ع|علي)\s*(?:ال)?طريق${REF}$`, "u")],
+  ["CANCEL", new RegExp(String.raw`^(?:الغ|الغي|الغاء|كنسل)\s+(?:ال)?توصيل${REF}$`, "u")],
+  ["DRIVER_ACCEPT", new RegExp(String.raw`^(?:اقبل|قبلت|موافق\s+علي)\s+(?:ال)?توصيل(?:\s+(?:ال)?جديد)?${REF}$`, "u")],
+  ["DRIVER_DECLINE", new RegExp(String.raw`^(?:اعتذر|بعتذر|ارفض)\s+(?:عن\s+)?(?:ال)?توصيل${REF}$`, "u")],
+];
+const QUOTE = /^(?:اجرتي|سعري|اعرض\s+اجرتي)(?:\s+(?:لل)?(?:توصيل|طلب))?\s*[:：]?\s*([0-9٠-٩]{1,6}(?:[.,٫][0-9٠-٩]{1,3})?)(?:\s*(?:دينار|دنانير|jod))?(?:\s+(?:لل)?(?:طلب\s+)?#?([0-9a-f]{8}))?$/iu;
+const DONE = /^(?:سلمت|سلمته|وصلت|وصلته)(?:\s+(?:ال)?طلب)?\s+(?:ب)?(?:ال)?(?:رمز|كود)\s+(\d{4})(?:\s+(?:لل)?(?:طلب\s+)?#?([0-9a-f]{8}))?$/u;
+const fold = (raw: string) => raw.trim().replace(/[أإآ]/gu, "ا").replace(/ة/gu, "ه").replace(/ى/gu, "ي").replace(/[\u064B-\u0652\u0640]/gu, "").replace(/^(?:جاسم|يا\s+جاسم)\s+/u, "");
+
+/** Pure: the delivery step a sentence asks for. The amount is read from the raw words, where a decimal point survives. */
+export function deliveryIntentOf(normalized: string, raw = normalized): Intent | undefined {
+  const quote = QUOTE.exec(fold(raw));
+  if (quote) return { kind: "QUOTE", amount: quote[1]!.replace(/[٠-٩]/gu, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit))).replace(/[,٫]/u, "."), ...(quote[2] ? { ref: quote[2] } : {}) };
+  const text = normalized.replace(/^(?:جاسم|يا\s+جاسم)\s+/u, "");
+  const done = DONE.exec(text);
+  if (done) return { kind: "DONE", code: done[1], ...(done[2] ? { ref: done[2] } : {}) };
+  for (const [kind, pattern] of PATTERNS) {
+    const match = pattern.exec(text);
+    if (match) return { kind, ...(match[1] ? { ref: match[1] } : {}) };
+  }
+  return undefined;
+}
+
+// ─── Turn shapes ─────────────────────────────────────────────────────────────
+
+function notice(title: string, lines: string[], tone: "INFO" | "UNAVAILABLE" | "REFUSED" = "INFO", options?: { label: string; message: string }[], extra: { resultSetId?: string; query?: Record<string, unknown> } = {}): Turn {
+  const control = { view: "CONTROL_NOTICE", tone, title, lines: lines.slice(0, 6), ...(options?.length ? { options: options.slice(0, 6) } : {}) };
+  return {
+    tool: "productControl",
+    version: 1,
+    result: { kind: "SURFACE", surface: "CONTROL_NOTICE", resultSetId: extra.resultSetId ?? randomUUID(), prompt: [title, ...lines].join(" "), query: extra.query ?? {}, listings: [], control: ProductControlPayload.parse(control) },
+  };
+}
+const short = (id: string) => id.slice(0, 8);
+
+/** Which of the person's orders the words fit, and what the review will say about it. */
+type Fit = { target: ChatDeliveryTarget; step: DeliveryStep; summary: string; values?: Record<string, string>; blocked?: string };
+function fitOf(intent: Intent, target: ChatDeliveryTarget, currency: string): Fit | null {
+  const current = target.card?.current;
+  const job = target.job;
+  switch (intent.kind) {
+    case "REQUEST":
+      return target.as === "PARTY" && target.card?.canRequest ? { target, step: "REQUEST", summary: "" } : null;
+    case "FARE_YES":
+    case "FARE_NO":
+      return current?.canAnswerFare && current.fare
+        ? { target, step: intent.kind, summary: `يطلب ${current.name} أجرة ${current.fare.amount} لهذا الطلب.`, values: { fare: String(current.fare.minor) } }
+        : null;
+    case "OWN_START":
+      return target.card?.canDeliverOwn ? { target, step: "OWN_START", summary: "توصله أنت بلا موصّل خارجي." } : null;
+    case "WAY":
+      if (current?.canSetOff) return { target, step: "OWN_WAY", summary: "خرجت بالطلب إلى المشتري." };
+      return job?.status === "ACCEPTED" ? { target, step: "DRIVER_WAY", summary: `من ${job.pickup.area || job.pickup.city} إلى ${job.dropoff.area || job.dropoff.city}.` } : null;
+    case "CANCEL":
+      return current?.canCancel ? { target, step: "CANCEL", summary: `إلغاء التوصيل مع ${current.name}.` } : null;
+    case "DRIVER_ACCEPT":
+      if (job?.status !== "REQUESTED") return null;
+      return { target, step: "DRIVER_ACCEPT", summary: `من ${job.pickup.area || job.pickup.city} إلى ${job.dropoff.area || job.dropoff.city}، الأجرة: ${job.fee ?? "تتفقان عليها"}.`, ...("fare" in job && !job.fee ? { blocked: "اكتب أجرتك لهذا الطلب أولًا، مثل «أجرتي 3»، ويبدأ حين يقبلها من طلبه." } : {}) };
+    case "DRIVER_DECLINE":
+      return job?.status === "REQUESTED" ? { target, step: "DRIVER_DECLINE", summary: `من ${job.pickup.area || job.pickup.city} إلى ${job.dropoff.area || job.dropoff.city}.` } : null;
+    case "QUOTE":
+      return job?.status === "REQUESTED" && "fare" in job && !(job.fee && !job.fare) ? { target, step: "DRIVER_QUOTE", summary: `أجرتك لهذا الطلب: ${intent.amount} ${currency}.`, values: { amount: intent.amount! } } : null;
+    case "DONE":
+      return job && ["ACCEPTED", "ON_THE_WAY"].includes(job.status) ? { target, step: "DRIVER_DONE", summary: `الرمز الذي كتبته: ${intent.code}`, values: { code: intent.code! } } : null;
+  }
+}
+
+/** Another adapter's review is waiting: its «نعم» is not ours to take. */
+async function otherReviewWaiting(conversationId: string) {
+  const [latest] = await db.select({ query: aiResultSets.query, expiresAt: aiResultSets.expiresAt }).from(aiResultSets).where(eq(aiResultSets.conversationId, conversationId)).orderBy(desc(aiResultSets.createdAt)).limit(1);
+  const query = latest?.query as { kind?: string; action?: string; status?: string } | undefined;
+  return query?.kind === "ACTION" && query.status === "PENDING" && query.action !== "DELIVERY_STEP" && Boolean(latest?.expiresAt && latest.expiresAt.getTime() > Date.now());
+}
+
+export async function executeDeliveryControlTurn(input: Input, text: string, env: NodeJS.ProcessEnv = process.env): Promise<Turn | null> {
+  if (!deliveryChatOn(env)) return null;
+  const intent = deliveryIntentOf(text, input.message);
+  if (!intent) return null;
+  if (await otherReviewWaiting(input.conversationId)) return null;
+  const targets = (await chatDeliveryTargets(input.actorId, input.market)).filter((target) => !intent.ref || target.orderId.startsWith(intent.ref));
+  const fits = targets.map((target) => fitOf(intent, target, input.market.currencyCode)).filter((fit): fit is Fit => fit !== null);
+  // Nothing of this person's fits: let the other adapters read the sentence (the older courier fare among them).
+  if (!fits.length) return intent.ref ? notice(`لا يوجد توصيل للطلب #${intent.ref} ينتظر هذه الخطوة`, ["تحقق من رقم الطلب في «طلباتي». لم يتغير شيء."], "REFUSED", [{ label: "طلباتي", message: "طلباتي" }]) : null;
+  if (fits.length > 1) {
+    const words = input.message.trim().replace(/\s+#?[0-9a-f]{8}$/u, "").slice(0, 60);
+    return notice(`أي طلب تقصد؟ عندك ${fits.length} طلبات`, fits.slice(0, 5).map((fit) => `#${short(fit.target.orderId)} ${fit.target.title}`.slice(0, 80)), "INFO",
+      fits.slice(0, 5).map((fit) => ({ label: `#${short(fit.target.orderId)} ${fit.target.title}`.slice(0, 60), message: `${words} #${short(fit.target.orderId)}` })));
+  }
+  const fit = fits[0]!;
+  if (fit.blocked) return notice(`${LABEL[fit.step]}: «${fit.target.title}»`, [fit.blocked, "لم يتغير شيء."], "INFO");
+  const values = { ...(fit.values ?? {}) };
+  let summary = fit.summary;
+  if (fit.step === "REQUEST") {
+    // The carrier Jassim suggests, chosen by code from the same list the card shows.
+    const place = fit.target.card?.needsAddress ? fit.target.card.place : null;
+    if (fit.target.card?.needsAddress && !place?.details) return notice(`${LABEL.REQUEST}: «${fit.target.title}»`, ["اكتب عنوان التوصيل في بطاقة الطلب أولًا. لم يتغير شيء."], "INFO");
+    const list = await carrierOptions({ actorId: input.actorId, orderId: fit.target.orderId, market: input.market, ...(place ? { city: place.city, area: place.area } : {}) });
+    const chosen = list.options.find((option) => option.id === list.suggested?.id) ?? list.options.find((option) => !option.asks.length);
+    if (!chosen) return notice(`${LABEL.REQUEST}: «${fit.target.title}»`, ["لا يوجد موصّل متاح الآن يكفيه ما عندي من بيانات. افتح بطاقة الطلب لترى الخيارات. لم يتغير شيء."], "INFO");
+    values.option = chosen.id;
+    if (place) values.address = JSON.stringify(place);
+    summary = `سأطلب التوصيل من ${chosen.name}${chosen.fee ? `، ${chosen.fee}` : ""}. ${list.payer === "BUYER" ? "تدفع أجرته أنت" : "أنت من يدفع أجرته"} مباشرة.${list.collect ? ` يستلم من المشتري ${list.collect} ويسلّمها للبائع.` : ""}`;
+  }
+  try {
+    const review = await createPendingAction({
+      conversationId: input.conversationId,
+      actorId: input.actorId,
+      market: input.market,
+      proposal: {
+        action: "DELIVERY_STEP",
+        targetResource: `delivery:${fit.target.orderId}`,
+        structuredInput: {
+          step: { value: fit.step, source: "USER_DECLARED" },
+          summary: { value: summary, source: "DINAR_DERIVED" },
+          ...Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { value, source: key === "amount" || key === "code" ? "USER_DECLARED" : "DINAR_DERIVED" }])),
+        },
+        missingFields: [],
+        requiresConfirmation: true,
+      },
+    });
+    return notice(`${LABEL[fit.step]}: «${fit.target.title}» #${short(fit.target.orderId)}`, [...review.lines.slice(1), "لم يتغير شيء بعد."], "INFO",
+      [{ label: "تأكيد", message: "نعم" }, { label: "إلغاء", message: "إلغاء" }],
+      { resultSetId: review.actionId, query: { kind: "ACTION_REVIEW" } });
+  } catch (error) {
+    const status = (error as { status?: number }).status;
+    if (status && status < 500 && error instanceof Error) return notice(`تعذر تجهيز ${LABEL[fit.step]}`, [`${error.message}. لم يتغير شيء.`], "REFUSED");
+    throw error;
+  }
+}
+
+const DONE_LINE: Record<DeliveryStep, string> = {
+  REQUEST: "طلبت التوصيل. تتابع ردّه في بطاقة الطلب.",
+  FARE_YES: "قبلت الأجرة وبدأ التوصيل.",
+  FARE_NO: "رفضت الأجرة. اختر موصّلًا غيره من بطاقة الطلب أو قل «ابعتلي سائق».",
+  OWN_START: "صار التوصيل عليك. قل «خرجت للتوصيل» حين تخرج.",
+  OWN_WAY: "وصل للمشتري أن الطلب خرج إليه. عند التسليم خذ رمز الاستلام منه.",
+  CANCEL: "ألغيت التوصيل.",
+  DRIVER_ACCEPT: "قبلت التوصيل. العنوان ورقم الهاتف في طلبات التوصيل.",
+  DRIVER_DECLINE: "اعتذرت عن التوصيل.",
+  DRIVER_QUOTE: "أرسلت أجرتك، ويبدأ التوصيل حين يقبلها.",
+  DRIVER_WAY: "سجّلت أنك في الطريق.",
+  DRIVER_DONE: "سجّلت التسليم.",
+};
+
+/** «نعم» or «إلغاء» on this adapter's newest review. */
+export async function decideDeliveryStep(input: Input, decision: "CONFIRM" | "CANCEL"): Promise<Turn | null> {
+  const [latest] = await db.select().from(aiResultSets).where(and(eq(aiResultSets.conversationId, input.conversationId))).orderBy(desc(aiResultSets.createdAt)).limit(1);
+  const query = latest?.query as { kind?: string; ownerId?: string; action?: string; status?: string; structuredInput?: Record<string, { value: unknown }> } | undefined;
+  if (!latest || query?.kind !== "ACTION" || query.ownerId !== input.actorId || query.action !== "DELIVERY_STEP") return null;
+  if (query.status !== "PENDING") return notice("تمت معالجة هذه الخطوة من قبل", ["لم يتغير شيء."]);
+  const step = String(query.structuredInput?.step?.value ?? "") as DeliveryStep;
+  const label = LABEL[step] ?? "الخطوة";
+  const outcome = await confirmPendingAction({ actionId: latest.id, actorId: input.actorId, market: input.market, decision });
+  if (outcome.status === "CONFIRMED") return notice(`تم ${label}`, [DONE_LINE[step] ?? "تم."], "INFO", [{ label: "طلباتي", message: "طلباتي" }]);
+  if (outcome.status === "CANCELLED") return notice(`أُلغي ${label}`, ["لم يتغير شيء."]);
+  if (outcome.status === "REVIEW_REQUIRED")
+    return notice(`تغيّر التوصيل، راجع ${label} من جديد`, [...outcome.review.lines, "لم يتغير شيء بعد."], "INFO", [{ label: "تأكيد", message: "نعم" }, { label: "إلغاء", message: "إلغاء" }], { resultSetId: outcome.review.actionId, query: { kind: "ACTION_REVIEW" } });
+  return notice(`لم يتم ${label}`, [`${outcome.message}${/لم يتغير/u.test(outcome.message) ? "" : " لم يتغير شيء."}`], "REFUSED");
+}

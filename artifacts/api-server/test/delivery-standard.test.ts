@@ -367,6 +367,61 @@ await test("DS-09 the store carries its own order: one tap to start, one to leav
   assert.equal((await get(`/direct-orders/${off}`, seller!)).data.carrier.canDeliverOwn, undefined);
 });
 
+await test("DS-10 every delivery step by words, the same path as the card: each reviewed with its carrier and amount, then «نعم»", async () => {
+  const { deliveryIntentOf } = await import("../src/ai/delivery-control-turn");
+  const { normalizeControlText } = await import("../src/ai/product-control-turn");
+  const intent = (words: string) => deliveryIntentOf(normalizeControlText(words), words);
+  assert.deepEqual([intent("ابعتلي سائق")?.kind, intent("اقبل أجرة السائق")?.kind, intent("أجرتي 2.5")?.amount, intent("سلمت الطلب برمز 1234")?.code, intent("سأوصّله بنفسي")?.kind, intent("أنا في الطريق")?.kind, intent("اعتذر عن التوصيل")?.kind, intent("كم سعر الكرسي")],
+    ["REQUEST", "FARE_YES", "2.5", "1234", "OWN_START", "WAY", "DRIVER_DECLINE", undefined]);
+  const conversation = async (who: { cookie: string }) => { const made = (await request("/ai/conversations", "POST", {}, who.cookie)).data; return (made.id ?? made.conversation?.id) as string; };
+  async function say(who: { cookie: string }, conv: string, message: string) {
+    const response = await fetch(`${base}/ai/conversations/${conv}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie: who.cookie }, body: JSON.stringify({ message, clientMessageId: randomUUID() }) });
+    const raw = await response.text();
+    const done = raw.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => { try { return JSON.parse(line.slice(5)); } catch { return {}; } }).find((event: any) => event.type === "complete");
+    assert.ok(done, `${message}: ${raw.slice(0, 300)}`);
+    return ((done.assistantMessage?.blocks ?? []).map((block: any) => block.payload?.control).find(Boolean) ?? {}) as { title?: string; lines?: string[]; options?: { message: string }[] };
+  }
+  Object.assign(process.env, { DINAR_DELIVERY_CHAT: "true", DINAR_CHAT_FULL_CONTROL: "true", DINAR_DELIVERY_FARE: "true", DINAR_DELIVERY_OWN: "true" });
+  try {
+    const id = await live("DELIVERY");
+    const ref = id.slice(0, 8);
+    const sellerChat = await conversation(seller!);
+    const asked = await say(seller!, sellerChat, `ابعتلي سائق #${ref}`);
+    assert.match(String(asked.title), /طلب التوصيل/u, JSON.stringify(asked));
+    assert.ok(asked.lines?.some((line) => /سأطلب التوصيل من /u.test(line)), "the review names the carrier before anything happens");
+    assert.equal((await db.select().from(orderDeliveries).where(eq(orderDeliveries.orderId, id))).length, 0, "nothing before «نعم»");
+    assert.match(String((await say(seller!, sellerChat, "نعم")).title), /^تم طلب التوصيل/u);
+    const [row] = await db.select().from(orderDeliveries).where(eq(orderDeliveries.orderId, id));
+    const carrier = row!.driverId === driver!.id ? driver! : other!;
+    const carrierChat = await conversation(carrier);
+    const quoted = await say(carrier, carrierChat, `أجرتي 2.5 #${ref}`);
+    assert.ok(quoted.lines?.some((line) => /2\.5/u.test(line)), JSON.stringify(quoted));
+    await say(carrier, carrierChat, "نعم");
+    assert.deepEqual([(await db.select().from(orderDeliveries).where(eq(orderDeliveries.id, row!.id)))[0]!.fareMinor], [2500]);
+    const yes = await say(seller!, sellerChat, "اقبل أجرة السائق");
+    assert.ok(yes.lines?.some((line) => /2\.500 JOD/u.test(line)), "the amount is read out before the yes");
+    await say(seller!, sellerChat, "نعم");
+    await say(carrier, carrierChat, `أنا في الطريق #${ref}`);
+    await say(carrier, carrierChat, "نعم");
+    assert.equal((await db.select().from(orderDeliveries).where(eq(orderDeliveries.id, row!.id)))[0]!.status, "ON_THE_WAY");
+    await say(carrier, carrierChat, `سلمت الطلب برمز ${await codeOf(id)} #${ref}`);
+    assert.match(String((await say(carrier, carrierChat, "نعم")).title), /^تم تسجيل التسليم/u);
+    assert.deepEqual((await logOf(id)).map((event) => [event.status, event.source]), [["REQUESTED", "REQUEST"], ["ACCEPTED", "PARTY"], ["IN_TRANSIT", "DRIVER"], ["DELIVERED", "BUYER_CODE"]]);
+    const mine = await live("DELIVERY");
+    await say(seller!, sellerChat, `سأوصله بنفسي #${mine.slice(0, 8)}`);
+    await say(seller!, sellerChat, "نعم");
+    await say(seller!, sellerChat, "خرجت للتوصيل");
+    await say(seller!, sellerChat, "نعم");
+    assert.deepEqual((await db.select({ kind: orderDeliveries.kind, status: orderDeliveries.status }).from(orderDeliveries).where(eq(orderDeliveries.orderId, mine))), [{ kind: "OWN", status: "ON_THE_WAY" }]);
+    process.env.DINAR_DELIVERY_CHAT = "false";
+    const off = await live("DELIVERY");
+    const plain = await say(seller!, sellerChat, `ابعتلي سائق #${off.slice(0, 8)}`);
+    assert.doesNotMatch(String(plain.title ?? ""), /طلب التوصيل/u, "off: the words are not a delivery step");
+  } finally {
+    Object.assign(process.env, { DINAR_DELIVERY_CHAT: "false", DINAR_CHAT_FULL_CONTROL: "false", DINAR_DELIVERY_FARE: "false", DINAR_DELIVERY_OWN: "false" });
+  }
+});
+
 setOrderDeliveryNetworkForTests(undefined);
 server.close();
 await pool.end();
