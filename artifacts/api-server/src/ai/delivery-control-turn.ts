@@ -15,7 +15,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { ProductControlPayload } from "@workspace/api-zod/conversation-runtime";
 import { aiResultSets, db } from "@workspace/db";
 import type { marketFor } from "../lib/markets";
-import { carrierOptions, chatDeliveryTargets, deliveryChatOn, deliveryProblemsOn, dispatchPlan, clearFixedDriver, driverDayOf, fixedDriverOn, fixedDriverView, merchantDay, merchantDispatchOn, setFixedDriver, type ChatDeliveryTarget } from "../lib/order-delivery";
+import { carrierOptions, chatDeliveryTargets, deliveryChatOn, deliveryProblemsOn, dispatchPlan, clearFixedDriver, combinedPlan, compoundTasksOn, driverDayOf, fixedDriverOn, fixedDriverView, merchantDay, merchantDispatchOn, setFixedDriver, type ChatDeliveryTarget } from "../lib/order-delivery";
 import { confirmPendingAction, createPendingAction } from "./action-foundation";
 import type { ToolResult } from "./tool-registry";
 import { driverWorkOn, setDriverWork, type DriverWorkPatch } from "../lib/driver";
@@ -314,7 +314,41 @@ async function fixedDriverTurn(input: Input, raw: string): Promise<Turn | null> 
   }
 }
 
+// ─── Several stores in one trip («اجمع طلباتي في مشوار واحد»), or each on its own ─────────────────────────────────
+const COMBINE = /^(?:اجمع|اجمعلي|اجمع\s+لي|وصل|وصلي)\s+طلباتي(?:\s+(?:في|ب)\s*مشوار\s+واحد|\s+مع\s+بعض)?$|^مشوار\s+واحد\s+(?:ل|لكل\s+)طلباتي$/u;
+const EACH = /^(?:اجمع\s+)?طلباتي\s+كل\s+(?:طلب|واحد)\s+(?:وحده|لحاله|لوحده)$|^كل\s+طلب\s+(?:وحده|لحاله|لوحده)$/u;
+async function combinedTurn(input: Input, text: string): Promise<Turn | null> {
+  const plain = fold(text).replace(/[؟?.،]+$/u, "");
+  const each = EACH.test(plain);
+  if (!each && !COMBINE.test(plain)) return null;
+  const { together, separate, left, address } = await combinedPlan(input.actorId, input.market);
+  const leftLine = left.length ? [`بلا موصّل الآن: ${left.map((row) => `«${row.title}» (${row.why})`).join("، ").slice(0, 160)}.`] : [];
+  if (!separate.length) return notice("لا طلبات تنتظر من ينقلها", [...(leftLine.length ? leftLine : ["كل طلباتك لها توصيل أو لا تحتاجه."]), "لم يتغير شيء."], "INFO");
+  const one = !each && together;
+  const to = address ? { address } : {};
+  const plan = one ? together!.orders.map((order) => ({ orderId: order.orderId, option: together!.carrier.id, ...to })) : separate.map((row) => ({ orderId: row.orderId, option: row.carrier.id, ...to }));
+  const summary = one
+    ? `مشوار واحد مع ${together!.carrier.name}: ${together!.orders.length} طلبات من ${new Set(together!.orders.map((order) => order.store)).size} متاجر${together!.carrier.fee ? ` (${together!.carrier.fee})` : ""}`
+    : separate.map((row) => `«${row.title}» من ${row.store} ← ${row.carrier.name}${row.carrier.fee ? ` (${row.carrier.fee})` : ""}`).join("\n");
+  const review = await createPendingAction({
+    conversationId: input.conversationId, actorId: input.actorId, market: input.market,
+    proposal: {
+      action: "DELIVERY_DISPATCH", targetResource: `dispatch:${input.actorId}:${input.market.id}`,
+      structuredInput: { plan: { value: JSON.stringify(plan), source: "DINAR_DERIVED" }, summary: { value: summary, source: "DINAR_DERIVED" } },
+      missingFields: [], requiresConfirmation: true,
+    },
+  });
+  const choices = [{ label: "تأكيد", message: "نعم" }, ...(one ? [{ label: "كل طلب وحده", message: "كل طلب وحده" }] : []), { label: "إلغاء", message: "إلغاء" }];
+  return notice(one ? `${together!.orders.length} طلبات في مشوار واحد` : `${separate.length} ${separate.length === 1 ? "طلب" : "طلبات"}، كل طلب مع موصّله`,
+    [...review.lines, ...(address ? [`إلى عنوانك المحفوظ: ${address.area}، ${address.city}.`] : []), ...(!one && !each && separate.length > 1 ? ["لا يوجد سائق واحد يصل لكل هذه المتاجر الآن، فاقترحت لكل طلب موصّله."] : []), ...leftLine, "لا أقدّر وقت الوصول. لم يتغير شيء بعد."],
+    "INFO", choices, { resultSetId: review.actionId, query: { kind: "ACTION_REVIEW" } });
+}
+
 export async function executeDeliveryControlTurn(input: Input, text: string, env: NodeJS.ProcessEnv = process.env): Promise<Turn | null> {
+  if (compoundTasksOn(env)) {
+    const combined = await combinedTurn(input, input.message ?? text);
+    if (combined) return combined;
+  }
   if (fixedDriverOn(env)) {
     const fixed = await fixedDriverTurn(input, input.message ?? text);
     if (fixed) return fixed;

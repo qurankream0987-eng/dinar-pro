@@ -228,14 +228,17 @@ async function driverOptions(trip: Trip, declined: string[], dropoff: Pick<Deliv
   // The kinds of goods they carry, when both sides are known.
   const kinds = work ? orderTypesOf(trip.title) : [];
   const carries = (profile: typeof driverProfiles.$inferSelect) => !kinds.length || !(profile.shipmentTypes ?? []).length || kinds.some((kind) => (profile.shipmentTypes ?? []).includes(kind));
+  // Between two towns (Amman → Irbid): only drivers who named the other town or are heading there.
+  const intercity = compoundTasksOn() && dropoff ? !sameCourierCity(trip.pickup.city, dropoff.city) : false;
+  const goesThere = (profile: typeof driverProfiles.$inferSelect) => !intercity || serves(profile, dropoff as DeliveryPlace) || sameCourierCity(profile.serviceCity, dropoff!.city) || heading(profile);
   return rows
-    .filter(({ profile }) => ![trip.order.buyerId, trip.order.sellerId, ...declined].includes(profile.userId) && (reaches(profile) || heading(profile)) && carries(profile))
+    .filter(({ profile }) => ![trip.order.buyerId, trip.order.sellerId, ...declined].includes(profile.userId) && (reaches(profile) || heading(profile)) && carries(profile) && goesThere(profile))
     // Those who named the pickup area first, then those who wrote their fee.
     .sort((a, b) => Number(serves(b.profile, trip.pickup)) - Number(serves(a.profile, trip.pickup)) || Number(Boolean(b.profile.deliveryPriceNote)) - Number(Boolean(a.profile.deliveryPriceNote)))
     .slice(0, MAX_DRIVERS)
     .map(({ profile, name }) => ({
       id: `d:${profile.id}`, kind: "DRIVER" as const, name: profile.companyName ?? name,
-      note: [profile.companyName ? "شركة توصيل" : profile.vehicleType ? VEHICLE_LABELS[profile.vehicleType as VehicleType] : null, profile.workingHoursNote, heading(profile) ? `في طريق عودته إلى ${profile.headingArea}` : null].filter(Boolean).join(" · ") || null,
+      note: [intercity ? `بين المدن: ${trip.pickup.city} ← ${dropoff!.city}` : null, profile.companyName ? "شركة توصيل" : profile.vehicleType ? VEHICLE_LABELS[profile.vehicleType as VehicleType] : null, profile.workingHoursNote, heading(profile) ? `في طريق عودته إلى ${profile.headingArea}` : null].filter(Boolean).join(" · ") || null,
       // With a price per order the written fee is only what the driver usually asks.
       fee: deliveryFareOn() ? (profile.deliveryPriceNote ? `يعرض أجرته لهذا الطلب، وعادةً: ${profile.deliveryPriceNote}` : "يعرض أجرته لهذا الطلب وتقبلها قبل أن يبدأ") : profile.deliveryPriceNote,
       asks: [],
@@ -288,7 +291,8 @@ export async function carrierOptions(input: { actorId: string; orderId: string; 
     driverOptions(trip, past.filter((row) => ["DECLINED", "EXPIRED"].includes(row.status)).map((row) => row.driverId ?? ""), dropoff),
   ]);
   const priced = await withTablePrices([...companies.filter((option) => option.kind === "SYSTEM"), ...companies.filter((option) => option.kind === "LINK"), ...drivers], trip.order, dropoff);
-  return { payer: trip.role, collect: trip.collect, ...(await withFixedDriver(suggestCarrier(priced), input.actorId, trip.order.sellerId)) };
+  const route = compoundTasksOn() && dropoff && !sameCourierCity(trip.pickup.city, dropoff.city) ? `${trip.pickup.city} ← ${dropoff.city}` : null;
+  return { payer: trip.role, collect: trip.collect, ...(route ? { route } : {}), ...(await withFixedDriver(suggestCarrier(priced), input.actorId, trip.order.sellerId)) };
 }
 
 // ─── A company's own price table (owner decision 2027-01-01, DINAR_DELIVERY_COMPANY_PRICES) ──────────────────
@@ -998,12 +1002,12 @@ export async function dispatchPlan(sellerId: string, market: Market): Promise<{ 
   return { groups, left };
 }
 /** Sends each planned request as the card would; what fails is said, never hidden. */
-export async function runDispatch(sellerId: string, market: Market, plan: { orderId: string; option: string }[]) {
+export async function runDispatch(sellerId: string, market: Market, plan: { orderId: string; option: string; address?: { city: string; area: string; details: string } }[]) {
   const sent: string[] = [];
   const failed: { orderId: string; why: string }[] = [];
-  for (const { orderId, option } of plan.slice(0, 30)) {
+  for (const { orderId, option, address } of plan.slice(0, 30)) {
     try {
-      await requestCarrier({ actorId: sellerId, orderId, market, option });
+      await requestCarrier({ actorId: sellerId, orderId, market, option, ...(address ? { address } : {}) });
       sent.push(orderId);
     } catch (error) {
       failed.push({ orderId, why: error instanceof Error ? error.message : "تعذر" });
@@ -1027,6 +1031,58 @@ export async function merchantDay(sellerId: string, market: Market) {
   const problems = [...latest.values()].filter(({ row }) => problemOf(row)).length;
   const { groups, left } = await dispatchPlan(sellerId, market);
   return { waiting: count("REQUESTED"), accepted: count("ACCEPTED"), onTheWay: count("ON_THE_WAY"), delivered: count("DELIVERED"), problems, late, needCarrier: groups.reduce((sum, group) => sum + group.orders.length, 0) + left.length };
+}
+
+// ─── Compound tasks (item 9, DINAR_COMPOUND_TASKS) ───────────────────────────────────────────────────────────────
+
+/**
+ * A buyer with orders from several stores today: one driver who can collect them all in one trip, or each on its
+ * own, said by «اجمع طلباتي». Each order is still its own request with its own fare, accepted by the driver
+ * before it starts; Jassim predicts no arrival time. Orders between two towns only reach drivers who go there.
+ */
+export const compoundTasksOn = (env: NodeJS.ProcessEnv = process.env) => deliveryStandardOn(env) && env.DINAR_COMPOUND_TASKS?.trim().toLowerCase() === "true";
+export type CombinedPlan = {
+  together: { carrier: { id: string; name: string; fee: string | null }; orders: { orderId: string; title: string; store: string }[] } | null;
+  separate: { orderId: string; title: string; store: string; carrier: { id: string; name: string; fee: string | null } }[];
+  /** The buyer's saved address, for pickup orders that have none yet; shown in the review before anything is sent. */
+  address: { city: string; area: string; details: string } | null;
+  left: { orderId: string; title: string; why: string }[];
+};
+export async function combinedPlan(buyerId: string, market: Market): Promise<CombinedPlan> {
+  const mine = await db.select().from(orders)
+    .where(and(eq(orders.buyerId, buyerId), eq(orders.marketId, market.id), inArray(orders.status, ["ACCEPTED", "IN_PROGRESS"]), sql`${orders.data} ? 'direct'`, sql`${orders.data}->>'fulfilmentType' = 'PICKUP'`))
+    .orderBy(orders.createdAt).limit(20);
+  const ready: { orderId: string; title: string; store: string; options: CarrierOption[]; suggested: string | null }[] = [];
+  const left: CombinedPlan["left"] = [];
+  const saved = await savedOrderDetails(buyerId);
+  const address = saved?.city && saved.area && saved.details ? { city: saved.city, area: saved.area, details: saved.details } : null;
+  let usedSaved = false;
+  for (const order of mine) {
+    await expireStale(order.id);
+    const trip = await tripOf(order, buyerId, market);
+    if (!trip) continue;
+    const [latest] = await deliveriesOf(order.id);
+    if (latest && [...OPEN_DELIVERY, "DELIVERED"].includes(latest.status)) continue;
+    if (await waitsForReady(order, "BUYER")) { left.push({ orderId: order.id, title: trip.title, why: "ينتظر تجهيز البائع" }); continue; }
+    if (!trip.dropoff && !address) { left.push({ orderId: order.id, title: trip.title, why: "أضف عنوانك من بطاقة الطلب" }); continue; }
+    if (!trip.dropoff) usedSaved = true;
+    const list = await carrierOptions({ actorId: buyerId, orderId: order.id, market, ...(trip.dropoff ? {} : { city: address!.city, area: address!.area }) }).catch(() => null);
+    const usable = (list?.options ?? []).filter((option) => !option.asks.length);
+    if (!usable.length) { left.push({ orderId: order.id, title: trip.title, why: "لا موصّل متاح له الآن" }); continue; }
+    const [seller] = await db.select({ name: users.displayName }).from(users).where(eq(users.id, order.sellerId));
+    ready.push({ orderId: order.id, title: trip.title, store: seller?.name ?? "", options: usable, suggested: list!.suggested?.id ?? null });
+  }
+  const separate = ready.map((entry) => {
+    const chosen = entry.options.find((option) => option.id === entry.suggested) ?? entry.options[0]!;
+    return { orderId: entry.orderId, title: entry.title, store: entry.store, carrier: { id: chosen.id, name: chosen.name, fee: chosen.fee } };
+  });
+  // One trip: a driver every one of these orders can go to, the lowest written fee first.
+  const shared = ready.length > 1 ? ready[0]!.options.filter((option) => option.kind === "DRIVER" && ready.every((entry) => entry.options.some((other) => other.id === option.id))) : [];
+  const pick = shared.sort((a, b) => (feeNumber(a.fee) ?? Infinity) - (feeNumber(b.fee) ?? Infinity))[0];
+  return {
+    together: pick ? { carrier: { id: pick.id, name: pick.name, fee: pick.fee }, orders: ready.map(({ orderId, title, store }) => ({ orderId, title, store })) } : null,
+    separate, left, address: usedSaved ? address : null,
+  };
 }
 
 // ─── A store's fixed driver for set hours (item 8, DINAR_FIXED_DRIVER) ────────────────────────────────────────────
