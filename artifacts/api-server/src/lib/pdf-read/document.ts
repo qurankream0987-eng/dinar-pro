@@ -168,6 +168,8 @@ async function documentInFocus(conversationId: string, actorId: string): Promise
 /** Whether this message is about the attached file: it names the file, or it was sent with it. */
 export async function asksAboutDocument(conversationId: string, actorId: string, message: string): Promise<boolean> {
   if (!pdfReadEnabled()) return false;
+  // cv-reading.ts: the CV card's own button is a profile step, not a question about the file.
+  if (fold(message).trim() === fold("اعرض رقمي وبريدي على بطاقتي")) return false;
   const focus = await documentInFocus(conversationId, actorId);
   return Boolean(focus && (focus.immediate || DOC_WORDS.test(fold(message))));
 }

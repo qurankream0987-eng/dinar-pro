@@ -10,6 +10,7 @@
 import { countAr } from "../lib/arabic-count";
 import { warm, warmWordingEnabled } from "../lib/warm-wording";
 import { jobFallback, jobFallbackEnabled } from "../lib/job-fallback";
+import { cvAttachEnabled, readCv, SHOW_CV_CONTACT } from "../lib/cv-reading";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -22,6 +23,7 @@ import {
   db,
   jobApplications,
   jobs,
+  messages,
   users,
 } from "@workspace/db";
 import type { marketFor } from "../lib/markets";
@@ -479,6 +481,7 @@ export function parseProfileFacts(message: string): ProfileChanges {
   const contact = extractListingContactPhone(message);
   if (contact.phone) changes.contactPhone = contact.phone;
   if (/(?:احذف|امسح|شيل|اخف)\s+(?:رقم\s+)?(?:التواصل|رقمي|الرقم)/u.test(text)) changes.contactPhone = null;
+  if (/(?:احذف|امسح|شيل|اخف)\s+(?:بريدي|ايميلي|البريد|الايميل|الإيميل)/u.test(text)) changes.contactEmail = null;
   if (/(?:اجعل|خلي|اظهر|افتح)\s+(?:ملفي|سيرتي)?\s*(?:ظاهر|ظاهرا|مرئي|مرئيا|متاح|متاحا|عام|عاما)|اظهر\s+(?:ملفي|سيرتي)|ملفي\s+(?:ظاهر|مرئي)/u.test(text))
     changes.visibility = "DISCOVERABLE";
   if (/(?:اخف|اخفي|اجعل|خلي)\s+(?:ملفي|سيرتي)?\s*(?:خاص|خاصا|مخفي|مخفيا|سري)|اخف\s+(?:ملفي|سيرتي)|اوقف\s+(?:ظهور|اكتشاف)/u.test(text))
@@ -1142,6 +1145,22 @@ async function employmentTurn(input: EmploymentTurnInput): Promise<Turn | null> 
     );
   }
   if (intent.myJobs && !intent.applicants) return turn(await renderMyJobs(actorId, market));
+  // cv-reading.ts: the one press after a CV was read puts its phone and email on the person's own card.
+  if (cvAttachEnabled() && normalizeEmploymentText(SHOW_CV_CONTACT) === text) {
+    const [sent] = await db.select({ metadata: messages.metadata }).from(messages)
+      .where(and(eq(messages.conversationId, input.conversationId), eq(messages.actor, "USER"), sql`${messages.metadata} ? 'pdfDocument'`))
+      .orderBy(desc(messages.createdAt)).limit(1);
+    const document = (sent?.metadata as { pdfDocument?: { pages?: { text?: string }[] } } | null)?.pdfDocument;
+    const reading = document ? readCv((document.pages ?? []).map((page) => String(page.text ?? "")).join("\n")) : null;
+    if (!reading?.phone && !reading?.email) return turn(renderProfile(actorId, await ensureOwnProfile(actorId, market), "ما لقيت رقم أو بريد بآخر سيرة أرسلتها هون. إذا بدك، أضف رقمك لملفك بكلمة مثل «رقم التواصل 0790000000»."));
+    const contact = { ...(reading.phone ? { contactPhone: reading.phone } : {}), ...(reading.email ? { contactEmail: reading.email } : {}) };
+    const shown = await updateOwnProfile(actorId, market, { ...contact, visibility: "DISCOVERABLE" }).catch(() => null);
+    const profile = shown ?? (await updateOwnProfile(actorId, market, contact));
+    const what = [reading.phone ? "رقمك" : null, reading.email ? "بريدك" : null].filter(Boolean).join(" و");
+    return turn(renderProfile(actorId, profile, shown
+      ? `تم، بطاقتك صارت ظاهرة لأصحاب العمل داخل جاسم ومعها ${what}. إذا بدك تشيلهم قول «احذف رقم التواصل» أو «احذف بريدي»، أو «اخف ملفي».`
+      : `حطيت ${what} على بطاقتك، بس البطاقة لسه خاصة لأنها بدها مسمى مهني قبل ما تظهر. قولي مسماك، مثل «أنا محاسب».`));
+  }
   if (intent.cvCreate || intent.cvShow || intent.employMe) {
     const facts = parseProfileFacts(message);
     const profile = hasProfileChanges(facts)

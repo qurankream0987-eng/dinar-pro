@@ -590,5 +590,9 @@
   {
     "tag": "0147_ride_requests",
     "sha256": "74a4ce567fc581f0ed5357cd666eb3ef1b5ca9a74626d55590c0705fd9ef15c7"
+  },
+  {
+    "tag": "0148_candidate_contact_email",
+    "sha256": "804bc67f8df466c0d17e065ba318a6fa69392d6097492887e4cd068fde8c153a"
   }
 ]

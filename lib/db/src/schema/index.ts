@@ -1981,6 +1981,7 @@ export const candidateProfiles = pgTable(
     // The account login phone is never used; a profile phone is chosen explicitly.
     contactMode: text("contact_mode").default("NO_DIRECT_CONTACT").notNull(),
     contactPhone: text("contact_phone"),
+    contactEmail: text("contact_email"),
     // Privacy-preserving default: a candidate must opt in to discovery.
     visibility: text("visibility").default("PRIVATE").notNull(),
     ...dates(),

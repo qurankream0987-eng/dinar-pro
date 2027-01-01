@@ -11,7 +11,8 @@
  *  SN-04 fitting offer: an empty rental home opened with a verified ride driver near offers one ride line; a
  *        search offers none, a lived-in home offers none, and the flag off offers none.
  *  SN-05 CV attach: a CV sent in the chat fills the person's own job profile with job facts only; the profile
- *        stays private; the phone in the CV is not put in the profile; off, the file is an ordinary document.
+ *        stays private; the CV's phone and email wait for one press of «اعرض رقمي وبريدي على بطاقتي», which shows
+ *        the card with them to employers; a word removes them; off, the file is an ordinary document.
  *  SN-06 no job found: with no profile Jassim asks for the CV; with a field it names businesses in that field and
  *        sends them nothing; off, the old empty line stays.
  */
@@ -197,12 +198,14 @@ test("SN-05 CV attach: a CV fills the person's own private job profile with job 
   assert.equal(pure.changes.professionalTitle, "Accountant");
   assert.equal(pure.changes.experienceYears, 5);
   assert.ok(pure.changes.addSkills?.includes("SAP"), JSON.stringify(pure.changes));
-  assert.equal(pure.hasPhone, true);
-  assert.doesNotMatch(JSON.stringify(pure.changes), /962|@/u, "no phone or email goes into the profile");
-  const cv = pdfOf(["Omar Khaled", "Accountant", "Phone: +962 79 765 4321", "Summary", "Accountant with six years of payroll and tax work.", "Skills", "Excel, SAP, Payroll", "Experience", "6 years of experience at Jordan Foods"]);
+  assert.equal(pure.phone, "+962791234567");
+  assert.equal(pure.email, "sara@example.com");
+  assert.doesNotMatch(JSON.stringify(pure.changes), /962|@/u, "no phone or email goes into the profile changes");
+  const cv = pdfOf(["Omar Khaled", "Accountant", "Phone: +962 79 765 4321", "omar.k@example.com", "Summary", "Accountant with six years of payroll and tax work.", "Skills", "Excel, SAP, Payroll", "Experience", "6 years of experience at Jordan Foods"]);
   const person = await register("صاحب سيرة");
+  let lastConversation = "";
   const send = async (file: string, note: string) => {
-    const id = await conversation(person);
+    const id = lastConversation = await conversation(person);
     const r = await fetch(`${base}/ai/conversations/${id}/documents`, { method: "POST", headers: { "content-type": "application/pdf", cookie: person.cookie, "X-File-Name": encodeURIComponent(file), "X-User-Text": encodeURIComponent(note) }, body: cv });
     const raw = await r.text(); let data: any; try { data = JSON.parse(raw); } catch {}
     return { status: r.status, data, raw };
@@ -219,12 +222,27 @@ test("SN-05 CV attach: a CV fills the person's own private job profile with job 
     const reply = String(on.data.messages?.find?.((m: any) => m.actor === "ASSISTANT")?.body ?? JSON.stringify(on.data));
     assert.match(reply, /قرأت سيرتك/u, reply);
     assert.match(reply, /ملفك خاص/u, "private by default");
-    assert.match(reply, /في رقم بالسيرة وما حطيته بالملف/u);
-    const [profile] = await db.select().from(candidateProfiles).where(eq(candidateProfiles.userId, person.id));
-    assert.equal(profile!.professionalTitle, "Accountant");
-    assert.equal(profile!.experienceYears, 6);
-    assert.equal(profile!.visibility, "PRIVATE");
-    assert.equal(profile!.contactPhone, null, "the CV's phone is not added");
+    assert.match(reply, /ما حطيتهم على بطاقتك/u);
+    const reply2 = on.data.messages.find((m: any) => m.role === "ASSISTANT");
+    const button = reply2?.blocks?.[0]?.payload?.control?.options?.[0];
+    assert.equal(button?.message, "اعرض رقمي وبريدي على بطاقتي", JSON.stringify(reply2));
+    const profileOf = async () => (await db.select().from(candidateProfiles).where(eq(candidateProfiles.userId, person.id)))[0]!;
+    let profile = await profileOf();
+    assert.equal(profile.professionalTitle, "Accountant");
+    assert.equal(profile.experienceYears, 6);
+    assert.equal(profile.visibility, "PRIVATE");
+    assert.equal(profile.contactPhone, null, "the CV's phone waits for the press");
+    assert.equal(profile.contactEmail, null, "the CV's email waits for the press");
+    const pressed = await say(person, on.data.conversationId ?? lastConversation, button.message);
+    assert.match(pressed.text, /بطاقتك صارت ظاهرة لأصحاب العمل/u, pressed.text);
+    profile = await profileOf();
+    assert.equal(profile.contactPhone, "+962797654321");
+    assert.equal(profile.contactEmail, "omar.k@example.com");
+    assert.equal(profile.visibility, "DISCOVERABLE");
+    const { candidateCardView } = await import("../src/lib/employment");
+    assert.equal(candidateCardView(profile).contactEmail, "omar.k@example.com", "employers see what was pressed");
+    await say(person, lastConversation, "احذف بريدي");
+    assert.equal((await profileOf()).contactEmail, null, "a word removes it");
   } finally {
     delete process.env.DINAR_PDF_READ;
     delete process.env.DINAR_CV_ATTACH;
