@@ -16,12 +16,16 @@ import { InlineAlert, Skeleton } from "@/ui/Feedback";
 import { Sheet } from "@/ui/Sheet";
 
 type Phone = { e164: string; display: string };
+/** The delivery standard's part of the card (DINAR_DELIVERY_CARD): one status, its steps, who said each. */
+type Standard = { status: string; label: string; steps: { status: string; label: string; state: "done" | "current" | "ahead" }[]; timeline: { status: string; label: string; by: string; at: string; reason: string | null }[]; updatedAt: string };
+type Payment = { state: "PAID" | "COLLECT" | "TRANSFER_UNCONFIRMED"; label: string; collect: string | null };
 export type Carrier = {
   canRequest: boolean;
+  selfDelivery?: string;
   needsAddress: boolean;
   place: { city: string; area: string; details: string } | null;
   missed: { name: string; status: string } | null;
-  current: { name: string; kind: "DRIVER" | "LINK" | "SYSTEM"; status: string; fee: string | null; payer: "BUYER" | "SELLER"; tracking: string | null; phone: Phone | null; canCancel: boolean; tellsCompany?: boolean } | null;
+  current: { name: string; kind: "DRIVER" | "LINK" | "SYSTEM"; status: string; fee: string | null; payer: "BUYER" | "SELLER"; tracking: string | null; phone: Phone | null; canCancel: boolean; tellsCompany?: boolean; standard?: Standard | null; payment?: Payment } | null;
   dropped?: { name: string; told: boolean; tracking: string | null } | null;
 };
 type Ask = { key: string; label: string; type: "text" | "number"; choices: string[] | null };
@@ -71,6 +75,8 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
           {current.fee ? `الأجرة: ${current.fee}. ` : ""}{current.payer === "BUYER" ? "يدفعها المشتري" : "يدفعها البائع"} للموصّل مباشرة.
           {current.tracking && <><br />رقم التتبع: <span dir="ltr" className="num select-all" data-testid="order-carrier-tracking">{current.tracking}</span></>}
         </p>
+        {current.standard && <TrackingSteps standard={current.standard} />}
+        {current.payment && <p className="text-sm" data-testid="order-carrier-payment">{current.payment.label}</p>}
         {(current.phone || current.canCancel) && (
           <div className="flex flex-wrap gap-2">
             {current.phone && <Call phone={current.phone} label="اتصل بالموصّل" />}
@@ -113,6 +119,7 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
     <p className="text-xs leading-5 text-muted-foreground">
       {options.data.payer === "BUYER" ? "تدفع أجرته أنت" : "أنت من يدفع أجرته"} مباشرة، ولا تمر بجاسم. يرى العنوان والأرقام بعد قبوله.
       {options.data.collect ? ` يستلم من المشتري ${options.data.collect} ويسلّمها للبائع.` : ""}
+      {carrier.selfDelivery && <><br /><span data-testid="order-carrier-self">{carrier.selfDelivery}</span></>}
     </p>
   );
   return (
@@ -138,7 +145,7 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
       ) : options.isError ? (
         <InlineAlert tone="danger">{friendlyError(options.error)}</InlineAlert>
       ) : !all.length ? (
-        <p className="text-sm text-muted-foreground" data-testid="order-carrier-none">لا يوجد موصّل متاح في هذه المنطقة الآن.</p>
+        <p className="text-sm text-muted-foreground" data-testid="order-carrier-none">لا يوجد موصّل متاح في هذه المنطقة الآن.{carrier.selfDelivery && <> <span data-testid="order-carrier-self">{carrier.selfDelivery}</span></>}</p>
       ) : !choosing && best ? (
         <section aria-label="موصّل يقترحه جاسم" className="space-y-3 rounded-xl border border-border p-3" data-testid="order-carrier-suggested">
           <p className="text-sm leading-6">
@@ -187,7 +194,24 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
 }
 
 type Place = { city: string; area: string; details: string | null; phone: Phone | null };
-type Job = { id: string; status: "REQUESTED" | "ACCEPTED" | "ON_THE_WAY"; title: string; quantity: number; pickup: Place; dropoff: Place; fee: string | null; payer: "BUYER" | "SELLER"; collect: string | null; answerBy: string | null };
+type Job = { id: string; status: "REQUESTED" | "ACCEPTED" | "ON_THE_WAY"; title: string; quantity: number; pickup: Place; dropoff: Place; fee: string | null; payer: "BUYER" | "SELLER"; collect: string | null; answerBy: string | null; payment?: Payment };
+
+/** One line of steps the three parties see alike, and who said the latest one. */
+function TrackingSteps({ standard }: { standard: Standard }) {
+  const last = standard.timeline.at(-1);
+  const ended = !standard.steps.some((step) => step.status === standard.status);
+  return (
+    <div className="space-y-2" data-testid="order-carrier-standard">
+      <ol className="flex flex-wrap gap-1 text-xs" aria-label="مراحل التوصيل">
+        {standard.steps.map((step) => (
+          <li key={step.status} aria-current={step.state === "current" ? "step" : undefined} className={`rounded-full px-2 py-1 ${step.state === "ahead" ? "bg-muted text-muted-foreground" : step.state === "current" ? "bg-primary text-primary-foreground" : "bg-primary/15"}`}>{step.label}</li>
+        ))}
+      </ol>
+      {ended && <InlineAlert tone="warning" testId="order-carrier-ended">{standard.label}{last?.reason ? `: ${last.reason}` : ""}</InlineAlert>}
+      {last && <p className="text-xs text-muted-foreground">آخر تحديث من {last.by}، <time dateTime={last.at}>{new Date(last.at).toLocaleString("ar", { hour: "numeric", minute: "2-digit", day: "numeric", month: "short" })}</time></p>}
+    </div>
+  );
+}
 const line = (place: Place) => [place.city, place.area, place.details].filter(Boolean).join("، ");
 
 /** One line above the driver's conversation while they have deliveries, and the deliveries themselves. */
@@ -236,7 +260,7 @@ export function DeliveryJobs({ open, onOpenChange: setOpen }: { open: boolean; o
                 <b>من:</b> {line(job.pickup)}<br />
                 <b>إلى:</b> {line(job.dropoff)}<br />
                 <b>الأجرة:</b> {job.fee ?? "اتفقا عليها"}، {job.payer === "BUYER" ? "من المشتري" : "من البائع"}
-                {job.collect && <><br /><b>استلم من المشتري:</b> <span className="num">{job.collect}</span> وسلّمها للبائع</>}
+                {job.payment ? <><br /><b>ثمن الطلب:</b> <span data-testid="delivery-job-payment">{job.payment.label}</span></> : job.collect && <><br /><b>استلم من المشتري:</b> <span className="num">{job.collect}</span> وسلّمها للبائع</>}
               </p>
               {job.status !== "REQUESTED" && (
                 <InlineAlert tone="info" testId="delivery-job-status" title={job.status === "ACCEPTED" ? "قبلت التوصيل" : "أنت في الطريق إلى المشتري"}>
