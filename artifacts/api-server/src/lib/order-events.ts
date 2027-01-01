@@ -88,6 +88,12 @@ export function announceCarrierAnswer(orderId: string, requesterId: string, answ
   background(() => notifyCarrierEvent(answer === "ACCEPTED" ? "delivery.assigned" : "delivery.declined", requesterId, orderId, deps));
 }
 
+/** The driver's price, to the party who asked; and that party's yes, back to the driver. */
+export function announceFare(orderId: string, recipientId: string, event: "delivery.fare_offered" | "delivery.fare_accepted", deps?: NotifyDeps): void {
+  if (!orderNotificationsOn(deps?.env)) return;
+  background(() => notifyCarrierEvent(event, recipientId, orderId, deps));
+}
+
 /** The store's authorization could not be renewed: its owner has to connect the account again. */
 export function announceConnectLinkLost(integrationId: string, deps?: NotifyDeps): void {
   if (!orderNotificationsOn(deps?.env)) return;

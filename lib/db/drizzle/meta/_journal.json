@@ -1002,6 +1002,13 @@
       "when": 1798712400000,
       "tag": "0142_delivery_events",
       "breakpoints": true
+    },
+    {
+      "idx": 143,
+      "version": "7",
+      "when": 1798798800000,
+      "tag": "0143_delivery_fare",
+      "breakpoints": true
     }
   ]
 }

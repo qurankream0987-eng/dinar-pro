@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, index, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { check, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { orders, users } from "./index";
 
 export type DeliveryPlace = { city: string; area: string; details?: string | null; phone?: string | null };
@@ -21,6 +21,9 @@ export const orderDeliveries = pgTable(
     requestedBy: text("requested_by").notNull().references(() => users.id),
     payer: text("payer").notNull(),
     feeNote: text("fee_note"),
+    /** 0143: the independent driver's price for this order, in the order's minor units, and whether the asker accepted it. */
+    fareMinor: integer("fare_minor"),
+    fareState: text("fare_state"),
     status: text("status").default("REQUESTED").notNull(),
     pickup: jsonb("pickup").$type<DeliveryPlace>().notNull(),
     dropoff: jsonb("dropoff").$type<DeliveryPlace>().notNull(),
@@ -35,6 +38,7 @@ export const orderDeliveries = pgTable(
     index("order_deliveries_request_idx").on(t.manualRequestId),
     check("order_deliveries_kind_valid", sql`(${t.kind} = 'DRIVER' AND ${t.driverId} IS NOT NULL) OR (${t.kind} IN ('LINK','SYSTEM') AND ${t.partnerId} IS NOT NULL)`),
     check("order_deliveries_payer_valid", sql`${t.payer} IN ('BUYER','SELLER')`),
+    check("order_deliveries_fare_valid", sql`(${t.fareState} IS NULL AND ${t.fareMinor} IS NULL) OR (${t.fareState} IN ('PROPOSED','ACCEPTED') AND ${t.fareMinor} > 0 AND ${t.fareMinor} <= 100000000 AND ${t.kind} = 'DRIVER')`),
     check("order_deliveries_status_valid", sql`${t.status} IN ('REQUESTED','ACCEPTED','ON_THE_WAY','DELIVERED','DECLINED','EXPIRED','CANCELLED')`),
   ],
 );

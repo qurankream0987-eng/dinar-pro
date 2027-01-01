@@ -258,6 +258,60 @@ await test("DS-06 one tracking card: the same steps and payment words for the se
   }
 });
 
+await test("DS-07 the driver's price per order: offered, changed, accepted in one tap by whoever asked, or refused", async () => {
+  const { fareMinorOf } = await import("../src/lib/order-delivery");
+  assert.deepEqual([fareMinorOf("٣٫٢٥", 3), fareMinorOf("2", 3), fareMinorOf("1.2345", 3), fareMinorOf("0", 3), fareMinorOf("abc", 3)], [3250, 2000, null, null, null]);
+  process.env.DINAR_DELIVERY_FARE = "true";
+  try {
+    const id = await live("DELIVERY");
+    const option = (await carriers(id, seller!)).find((row) => row.id === `d:${second}`)!;
+    assert.match(String(option.fee), /يعرض أجرته/u, "the option says the price comes per order");
+    const logged = getRecentNotifyLogsForTests().length;
+    assert.equal((await post(`/direct-orders/${id}/carrier`, { option: `d:${second}` }, seller!)).status, 201);
+    const mine = async () => (await get("/delivery-jobs", other!)).data.jobs.find((row: any) => row.status === "REQUESTED" || row.fare?.state === "ACCEPTED");
+    let job = await mine();
+    assert.deepEqual([job.fare, job.fee], [null, null], "no price yet");
+    assert.equal((await post(`/delivery-jobs/${job.id}`, { action: "ACCEPT" }, other!)).data.code, "FARE_FIRST", "the driver offers a price first");
+    assert.equal((await post(`/delivery-jobs/${job.id}`, { action: "QUOTE", fare: "abc" }, other!)).status, 422);
+    assert.equal((await post(`/delivery-jobs/${job.id}`, { action: "QUOTE", fare: "2.5" }, other!)).status, 200);
+    job = await mine();
+    assert.deepEqual([job.fare.amount, job.fare.state], ["2.500 JOD", "PROPOSED"]);
+    const forBuyer = (await get(`/direct-orders/${id}`, buyer!)).data.carrier.current;
+    assert.deepEqual([forBuyer.fare.amount, forBuyer.canAnswerFare], ["2.500 JOD", false], "the other party sees the price, the asker answers it");
+    assert.equal((await get(`/direct-orders/${id}`, seller!)).data.carrier.current.canAnswerFare, true);
+    assert.equal((await post(`/direct-orders/${id}/carrier/fare`, { accept: true, fare: 2500 }, buyer!)).status, 409, "only whoever asked answers");
+    assert.equal((await post(`/delivery-jobs/${job.id}`, { action: "QUOTE", fare: "3" }, other!)).status, 200);
+    assert.equal((await post(`/direct-orders/${id}/carrier/fare`, { accept: true, fare: 2500 }, seller!)).data.code, "FARE_CHANGED", "an old price is not accepted");
+    const card = await post(`/direct-orders/${id}/carrier/fare`, { accept: true, fare: 3000 }, seller!);
+    assert.equal(card.status, 200, card.raw);
+    assert.deepEqual([card.data.carrier.current.status, card.data.carrier.current.fee], ["ACCEPTED", "3.000 JOD"]);
+    job = await mine();
+    assert.deepEqual([job.status, job.fee, job.fare.state], ["ACCEPTED", "3.000 JOD", "ACCEPTED"]);
+    assert.equal((await get(`/direct-orders/${id}`, buyer!)).data.carrier.current.fee, "3.000 JOD", "the same fee for the three of them");
+    assert.equal((await post(`/delivery-jobs/${job.id}`, { action: "QUOTE", fare: "9" }, other!)).status, 409, "no new price after the yes");
+    const last = (await logOf(id)).at(-1)!;
+    assert.deepEqual([last.status, last.source], ["ACCEPTED", "PARTY"]);
+    const heard = await told(logged);
+    assert.deepEqual(heard, [["delivery.requested", other!.id], ["delivery.fare_offered", seller!.id], ["delivery.fare_offered", seller!.id], ["delivery.fare_accepted", other!.id]]);
+    const refused = await live("DELIVERY");
+    assert.equal((await post(`/direct-orders/${refused}/carrier`, { option: `d:${first}` }, seller!)).status, 201);
+    // The newest waiting job is this order's (an earlier test left one of its own).
+    const offer = (await get("/delivery-jobs", driver!)).data.jobs.filter((row: any) => row.status === "REQUESTED" && row.fare === null).at(-1);
+    assert.equal((await post(`/delivery-jobs/${offer.id}`, { action: "QUOTE", fare: "7" }, driver!)).status, 200);
+    const after = await post(`/direct-orders/${refused}/carrier/fare`, { accept: false }, seller!);
+    assert.deepEqual([after.status, after.data.carrier.current, after.data.carrier.missed.fareDeclined], [200, null, true], "a refused price ends the request so another can be chosen");
+    assert.deepEqual([(await logOf(refused)).at(-1)!.status, (await logOf(refused)).at(-1)!.source], ["DECLINED", "PARTY"]);
+  } finally {
+    process.env.DINAR_DELIVERY_FARE = "false";
+  }
+  const off = await live("DELIVERY");
+  assert.equal((await post(`/direct-orders/${off}/carrier/fare`, { accept: false }, seller!)).status, 404, "off: no fare step");
+  assert.equal((await post(`/direct-orders/${off}/carrier`, { option: `d:${second}` }, seller!)).status, 201);
+  const plain = (await get("/delivery-jobs", other!)).data.jobs.find((row: any) => row.status === "REQUESTED");
+  assert.equal("fare" in plain, false, "off: the job is as before");
+  assert.equal((await post(`/delivery-jobs/${plain.id}`, { action: "ACCEPT" }, other!)).status, 200, "off: the driver accepts as before");
+});
+
 setOrderDeliveryNetworkForTests(undefined);
 server.close();
 await pool.end();

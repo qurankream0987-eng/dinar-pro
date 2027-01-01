@@ -24,7 +24,7 @@ import { listingPublicPhones, publicPhoneOf } from "./publication-requirements";
 import { logger } from "./logger";
 import type { marketFor } from "./markets";
 import { enterHandoverCode, type CodeOutcome } from "./order-closure";
-import { announceCarrierAnswer, announceCarrierAsked, announceOrder, announceOrderChange } from "./order-events";
+import { announceCarrierAnswer, announceCarrierAsked, announceFare, announceOrder, announceOrderChange } from "./order-events";
 import { savedOrderDetails } from "./order-preferences";
 import { CANCEL_MARK, OPEN_DELIVERY, carrierCancelSyncOn, closeDeliveryLink, markCancelled } from "./order-delivery-end";
 import { resolveMarket } from "./markets";
@@ -225,7 +225,8 @@ async function driverOptions(trip: Trip, declined: string[]): Promise<CarrierOpt
     .map(({ profile, name }) => ({
       id: `d:${profile.id}`, kind: "DRIVER" as const, name: profile.companyName ?? name,
       note: [profile.companyName ? "شركة توصيل" : profile.vehicleType ? VEHICLE_LABELS[profile.vehicleType as VehicleType] : null, profile.workingHoursNote].filter(Boolean).join(" · ") || null,
-      fee: profile.deliveryPriceNote,
+      // With a price per order the written fee is only what the driver usually asks.
+      fee: deliveryFareOn() ? (profile.deliveryPriceNote ? `يعرض أجرته لهذا الطلب، وعادةً: ${profile.deliveryPriceNote}` : "يعرض أجرته لهذا الطلب وتقبلها قبل أن يبدأ") : profile.deliveryPriceNote,
       asks: [],
     }));
 }
@@ -323,7 +324,8 @@ export async function requestCarrier(input: { actorId: string; orderId: string; 
   };
   if (chosen.kind === "DRIVER") {
     const [profile] = await db.select({ userId: driverProfiles.userId }).from(driverProfiles).where(eq(driverProfiles.id, target));
-    await insert({ driverId: profile!.userId });
+    // The fare of this order is the one the asker accepts, not the driver's usual note.
+    await insert({ driverId: profile!.userId, ...(deliveryFareOn() ? { feeNote: null } : {}) });
     await noteDelivery({ id, orderId: trip.order.id, marketId: input.market.id }, { status: "REQUESTED", source: "REQUEST" });
     announceCarrierAsked(trip.order.id, { userId: profile!.userId });
     return;
@@ -570,9 +572,9 @@ export async function carrierView(input: { actorId: string; order: Order; market
     place: named && !(saved?.details && saved.area === named.area && saved.city === named.city) ? { ...named, details: "" }
       : saved?.city && saved.area && saved.details ? { city: saved.city, area: saved.area, details: saved.details } : null,
     /** Why the last one did not work out, so the person knows to choose again. */
-    missed: !current && row && ["DECLINED", "EXPIRED"].includes(row.status) && trip ? { name: row.carrierName, status: row.status } : null,
+    missed: !current && row && ["DECLINED", "EXPIRED"].includes(row.status) && trip ? { name: row.carrierName, status: row.status, ...(row.status === "DECLINED" && row.fareState === "PROPOSED" && row.requestedBy === input.actorId ? { fareDeclined: true } : {}) } : null,
     current: current
-      ? { name: current.carrierName, kind: current.kind, status: current.status, fee: current.feeNote, payer: current.payer, tracking: trackingOf(current.receipt), phone, canCancel, tellsCompany, ...(deliveryCardOn() ? { standard: await standardView(current), payment: paymentOf(input.order, (await agreementsOf([input.order.id])).get(input.order.id)) } : {}) }
+      ? { name: current.carrierName, kind: current.kind, status: current.status, fee: current.feeNote, payer: current.payer, tracking: trackingOf(current.receipt), phone, canCancel, tellsCompany, ...fareOf(current, input.order, input.actorId), ...(deliveryCardOn() ? { standard: await standardView(current), payment: paymentOf(input.order, (await agreementsOf([input.order.id])).get(input.order.id)) } : {}) }
       : null,
     /** The seller may carry it themselves: no carrier is asked, and the buyer's code ends it as always. */
     ...(deliveryCardOn() && trip?.role === "SELLER" ? { selfDelivery: "أو وصّله بنفسك أو بموصّلي متجرك: لا تطلب موصّلًا، وعند التسليم أدخل رمز المشتري." } : {}),
@@ -619,6 +621,7 @@ function jobView(row: Row, order: Order, agreementStatus?: string | null) {
     // Only what is still owed: once the seller confirmed the money, the driver collects nothing.
     collect: paymentOf(order, agreementStatus).collect,
     ...(deliveryCardOn() ? { payment: paymentOf(order, agreementStatus) } : {}),
+    ...(deliveryFareOn() && row.kind === "DRIVER" ? { fare: fareView(row, order) } : {}),
     answerBy: row.status === "REQUESTED" ? new Date(row.createdAt.getTime() + ANSWER_MS).toISOString() : null,
   };
 }
@@ -637,17 +640,20 @@ export async function driverJobs(driverId: string, marketId: string) {
   return { jobs: rows.map(({ row, order }) => jobView(row, order, agreements.get(order.id))) };
 }
 
-export const DRIVER_ACTIONS = ["ACCEPT", "DECLINE", "ON_THE_WAY", "DELIVERED"] as const;
-export async function answerJob(input: { actorId: string; id: string; market: Market; action: (typeof DRIVER_ACTIONS)[number]; code?: string }) {
+export const DRIVER_ACTIONS = ["ACCEPT", "DECLINE", "ON_THE_WAY", "DELIVERED", "QUOTE"] as const;
+export async function answerJob(input: { actorId: string; id: string; market: Market; action: (typeof DRIVER_ACTIONS)[number]; code?: string; fare?: string }) {
   const [row] = await db.select().from(orderDeliveries).where(and(eq(orderDeliveries.id, input.id), eq(orderDeliveries.driverId, input.actorId), eq(orderDeliveries.marketId, input.market.id)));
   if (!row) throw fail(404, "طلب التوصيل غير موجود", "DELIVERY_NOT_FOUND");
   if (input.action === "DELIVERED") return handOver(row, input.actorId, input.code ?? "");
-  if (input.action === "ACCEPT") {
+  if (input.action === "ACCEPT" || input.action === "QUOTE") {
     const [user] = await db.select().from(users).where(eq(users.id, input.actorId));
     const blocked = driverWorkBlock(await driverProfileFor(input.actorId, input.market.id), user, input.market);
     if (blocked) throw fail(409, blocked, "DRIVER_BLOCKED");
     if (Date.now() - row.createdAt.getTime() > ANSWER_MS) throw fail(409, "انتهت مهلة هذا الطلب.", "DELIVERY_EXPIRED");
   }
+  if (input.action === "QUOTE") return quoteFare(row, input.fare ?? "");
+  // With a price per order the asker's yes to the fare is what accepts the delivery.
+  if (input.action === "ACCEPT" && deliveryFareOn()) throw fail(409, "اكتب أجرتك لهذا الطلب، ويبدأ التوصيل حين يقبلها من طلبه.", "FARE_FIRST");
   await move(row, input.action === "ACCEPT" ? "ACCEPTED" : input.action === "DECLINE" ? "DECLINED" : "ON_THE_WAY", input.actorId);
   await readDeliveryRequest(input.actorId, row.orderId);
 }
@@ -685,6 +691,62 @@ async function handOver(row: Row, driverId: string | null, code: string) {
   if (result.outcome === "LOCKED") throw fail(423, "قُفل رمز التسليم. يؤكد المشتري الاستلام من حسابه.", "HANDOVER_LOCKED");
   await noteDelivery(row, { status: "DELIVERED", source: "BUYER_CODE" });
   announceOrderChange(before, result.order, driverId);
+}
+
+// ─── The independent driver's price for one order (owner decision 2027-01-01, DINAR_DELIVERY_FARE) ─────────────
+
+/** The driver offers a price while the request waits; the party who asked accepts it with one tap before it starts. */
+export const deliveryFareOn = (env: NodeJS.ProcessEnv = process.env) => deliveryStandardOn(env) && env.DINAR_DELIVERY_FARE?.trim().toLowerCase() === "true";
+const FARE_MAX_MINOR = 100_000_000;
+/** Pure: a written price in the order's minor units («3», «2.5», «٣٫٢٥٠»), or null when it is not one. */
+export function fareMinorOf(value: string, scale: number): number | null {
+  const plain = String(value ?? "").trim().replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit))).replace(/[٫,]/, ".");
+  const found = /^(\d{1,7})(?:\.(\d+))?$/.exec(plain);
+  if (!found || (found[2]?.length ?? 0) > scale) return null;
+  const minor = Number(found[1]) * 10 ** scale + Number((found[2] ?? "").padEnd(scale, "0") || 0);
+  return minor > 0 && minor <= FARE_MAX_MINOR ? minor : null;
+}
+const fareText = (minor: number, order: Pick<Order, "minorUnitScale" | "currencyCode">) => `${(minor / 10 ** order.minorUnitScale).toFixed(order.minorUnitScale)} ${order.currencyCode}`;
+function fareView(row: Row, order: Pick<Order, "minorUnitScale" | "currencyCode">) {
+  return row.fareState && row.fareMinor ? { amount: fareText(row.fareMinor, order), minor: row.fareMinor, state: row.fareState as "PROPOSED" | "ACCEPTED" } : null;
+}
+/** The order card's part: the offered fare, and the one-tap yes for whoever asked. */
+function fareOf(row: Row, order: Order, actorId: string) {
+  if (!deliveryFareOn() || row.kind !== "DRIVER") return {};
+  const fare = fareView(row, order);
+  return { fare, canAnswerFare: Boolean(fare?.state === "PROPOSED" && row.status === "REQUESTED" && row.requestedBy === actorId) };
+}
+
+async function quoteFare(row: Row, written: string) {
+  if (!deliveryFareOn() || row.kind !== "DRIVER") throw fail(404, "عرض الأجرة غير متاح.", "FARE_OFF");
+  if (row.status !== "REQUESTED" || row.fareState === "ACCEPTED") throw fail(409, "تغيّرت حالة التوصيل. حدّث البطاقة.", "DELIVERY_CHANGED");
+  const [order] = await db.select().from(orders).where(eq(orders.id, row.orderId));
+  const minor = fareMinorOf(written, order!.minorUnitScale);
+  if (!minor) throw fail(422, `اكتب الأجرة رقمًا بعملة الطلب (${order!.currencyCode}).`, "FARE_INVALID");
+  const [updated] = await db.update(orderDeliveries).set({ fareMinor: minor, fareState: "PROPOSED", updatedAt: new Date() })
+    .where(and(eq(orderDeliveries.id, row.id), eq(orderDeliveries.status, "REQUESTED"), sql`${orderDeliveries.fareState} IS DISTINCT FROM 'ACCEPTED'`)).returning();
+  if (!updated) throw fail(409, "تغيّرت حالة التوصيل. حدّث البطاقة.", "DELIVERY_CHANGED");
+  await readDeliveryRequest(row.driverId!, row.orderId);
+  announceFare(row.orderId, row.requestedBy, "delivery.fare_offered");
+}
+
+/**
+ * The asker's answer to the offered fare. Yes accepts the delivery at that price, the same words for the three of
+ * them; the amount they saw must still be the one offered. No ends this request, so another carrier can be chosen.
+ */
+export async function answerFare(input: { actorId: string; orderId: string; market: Market; accept: boolean; fare?: number }) {
+  if (!deliveryFareOn()) throw fail(404, "عرض الأجرة غير متاح.", "FARE_OFF");
+  const order = await ownOrder(input.actorId, input.orderId, input.market);
+  await expireStale(input.orderId);
+  const [row] = await deliveriesOf(input.orderId);
+  if (!row || row.kind !== "DRIVER" || row.requestedBy !== input.actorId || row.status !== "REQUESTED" || row.fareState !== "PROPOSED" || !row.fareMinor) throw fail(409, "لا توجد أجرة تنتظر ردك. حدّث البطاقة.", "DELIVERY_CHANGED");
+  if (input.accept && input.fare !== row.fareMinor) throw fail(409, "غيّر السائق أجرته. راجعها ثم اقبلها.", "FARE_CHANGED");
+  const [updated] = await db.update(orderDeliveries)
+    .set(input.accept ? { status: "ACCEPTED", fareState: "ACCEPTED", feeNote: fareText(row.fareMinor, order), updatedAt: new Date() } : { status: "DECLINED", updatedAt: new Date() })
+    .where(and(eq(orderDeliveries.id, row.id), eq(orderDeliveries.status, "REQUESTED"), eq(orderDeliveries.fareState, "PROPOSED"), eq(orderDeliveries.fareMinor, row.fareMinor))).returning();
+  if (!updated) throw fail(409, "تغيّرت حالة التوصيل. حدّث البطاقة.", "DELIVERY_CHANGED");
+  await noteDelivery(row, { status: input.accept ? "ACCEPTED" : "DECLINED", source: "PARTY" });
+  if (input.accept) announceFare(row.orderId, row.driverId!, "delivery.fare_accepted");
 }
 
 // ─── The company without a system, through its link (called by connect/manual-link) ──────────────
