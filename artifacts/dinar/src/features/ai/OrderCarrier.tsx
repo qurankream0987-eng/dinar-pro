@@ -23,7 +23,7 @@ type Payment = { state: "PAID" | "COLLECT" | "TRANSFER_UNCONFIRMED"; label: stri
 /** The independent driver's price for this order (DINAR_DELIVERY_FARE): offered, then accepted by whoever asked. */
 type Fare = { amount: string; minor: number; state: "PROPOSED" | "ACCEPTED" };
 /** The driver could not hand it over (DINAR_DELIVERY_PROBLEMS); the seller decides. */
-type Problem = { kind: "BUYER_UNAVAILABLE" | "ADDRESS_UNREACHABLE"; label: string; at: string };
+type Problem = { kind: "BUYER_UNAVAILABLE" | "ADDRESS_UNREACHABLE" | "VEHICLE_BREAKDOWN"; label: string; at: string };
 /** The driver's own marks (DINAR_DRIVER_STEPS): arrived to collect, arrived at the buyer, a pickup photo. */
 type Steps = { atPickup: string | null; atDropoff: string | null; photo: boolean };
 const clock = (at: string) => new Date(at).toLocaleTimeString("ar", { hour: "numeric", minute: "2-digit" });
@@ -33,10 +33,12 @@ export type Carrier = {
   selfDelivery?: string;
   /** The seller may carry it themselves as a tracked delivery (DINAR_DELIVERY_OWN). */
   canDeliverOwn?: boolean;
+  /** A pickup order waits for the seller's «جاهز» before a carrier is asked (DINAR_MERCHANT_HANDOFF). */
+  waitingReady?: string;
   needsAddress: boolean;
   place: { city: string; area: string; details: string } | null;
   missed: { name: string; status: string; fareDeclined?: boolean; reason?: string } | null;
-  current: { name: string; kind: "DRIVER" | "LINK" | "SYSTEM" | "OWN"; own?: boolean; canSetOff?: boolean; status: string; fee: string | null; payer: "BUYER" | "SELLER"; tracking: string | null; phone: Phone | null; canCancel: boolean; tellsCompany?: boolean; standard?: Standard | null; payment?: Payment; fare?: Fare | null; canAnswerFare?: boolean; problem?: Problem; canAnswerProblem?: boolean; steps?: Steps } | null;
+  current: { name: string; kind: "DRIVER" | "LINK" | "SYSTEM" | "OWN"; own?: boolean; canSetOff?: boolean; status: string; fee: string | null; payer: "BUYER" | "SELLER"; tracking: string | null; phone: Phone | null; canCancel: boolean; tellsCompany?: boolean; standard?: Standard | null; payment?: Payment; fare?: Fare | null; canAnswerFare?: boolean; problem?: Problem; canAnswerProblem?: boolean; steps?: Steps; custody?: string } | null;
   dropped?: { name: string; told: boolean; tracking: string | null } | null;
 };
 type Ask = { key: string; label: string; type: "text" | "number"; choices: string[] | null };
@@ -102,12 +104,15 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
             <InlineAlert tone="warning">{current.problem.label}. {current.canAnswerProblem ? "تواصل معه أو قرّر: يحاول مرة ثانية، أو يعيده إليك. لن يسلّمه لغير المشتري." : "تواصل مع السائق، والقرار للبائع."}</InlineAlert>
             {current.canAnswerProblem && (
               <div className="flex flex-wrap gap-2">
-                <Button loading={busy === "RETRY"} disabled={!!busy} onClick={() => void send("RETRY", `${base}/carrier/problem`, { decision: "RETRY" })} data-testid="order-carrier-problem-retry">يحاول مرة ثانية</Button>
+                {current.problem.kind === "VEHICLE_BREAKDOWN"
+                  ? <Button loading={busy === "REASSIGN"} disabled={!!busy} onClick={() => void send("REASSIGN", `${base}/carrier/problem`, { decision: "REASSIGN" })} data-testid="order-carrier-problem-reassign">اطلب سائقًا بديلًا</Button>
+                  : <Button loading={busy === "RETRY"} disabled={!!busy} onClick={() => void send("RETRY", `${base}/carrier/problem`, { decision: "RETRY" })} data-testid="order-carrier-problem-retry">يحاول مرة ثانية</Button>}
                 <Button variant="secondary" loading={busy === "RETURN"} disabled={!!busy} onClick={() => void send("RETURN", `${base}/carrier/problem`, { decision: "RETURN" })} data-testid="order-carrier-problem-return">يعيده إليّ</Button>
               </div>
             )}
           </div>
         )}
+        {current.custody && <p className="text-sm" data-testid="order-carrier-custody">{current.custody}</p>}
         {current.steps && stepLine(current.steps) && <p className="text-xs text-muted-foreground" data-testid="order-carrier-steps">{stepLine(current.steps)}</p>}
         {current.standard && <TrackingSteps standard={current.standard} />}
         {current.payment && <p className="text-sm" data-testid="order-carrier-payment">{current.payment.label}</p>}
@@ -129,7 +134,7 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
       </InlineAlert>
     </div>
   );
-  if (!carrier.canRequest) return dropped || null;
+  if (!carrier.canRequest) return carrier.waitingReady ? <p className="text-sm text-muted-foreground" data-testid="order-carrier-waiting-ready">{carrier.waitingReady}</p> : dropped || null;
   const all = options.data?.options ?? [];
   const chosen = all.find((option) => option.id === picked);
   const best = all.find((option) => option.id === options.data?.suggested?.id);
@@ -234,7 +239,7 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
 }
 
 type Place = { city: string; area: string; details: string | null; phone: Phone | null };
-type Job = { id: string; status: "REQUESTED" | "ACCEPTED" | "ON_THE_WAY"; title: string; quantity: number; pickup: Place; dropoff: Place; fee: string | null; payer: "BUYER" | "SELLER"; collect: string | null; answerBy: string | null; payment?: Payment; fare?: Fare | null; problem?: Problem | null; carrying?: number; steps?: Steps; photoRequired?: boolean };
+type Job = { id: string; status: "REQUESTED" | "ACCEPTED" | "ON_THE_WAY"; title: string; quantity: number; pickup: Place; dropoff: Place; fee: string | null; payer: "BUYER" | "SELLER"; collect: string | null; answerBy: string | null; payment?: Payment; fare?: Fare | null; problem?: Problem | null; canBreakdown?: boolean; carrying?: number; steps?: Steps; photoRequired?: boolean };
 
 /** One line of steps the three parties see alike, and who said the latest one. */
 function TrackingSteps({ standard }: { standard: Standard }) {
@@ -344,6 +349,7 @@ export function DeliveryJobs({ open, onOpenChange: setOpen }: { open: boolean; o
                     <div className="flex flex-wrap gap-2">
                       <Button variant="ghost" disabled={!!busy} onClick={() => void act(job, "PROBLEM", "BUYER_UNAVAILABLE")} data-testid="delivery-job-no-buyer">المشتري غير موجود</Button>
                       <Button variant="ghost" disabled={!!busy} onClick={() => void act(job, "PROBLEM", "ADDRESS_UNREACHABLE")} data-testid="delivery-job-no-address">لم أجد العنوان</Button>
+                      {job.canBreakdown && <Button variant="ghost" disabled={!!busy} onClick={() => void act(job, "PROBLEM", "VEHICLE_BREAKDOWN")} data-testid="delivery-job-breakdown">تعطلت مركبتي</Button>}
                     </div>
                   )}
                   {job.steps && job.status === "ACCEPTED" && !job.steps.atPickup && <Button variant="ghost" disabled={!!busy} onClick={() => void act(job, "AT_PICKUP")} data-testid="delivery-job-at-pickup">وصلت للاستلام</Button>}

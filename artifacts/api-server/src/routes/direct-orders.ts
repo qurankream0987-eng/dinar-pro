@@ -184,7 +184,7 @@ router.post("/direct-orders/:id/carrier/fare", open, requireAuth, async (req, re
 
 /** The seller's word when the driver cannot hand it over (DINAR_DELIVERY_PROBLEMS): try again, or bring it back. */
 router.post("/direct-orders/:id/carrier/problem", open, requireAuth, async (req, res) => {
-  const body = z.object({ decision: z.enum(["RETRY", "RETURN"]) }).strict().parse(req.body);
+  const body = z.object({ decision: z.enum(["RETRY", "RETURN", "REASSIGN"]) }).strict().parse(req.body);
   const order = await target(req);
   await answerProblem({ ...order, ...body });
   res.json(await directOrderCard(order));

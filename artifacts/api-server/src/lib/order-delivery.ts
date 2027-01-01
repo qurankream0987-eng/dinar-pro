@@ -13,7 +13,7 @@
 import { areaIn } from "../ai/places";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, lt, notInArray, or, sql } from "drizzle-orm";
-import { aiResultSets, connectTools, conversations, db, dealPaymentAgreements, driverProfiles, markets, offers, orderDeliveries, orders, partnerRegistryEntries, transactionLocations, users, type DeliveryPlace, type PartnerPrice } from "@workspace/db";
+import { aiResultSets, connectTools, conversations, db, dealPaymentAgreements, driverProfiles, markets, offers, orderDeliveries, orderFulfillments, orders, partnerRegistryEntries, transactionLocations, users, type DeliveryPlace, type PartnerPrice } from "@workspace/db";
 import { OTHER_AREAS, orderTypesOf, partnerRegistryEnabled } from "../connect/partner-registry";
 import { validateListingPhotoPathsForOwner } from "./listing-photos";
 import { callConnectTool, confirmToolCall } from "../connect/api-connector";
@@ -341,6 +341,8 @@ export async function requestCarrier(input: { actorId: string; orderId: string; 
   await expireStale(input.orderId);
   const trip = await tripOf(await ownOrder(input.actorId, input.orderId, input.market), input.actorId, input.market);
   if (!trip) throw fail(409, "لا يمكن طلب التوصيل في حالة الطلب الحالية.", "NO_DELIVERY_NEEDED");
+  if (await waitsForReady(trip.order, trip.role)) throw fail(409, "ينتظر الطلب تجهيز البائع. اطلب من ينقله حين يجهز.", "NOT_READY");
+  const custody = await custodyPickup(trip.order.id, input.market);
   const buyerPhone = publicPhoneOf(String((trip.order.data as any).direct.buyerPhone ?? ""), input.market.id)?.e164 ?? null;
   const dropoff = trip.dropoff ?? (input.address ? { ...input.address, phone: buyerPhone } : null);
   if (!dropoff) throw fail(400, "اكتب عنوان التوصيل.", "ADDRESS_REQUIRED");
@@ -350,7 +352,7 @@ export async function requestCarrier(input: { actorId: string; orderId: string; 
   const target = input.option.slice(2);
   const id = randomUUID();
   const answers = input.answers ?? {};
-  const base = { id, orderId: trip.order.id, marketId: input.market.id, kind: chosen.kind, carrierName: chosen.name, requestedBy: input.actorId, payer: trip.role, feeNote: chosen.fee, pickup: trip.pickup, dropoff };
+  const base = { id, orderId: trip.order.id, marketId: input.market.id, kind: chosen.kind, carrierName: chosen.name, requestedBy: input.actorId, payer: trip.role, feeNote: chosen.fee, pickup: custody?.pickup ?? trip.pickup, dropoff };
   const insert = async (values: Partial<typeof orderDeliveries.$inferInsert>) => {
     try {
       await db.transaction(async (tx) => {
@@ -367,7 +369,7 @@ export async function requestCarrier(input: { actorId: string; orderId: string; 
   if (chosen.kind === "DRIVER") {
     const [profile] = await db.select({ userId: driverProfiles.userId }).from(driverProfiles).where(eq(driverProfiles.id, target));
     // The fare of this order is the one the asker accepts, not the driver's usual note.
-    await insert({ driverId: profile!.userId, ...(deliveryFareOn() && !chosen.table ? { feeNote: null } : {}) });
+    await insert({ driverId: profile!.userId, ...(deliveryFareOn() && !chosen.table ? { feeNote: null } : {}), ...(custody ? { receipt: { [CUSTODY_FROM_KEY]: custody.from.id } } : {}) });
     await noteDelivery({ id, orderId: trip.order.id, marketId: input.market.id }, { status: "REQUESTED", source: "REQUEST" });
     announceCarrierAsked(trip.order.id, { userId: profile!.userId });
     return;
@@ -606,8 +608,10 @@ export async function carrierView(input: { actorId: string; order: Order; market
   }
   const canCancel = Boolean(current && current.requestedBy === input.actorId && ["REQUESTED", "ACCEPTED"].includes(current.status));
   const tellsCompany = Boolean(canCancel && current!.kind === "SYSTEM" && carrierCancelSyncOn() && (await cancelToolOf(current!)));
+  const waiting = trip ? await waitsForReady(trip.order, trip.role) : false;
   return {
-    canRequest: Boolean(trip),
+    canRequest: Boolean(trip) && !waiting,
+    ...(waiting ? { waitingReady: "ينتظر الطلب تجهيز البائع. يصلك تنبيه حين يجهز، ثم تطلب من ينقله بضغطة." } : {}),
     dropped: current ? null : droppedOf(row, input.actorId),
     needsAddress: Boolean(trip && !trip.dropoff),
     /** The buyer's own saved address, so a carrier can be suggested without typing. */
@@ -616,7 +620,7 @@ export async function carrierView(input: { actorId: string; order: Order; market
     /** Why the last one did not work out, so the person knows to choose again. */
     missed: !current && row && ["DECLINED", "EXPIRED"].includes(row.status) && trip ? { name: row.carrierName, status: row.status, ...(driverStepsOn() && declineReasonOf(row) ? { reason: DECLINE_LABELS[declineReasonOf(row)!] } : {}), ...(row.status === "DECLINED" && row.fareState === "PROPOSED" && row.requestedBy === input.actorId ? { fareDeclined: true } : {}) } : null,
     current: current
-      ? { name: current.carrierName, kind: current.kind, status: current.status, fee: current.feeNote, payer: current.payer, tracking: trackingOf(current.receipt), phone, canCancel, tellsCompany, ...fareOf(current, input.order, input.actorId), ...(current.kind === "OWN" ? { own: true, canSetOff: current.status === "ACCEPTED" && current.driverId === input.actorId } : {}), ...problemFor(current, input.order, input.actorId), ...(driverStepsOn() && current.kind === "DRIVER" ? { steps: stepsOf(current) } : {}), ...(deliveryCardOn() ? { standard: await standardView(current), payment: paymentOf(input.order, (await agreementsOf([input.order.id])).get(input.order.id)) } : {}) }
+      ? { name: current.carrierName, kind: current.kind, status: current.status, fee: current.feeNote, payer: current.payer, tracking: trackingOf(current.receipt), phone, canCancel, tellsCompany, ...fareOf(current, input.order, input.actorId), ...(current.kind === "OWN" ? { own: true, canSetOff: current.status === "ACCEPTED" && current.driverId === input.actorId } : {}), ...problemFor(current, input.order, input.actorId), ...(driverStepsOn() && current.kind === "DRIVER" ? { steps: stepsOf(current) } : {}), ...(merchantHandoffOn() && custodyOf(current, current.carrierName) ? { custody: custodyOf(current, current.carrierName) } : {}), ...(deliveryCardOn() ? { standard: await standardView(current), payment: paymentOf(input.order, (await agreementsOf([input.order.id])).get(input.order.id)) } : {}) }
       : null,
     /** The seller may carry it themselves: no carrier is asked, and the buyer's code ends it as always. */
     ...(deliveryCardOn() && trip?.role === "SELLER" ? { selfDelivery: ownDeliveryOn() ? "أو وصّله بنفسك أو بموصّلي متجرك، ويتابع المشتري الخطوات نفسها حتى يعطيك رمز الاستلام." : "أو وصّله بنفسك أو بموصّلي متجرك: لا تطلب موصّلًا، وعند التسليم أدخل رمز المشتري." } : {}),
@@ -665,7 +669,7 @@ function jobView(row: Row, order: Order, agreementStatus?: string | null) {
     collect: paymentOf(order, agreementStatus).collect,
     ...(deliveryCardOn() ? { payment: paymentOf(order, agreementStatus) } : {}),
     ...(deliveryFareOn() && row.kind === "DRIVER" ? { fare: fareView(row, order) } : {}),
-    ...(deliveryProblemsOn() && row.kind === "DRIVER" ? { problem: problemOf(row) } : {}),
+    ...(deliveryProblemsOn() && row.kind === "DRIVER" ? { problem: problemOf(row), ...(merchantHandoffOn() ? { canBreakdown: true } : {}) } : {}),
     ...(driverStepsOn() && row.kind === "DRIVER" ? { steps: stepsOf(row), photoRequired: photoRequired(order) } : {}),
     answerBy: row.status === "REQUESTED" ? new Date(row.createdAt.getTime() + ANSWER_MS).toISOString() : null,
   };
@@ -708,6 +712,7 @@ export async function answerJob(input: { actorId: string; id: string; market: Ma
   // With a price per order the asker's yes to the fare is what accepts the delivery.
   if (input.action === "ACCEPT" && deliveryFareOn() && !row.feeNote) throw fail(409, "اكتب أجرتك لهذا الطلب، ويبدأ التوصيل حين يقبلها من طلبه.", "FARE_FIRST");
   await move(row, input.action === "ACCEPT" ? "ACCEPTED" : input.action === "DECLINE" ? "DECLINED" : "ON_THE_WAY", input.actorId);
+  if (input.action === "ON_THE_WAY" && merchantHandoffOn()) await custodyTaken(row);
   await readDeliveryRequest(input.actorId, row.orderId);
 }
 
@@ -855,9 +860,9 @@ export async function ownDeliveryHandedOver(orderId: string): Promise<void> {
  * that word, and no arrival time is made up.
  */
 export const deliveryProblemsOn = (env: NodeJS.ProcessEnv = process.env) => deliveryStandardOn(env) && env.DINAR_DELIVERY_PROBLEMS?.trim().toLowerCase() === "true";
-export const PROBLEM_KINDS = ["BUYER_UNAVAILABLE", "ADDRESS_UNREACHABLE"] as const;
+export const PROBLEM_KINDS = ["BUYER_UNAVAILABLE", "ADDRESS_UNREACHABLE", "VEHICLE_BREAKDOWN"] as const;
 export type ProblemKind = (typeof PROBLEM_KINDS)[number];
-const PROBLEM_LABELS: Record<ProblemKind, string> = { BUYER_UNAVAILABLE: "وصل السائق ولم يجد المشتري", ADDRESS_UNREACHABLE: "لم يصل السائق إلى العنوان" };
+const PROBLEM_LABELS: Record<ProblemKind, string> = { BUYER_UNAVAILABLE: "وصل السائق ولم يجد المشتري", ADDRESS_UNREACHABLE: "لم يصل السائق إلى العنوان", VEHICLE_BREAKDOWN: "تعطلت مركبة السائق" };
 const PROBLEM_KEY = "jassimProblem";
 export function problemOf(row: Pick<Row, "receipt">): { kind: ProblemKind; label: string; at: string } | null {
   const [kind, at] = String((row.receipt ?? {})[PROBLEM_KEY] ?? "").split("|");
@@ -871,7 +876,7 @@ function problemFor(row: Row, order: Order, actorId: string) {
 async function reportProblem(row: Row, kind: ProblemKind) {
   if (!deliveryProblemsOn() || row.kind !== "DRIVER") throw fail(404, "غير متاح.", "PROBLEM_OFF");
   if (!["ACCEPTED", "ON_THE_WAY"].includes(row.status)) throw fail(409, "تغيّرت حالة التوصيل. حدّث البطاقة.", "DELIVERY_CHANGED");
-  if (!(PROBLEM_KINDS as readonly string[]).includes(kind)) throw fail(400, "نوع المشكلة غير معروف.", "PROBLEM_INVALID");
+  if (!(PROBLEM_KINDS as readonly string[]).includes(kind) || (kind === "VEHICLE_BREAKDOWN" && !merchantHandoffOn())) throw fail(400, "نوع المشكلة غير معروف.", "PROBLEM_INVALID");
   const [updated] = await db.update(orderDeliveries).set({ receipt: sql`${orderDeliveries.receipt} || ${JSON.stringify({ [PROBLEM_KEY]: `${kind}|${new Date().toISOString()}` })}::jsonb`, updatedAt: new Date() })
     .where(and(eq(orderDeliveries.id, row.id), inArray(orderDeliveries.status, ["ACCEPTED", "ON_THE_WAY"]))).returning();
   if (!updated) throw fail(409, "تغيّرت حالة التوصيل. حدّث البطاقة.", "DELIVERY_CHANGED");
@@ -879,20 +884,21 @@ async function reportProblem(row: Row, kind: ProblemKind) {
   for (const party of [order!.buyerId, order!.sellerId]) announceFare(row.orderId, party, "delivery.problem");
 }
 /** The seller's word on it: try again (the driver keeps going), or bring it back (the delivery ends as failed). */
-export async function answerProblem(input: { actorId: string; orderId: string; market: Market; decision: "RETRY" | "RETURN" }) {
+export async function answerProblem(input: { actorId: string; orderId: string; market: Market; decision: "RETRY" | "RETURN" | "REASSIGN" }) {
   if (!deliveryProblemsOn()) throw fail(404, "غير متاح.", "PROBLEM_OFF");
   const order = await ownOrder(input.actorId, input.orderId, input.market);
   if (order.sellerId !== input.actorId) throw fail(403, "هذا قرار البائع.", "SELLER_ONLY");
   const [row] = await deliveriesOf(input.orderId);
   const problem = row ? problemOf(row) : null;
   if (!row || !problem || !["ACCEPTED", "ON_THE_WAY"].includes(row.status)) throw fail(409, "لا توجد مشكلة توصيل تنتظر قرارك.", "DELIVERY_CHANGED");
+  if (input.decision === "REASSIGN") return reassign(row, problem.kind);
   const now = new Date();
   const cleared = sql`${orderDeliveries.receipt} - ${PROBLEM_KEY}`;
   const [updated] = await db.update(orderDeliveries).set(input.decision === "RETRY" ? { receipt: cleared, updatedAt: now } : { receipt: cleared, status: "CANCELLED", updatedAt: now })
     .where(and(eq(orderDeliveries.id, row.id), inArray(orderDeliveries.status, ["ACCEPTED", "ON_THE_WAY"]))).returning();
   if (!updated) throw fail(409, "تغيّرت حالة التوصيل. حدّث البطاقة.", "DELIVERY_CHANGED");
   if (input.decision === "RETURN") {
-    await noteDelivery(row, { status: "FAILED", source: "PARTY", reason: problem.kind, at: now });
+    await noteDelivery(row, { status: "FAILED", source: "PARTY", reason: problem.kind === "VEHICLE_BREAKDOWN" ? "CARRIER_UNABLE" : problem.kind, at: now });
     announceOrder(row.orderId, "failed", input.actorId);
   }
   announceFare(row.orderId, row.driverId!, "delivery.problem");
@@ -1021,6 +1027,64 @@ export async function merchantDay(sellerId: string, market: Market) {
   const problems = [...latest.values()].filter(({ row }) => problemOf(row)).length;
   const { groups, left } = await dispatchPlan(sellerId, market);
   return { waiting: count("REQUESTED"), accepted: count("ACCEPTED"), onTheWay: count("ON_THE_WAY"), delivered: count("DELIVERED"), problems, late, needCarrier: groups.reduce((sum, group) => sum + group.orders.length, 0) + left.length };
+}
+
+// ─── Another driver after a breakdown, with the goods' custody on record (item 8, DINAR_MERCHANT_HANDOFF) ─────────
+
+/**
+ * A driver whose vehicle broke down says so; the seller asks for another carrier. If the goods were already with the
+ * first driver, the new request says where to collect them, and the moment the new driver takes them is recorded on
+ * both rows. A pickup order waits for the seller's «جاهز» before a carrier is asked, so nobody arrives too early.
+ */
+export const merchantHandoffOn = (env: NodeJS.ProcessEnv = process.env) => deliveryStandardOn(env) && env.DINAR_MERCHANT_HANDOFF?.trim().toLowerCase() === "true";
+const CUSTODY_KEY = "jassimCustody";
+const CUSTODY_FROM_KEY = "jassimCustodyFrom";
+async function reassign(row: Row, kind: ProblemKind) {
+  if (!merchantHandoffOn() || kind !== "VEHICLE_BREAKDOWN") throw fail(409, "اختر: يحاول مرة ثانية، أو يعيده إليك.", "REASSIGN_ONLY_BREAKDOWN");
+  const now = new Date();
+  const carrying = row.status === "ON_THE_WAY";
+  const [updated] = await db.update(orderDeliveries)
+    .set({ status: "CANCELLED", updatedAt: now, receipt: sql`(${orderDeliveries.receipt} - ${PROBLEM_KEY}) || ${JSON.stringify(carrying ? { [CUSTODY_KEY]: `WITH_DRIVER|${now.toISOString()}` } : {})}::jsonb` })
+    .where(and(eq(orderDeliveries.id, row.id), inArray(orderDeliveries.status, ["ACCEPTED", "ON_THE_WAY"]))).returning();
+  if (!updated) throw fail(409, "تغيّرت حالة التوصيل. حدّث البطاقة.", "DELIVERY_CHANGED");
+  await noteDelivery(row, { status: "FAILED", source: "PARTY", reason: "CARRIER_UNABLE", at: now });
+  announceFare(row.orderId, row.driverId!, "delivery.problem");
+}
+/** The goods are with the last driver: the next request collects them from there, not from the seller. */
+async function custodyPickup(orderId: string, market: Market): Promise<{ pickup: DeliveryPlace; from: Row } | null> {
+  if (!merchantHandoffOn()) return null;
+  const [last] = await deliveriesOf(orderId);
+  if (!last || last.kind !== "DRIVER" || !String(last.receipt?.[CUSTODY_KEY] ?? "").startsWith("WITH_DRIVER")) return null;
+  const profile = last.driverId ? await driverProfileFor(last.driverId, market.id) : undefined;
+  const phone = profile?.publicPhoneConsentAt ? publicPhoneOf(profile.publicPhone, market.id)?.e164 ?? null : null;
+  return { from: last, pickup: { city: last.pickup.city, area: last.pickup.area, details: `استلمه من ${last.carrierName}: تعطلت مركبته والطلب معه`, phone } };
+}
+/** The new driver took the goods: recorded on both rows, with the time. */
+async function custodyTaken(row: Row) {
+  const from = String(row.receipt?.[CUSTODY_FROM_KEY] ?? "");
+  if (!from) return;
+  const now = new Date().toISOString();
+  await db.update(orderDeliveries).set({ receipt: sql`${orderDeliveries.receipt} || ${JSON.stringify({ [CUSTODY_KEY]: `HANDED|${now}|${row.carrierName}` })}::jsonb` }).where(eq(orderDeliveries.id, from));
+  await markReceipt(row, { [CUSTODY_KEY]: `TAKEN|${now}` });
+}
+export function custodyOf(row: Pick<Row, "receipt">, carrierName: string): string | null {
+  const from = row.receipt?.[CUSTODY_FROM_KEY];
+  if (!from) return null;
+  const taken = String(row.receipt?.[CUSTODY_KEY] ?? "").startsWith("TAKEN|");
+  return taken ? `استلم ${carrierName} الطلب من السائق السابق` : `يستلم ${carrierName} الطلب من السائق السابق الذي تعطلت مركبته`;
+}
+/** The seller said «جاهز»: the buyer who arranges the transport hears it and asks a carrier with one tap. */
+export async function orderReadyForCarrier(orderId: string) {
+  if (!merchantHandoffOn()) return;
+  const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
+  if (!order || (order.data as Record<string, any>)?.fulfilmentType !== "PICKUP" || !order.buyerId) return;
+  announceFare(orderId, order.buyerId, "delivery.ready");
+}
+/** Pure: a buyer's pickup order is asked for a carrier only once the seller said it is ready. */
+async function waitsForReady(order: Order, role: "BUYER" | "SELLER") {
+  if (!merchantHandoffOn() || role !== "BUYER") return false;
+  const [fulfilment] = await db.select({ status: orderFulfillments.status }).from(orderFulfillments).where(eq(orderFulfillments.orderId, order.id));
+  return Boolean(fulfilment && fulfilment.status !== "READY_FOR_PICKUP");
 }
 
 // ─── Delivery steps by typing, voice or call (DINAR_DELIVERY_CHAT, with DINAR_CHAT_FULL_CONTROL) ──────────────────
