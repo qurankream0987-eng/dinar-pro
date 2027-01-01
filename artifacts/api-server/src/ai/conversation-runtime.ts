@@ -109,7 +109,7 @@ import { executeListingFactQuestion } from "./listing-fact-question";
 import { executeStockQuestion } from "./stock-question";
 import { modelRolesForActor } from "./model-capability-tools";
 import { isAiUsageQuestion } from "./usage-intent";
-import { executeDriverTurn, isDriverOnboardingIntent, isDriverQuery } from "./driver-turn";
+import { driverStepWaiting, executeDriverTurn, isDriverOnboardingIntent, isDriverQuery } from "./driver-turn";
 import { executeDraftActionTurn, openPublishReview, renewPublishReviewAfterEdit } from "./draft-actions";
 import { executeProviderTurn, isExplicitProviderManagementIntent } from "./provider-turn";
 import {
@@ -2087,6 +2087,15 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
   // or start one when none exists; only an explicit sale request restarts the draft.
   const effectiveSurface =
     hasListingPhotos && surface !== undefined && surface !== "SELL" ? "SELL" : surface;
+  // A driver's delivery step comes before the buyer's «استلمت …» card when the same person holds
+  // active delivery work and also has an open order as a buyer (review 2027-01-01, F4-15).
+  if (!addToCart && !hasListingPhotos && context.location === undefined && await driverStepWaiting(context.actorId, context.market.id, context.message)) {
+    const driverFirst = await executeDriverTurn({ conversationId: context.conversationId, message: context.message, market: context.market, actorId: context.actorId });
+    if (driverFirst) {
+      options.onToolSelected?.(driverFirst.tool);
+      return driverFirst;
+    }
+  }
   const orderResult =
     hasListingPhotos || context.location !== undefined
       ? undefined
