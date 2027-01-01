@@ -53,6 +53,8 @@ export type NotifyEventKey =
   | "delivery.requested"
   | "delivery.declined"
   | "delivery.assigned"
+  | "delivery.fare_offered"
+  | "delivery.fare_accepted"
   | "delivery.picked_up"
   | "delivery.delayed"
   | "delivery.arriving"
@@ -433,6 +435,29 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     title: () => "تم تعيين سائق",
     body: () => "سائق قبل توصيل الطلب",
     link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "delivery.fare_offered": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "عرض السائق أجرته",
+    body: () => "افتح الطلب لتقبل الأجرة أو ترفضها",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "delivery.fare_accepted": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "قُبلت أجرتك",
+    body: () => "التوصيل لك الآن، افتح طلباتك لتبدأ",
+    // The carrier is not a party to the order: their own deliveries open.
+    link: () => DELIVERIES_SURFACE_LINK,
   },
   "delivery.picked_up": {
     category: "orders",

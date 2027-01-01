@@ -570,5 +570,9 @@
   {
     "tag": "0142_delivery_events",
     "sha256": "a2a35b213d803c2d9bca90ff81210febaeb1311cd172bc2aca273f70ee6d80da"
+  },
+  {
+    "tag": "0143_delivery_fare",
+    "sha256": "829af8f93ff99bbc26f5c2a8771a820fbee8ed09a573f54a3d040cba2bb48da0"
   }
 ]

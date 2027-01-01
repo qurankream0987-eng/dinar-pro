@@ -19,13 +19,15 @@ type Phone = { e164: string; display: string };
 /** The delivery standard's part of the card (DINAR_DELIVERY_CARD): one status, its steps, who said each. */
 type Standard = { status: string; label: string; steps: { status: string; label: string; state: "done" | "current" | "ahead" }[]; timeline: { status: string; label: string; by: string; at: string; reason: string | null }[]; updatedAt: string };
 type Payment = { state: "PAID" | "COLLECT" | "TRANSFER_UNCONFIRMED"; label: string; collect: string | null };
+/** The independent driver's price for this order (DINAR_DELIVERY_FARE): offered, then accepted by whoever asked. */
+type Fare = { amount: string; minor: number; state: "PROPOSED" | "ACCEPTED" };
 export type Carrier = {
   canRequest: boolean;
   selfDelivery?: string;
   needsAddress: boolean;
   place: { city: string; area: string; details: string } | null;
-  missed: { name: string; status: string } | null;
-  current: { name: string; kind: "DRIVER" | "LINK" | "SYSTEM"; status: string; fee: string | null; payer: "BUYER" | "SELLER"; tracking: string | null; phone: Phone | null; canCancel: boolean; tellsCompany?: boolean; standard?: Standard | null; payment?: Payment } | null;
+  missed: { name: string; status: string; fareDeclined?: boolean } | null;
+  current: { name: string; kind: "DRIVER" | "LINK" | "SYSTEM"; status: string; fee: string | null; payer: "BUYER" | "SELLER"; tracking: string | null; phone: Phone | null; canCancel: boolean; tellsCompany?: boolean; standard?: Standard | null; payment?: Payment; fare?: Fare | null; canAnswerFare?: boolean } | null;
   dropped?: { name: string; told: boolean; tracking: string | null } | null;
 };
 type Ask = { key: string; label: string; type: "text" | "number"; choices: string[] | null };
@@ -75,6 +77,16 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
           {current.fee ? `الأجرة: ${current.fee}. ` : ""}{current.payer === "BUYER" ? "يدفعها المشتري" : "يدفعها البائع"} للموصّل مباشرة.
           {current.tracking && <><br />رقم التتبع: <span dir="ltr" className="num select-all" data-testid="order-carrier-tracking">{current.tracking}</span></>}
         </p>
+        {current.fare?.state === "PROPOSED" && (current.canAnswerFare ? (
+          <section aria-label="أجرة السائق" className="space-y-2 rounded-xl bg-muted p-3" data-testid="order-carrier-fare">
+            <p className="font-semibold">يطلب {current.name} أجرة <span className="num">{current.fare.amount}</span> لهذا الطلب.</p>
+            <div className="flex flex-wrap gap-2">
+              <Button loading={busy === "FARE_YES"} disabled={!!busy} onClick={() => void send("FARE_YES", `${base}/carrier/fare`, { accept: true, fare: current.fare!.minor })} data-testid="order-carrier-fare-accept">اقبل الأجرة {current.fare.amount}</Button>
+              <Button variant="secondary" loading={busy === "FARE_NO"} disabled={!!busy} onClick={() => void send("FARE_NO", `${base}/carrier/fare`, { accept: false })} data-testid="order-carrier-fare-decline">ارفضها واختر غيره</Button>
+            </div>
+            <p className="text-xs text-muted-foreground">يبدأ التوصيل بعد قبولك، ويرى الطرفان والسائق الأجرة نفسها.</p>
+          </section>
+        ) : <p className="text-sm" data-testid="order-carrier-fare-waiting">يطلب {current.name} أجرة <span className="num">{current.fare.amount}</span>، بانتظار موافقة من طلب التوصيل.</p>)}
         {current.standard && <TrackingSteps standard={current.standard} />}
         {current.payment && <p className="text-sm" data-testid="order-carrier-payment">{current.payment.label}</p>}
         {(current.phone || current.canCancel) && (
@@ -125,7 +137,7 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
   return (
     <div className="space-y-3">
       {dropped}
-      {carrier.missed && <InlineAlert tone="warning">{carrier.missed.status === "EXPIRED" ? `لم يرد ${carrier.missed.name}.` : `لم يقبل ${carrier.missed.name} التوصيل.`} اختر غيره.</InlineAlert>}
+      {carrier.missed && <InlineAlert tone="warning">{carrier.missed.status === "EXPIRED" ? `لم يرد ${carrier.missed.name}.` : carrier.missed.fareDeclined ? `رفضت أجرة ${carrier.missed.name}.` : `لم يقبل ${carrier.missed.name} التوصيل.`} اختر غيره.</InlineAlert>}
       {placed && carrier.needsAddress && (
         <p className="text-sm leading-6">يصلك إلى: {city}، {area} <button type="button" onClick={() => { setPlaced(false); setChoosing(true); }} className="min-h-11 px-2 font-semibold text-primary" data-testid="carrier-place-change">غيّر العنوان</button></p>
       )}
@@ -194,7 +206,7 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
 }
 
 type Place = { city: string; area: string; details: string | null; phone: Phone | null };
-type Job = { id: string; status: "REQUESTED" | "ACCEPTED" | "ON_THE_WAY"; title: string; quantity: number; pickup: Place; dropoff: Place; fee: string | null; payer: "BUYER" | "SELLER"; collect: string | null; answerBy: string | null; payment?: Payment };
+type Job = { id: string; status: "REQUESTED" | "ACCEPTED" | "ON_THE_WAY"; title: string; quantity: number; pickup: Place; dropoff: Place; fee: string | null; payer: "BUYER" | "SELLER"; collect: string | null; answerBy: string | null; payment?: Payment; fare?: Fare | null };
 
 /** One line of steps the three parties see alike, and who said the latest one. */
 function TrackingSteps({ standard }: { standard: Standard }) {
@@ -219,6 +231,7 @@ export function DeliveryJobs({ open, onOpenChange: setOpen }: { open: boolean; o
   const qc = useQueryClient();
   const query = useQuery<{ jobs: Job[] }>({ queryKey: ["delivery-jobs"], queryFn: () => api("/delivery-jobs"), staleTime: 20_000, refetchInterval: (running) => (running.state.data?.jobs.length ? 20_000 : 60_000), refetchOnWindowFocus: "always", retry: false });
   const [codes, setCodes] = useState<Record<string, string>>({});
+  const [fares, setFares] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const jobs = query.data?.jobs ?? [];
@@ -227,7 +240,7 @@ export function DeliveryJobs({ open, onOpenChange: setOpen }: { open: boolean; o
     setBusy(job.id + action);
     setError("");
     try {
-      qc.setQueryData(["delivery-jobs"], await api(`/delivery-jobs/${encodeURIComponent(job.id)}`, "POST", { action, ...(action === "DELIVERED" ? { code: codes[job.id] } : {}) }));
+      qc.setQueryData(["delivery-jobs"], await api(`/delivery-jobs/${encodeURIComponent(job.id)}`, "POST", { action, ...(action === "DELIVERED" ? { code: codes[job.id] } : action === "QUOTE" ? { fare: (fares[job.id] ?? "").trim() } : {}) }));
       if (action === "DELIVERED") toast.success(`تم التسليم: «${job.title}». أبلغت البائع والمشتري.`);
     } catch (e) {
       setError(friendlyError(e));
@@ -259,7 +272,7 @@ export function DeliveryJobs({ open, onOpenChange: setOpen }: { open: boolean; o
               <p className="text-sm leading-6">
                 <b>من:</b> {line(job.pickup)}<br />
                 <b>إلى:</b> {line(job.dropoff)}<br />
-                <b>الأجرة:</b> {job.fee ?? "اتفقا عليها"}، {job.payer === "BUYER" ? "من المشتري" : "من البائع"}
+                <b>الأجرة:</b> {job.fare ? job.fare.amount : job.fee ?? ("fare" in job ? "اكتبها أدناه" : "اتفقا عليها")}، {job.payer === "BUYER" ? "من المشتري" : "من البائع"}
                 {job.payment ? <><br /><b>ثمن الطلب:</b> <span data-testid="delivery-job-payment">{job.payment.label}</span></> : job.collect && <><br /><b>استلم من المشتري:</b> <span className="num">{job.collect}</span> وسلّمها للبائع</>}
               </p>
               {job.status !== "REQUESTED" && (
@@ -267,7 +280,16 @@ export function DeliveryJobs({ open, onOpenChange: setOpen }: { open: boolean; o
                   {job.status === "ACCEPTED" ? "استلمه من البائع، ثم أخبرنا أنك في الطريق." : "عند التسليم خذ الرمز من المشتري وأدخله هنا."}
                 </InlineAlert>
               )}
-              {job.status === "REQUESTED" ? (
+              {job.status === "REQUESTED" && "fare" in job ? (
+                <div className="space-y-2" data-testid="delivery-job-fare">
+                  {job.fare?.state === "PROPOSED" && <p role="status" className="text-sm font-semibold" data-testid="delivery-job-fare-sent">عرضت <span className="num">{job.fare.amount}</span>، بانتظار موافقة من طلب التوصيل.</p>}
+                  <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); void act(job, "QUOTE"); }}>
+                    <Field label={job.fare ? "غيّر أجرتك" : "أجرتك لهذا الطلب"}><Input value={fares[job.id] ?? ""} inputMode="decimal" dir="ltr" maxLength={12} onChange={(e) => setFares({ ...fares, [job.id]: e.target.value })} data-testid="delivery-job-fare-input" /></Field>
+                    <Button type="submit" loading={busy === `${job.id}QUOTE`} disabled={!(fares[job.id] ?? "").trim() || !!busy} data-testid="delivery-job-fare-send">{job.fare ? "أرسل الأجرة الجديدة" : "اعرض أجرتي"}</Button>
+                    <Button variant="secondary" disabled={!!busy} onClick={() => void act(job, "DECLINE")} data-testid="delivery-job-decline">اعتذر</Button>
+                  </form>
+                </div>
+              ) : job.status === "REQUESTED" ? (
                 <div className="flex gap-2">
                   <Button loading={busy === `${job.id}ACCEPT`} disabled={!!busy} onClick={() => void act(job, "ACCEPT")} data-testid="delivery-job-accept">اقبل التوصيل</Button>
                   <Button variant="secondary" disabled={!!busy} onClick={() => void act(job, "DECLINE")} data-testid="delivery-job-decline">اعتذر</Button>
