@@ -574,5 +574,9 @@
   {
     "tag": "0143_delivery_fare",
     "sha256": "829af8f93ff99bbc26f5c2a8771a820fbee8ed09a573f54a3d040cba2bb48da0"
+  },
+  {
+    "tag": "0144_delivery_own",
+    "sha256": "58397ed409fed5129686875d837aa9e42c6a0aa059a46d7a8b6abbb731dfd55d"
   }
 ]

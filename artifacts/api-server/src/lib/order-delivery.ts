@@ -606,10 +606,11 @@ export async function carrierView(input: { actorId: string; order: Order; market
     /** Why the last one did not work out, so the person knows to choose again. */
     missed: !current && row && ["DECLINED", "EXPIRED"].includes(row.status) && trip ? { name: row.carrierName, status: row.status, ...(row.status === "DECLINED" && row.fareState === "PROPOSED" && row.requestedBy === input.actorId ? { fareDeclined: true } : {}) } : null,
     current: current
-      ? { name: current.carrierName, kind: current.kind, status: current.status, fee: current.feeNote, payer: current.payer, tracking: trackingOf(current.receipt), phone, canCancel, tellsCompany, ...fareOf(current, input.order, input.actorId), ...(deliveryCardOn() ? { standard: await standardView(current), payment: paymentOf(input.order, (await agreementsOf([input.order.id])).get(input.order.id)) } : {}) }
+      ? { name: current.carrierName, kind: current.kind, status: current.status, fee: current.feeNote, payer: current.payer, tracking: trackingOf(current.receipt), phone, canCancel, tellsCompany, ...fareOf(current, input.order, input.actorId), ...(current.kind === "OWN" ? { own: true, canSetOff: current.status === "ACCEPTED" && current.driverId === input.actorId } : {}), ...(deliveryCardOn() ? { standard: await standardView(current), payment: paymentOf(input.order, (await agreementsOf([input.order.id])).get(input.order.id)) } : {}) }
       : null,
     /** The seller may carry it themselves: no carrier is asked, and the buyer's code ends it as always. */
-    ...(deliveryCardOn() && trip?.role === "SELLER" ? { selfDelivery: "أو وصّله بنفسك أو بموصّلي متجرك: لا تطلب موصّلًا، وعند التسليم أدخل رمز المشتري." } : {}),
+    ...(deliveryCardOn() && trip?.role === "SELLER" ? { selfDelivery: ownDeliveryOn() ? "أو وصّله بنفسك أو بموصّلي متجرك، ويتابع المشتري الخطوات نفسها حتى يعطيك رمز الاستلام." : "أو وصّله بنفسك أو بموصّلي متجرك: لا تطلب موصّلًا، وعند التسليم أدخل رمز المشتري." } : {}),
+    ...(ownDeliveryOn() && trip?.role === "SELLER" && trip.dropoff ? { canDeliverOwn: true } : {}),
   };
 }
 
@@ -666,7 +667,7 @@ const NOTHING_TO_CARRY = ["BUYER_CONFIRMED", "COMPLETED", "CANCELLED", "RESOLVED
 
 export async function driverJobs(driverId: string, marketId: string) {
   const rows = await db.select({ row: orderDeliveries, order: orders }).from(orderDeliveries).innerJoin(orders, eq(orders.id, orderDeliveries.orderId))
-    .where(and(eq(orderDeliveries.driverId, driverId), eq(orderDeliveries.marketId, marketId), notInArray(orders.status, NOTHING_TO_CARRY), sql`(${orderDeliveries.status} IN ('ACCEPTED','ON_THE_WAY') OR (${orderDeliveries.status} = 'REQUESTED' AND ${orderDeliveries.createdAt} > now() - interval '30 minutes'))`))
+    .where(and(eq(orderDeliveries.driverId, driverId), eq(orderDeliveries.marketId, marketId), sql`${orderDeliveries.kind} <> 'OWN'`, notInArray(orders.status, NOTHING_TO_CARRY), sql`(${orderDeliveries.status} IN ('ACCEPTED','ON_THE_WAY') OR (${orderDeliveries.status} = 'REQUESTED' AND ${orderDeliveries.createdAt} > now() - interval '30 minutes'))`))
     .orderBy(sql`(${orderDeliveries.status} = 'REQUESTED') desc, ${orderDeliveries.createdAt}`).limit(20);
   const agreements = await agreementsOf(rows.map(({ order }) => order.id));
   return { jobs: rows.map(({ row, order }) => jobView(row, order, agreements.get(order.id))) };
@@ -780,6 +781,50 @@ export async function answerFare(input: { actorId: string; orderId: string; mark
   if (!updated) throw fail(409, "تغيّرت حالة التوصيل. حدّث البطاقة.", "DELIVERY_CHANGED");
   await noteDelivery(row, { status: input.accept ? "ACCEPTED" : "DECLINED", source: "PARTY" });
   if (input.accept) announceFare(row.orderId, row.driverId!, "delivery.fare_accepted");
+}
+
+// ─── The store carries its own order (owner decision 2026-12-31, DINAR_DELIVERY_OWN) ────────────────────────────
+
+/**
+ * The seller (a store with its own drivers, or the seller themselves) carries the order: one tap starts it, one tap
+ * says it left, and the buyer's code ends it as always. The buyer follows the same steps as with any carrier.
+ */
+export const ownDeliveryOn = (env: NodeJS.ProcessEnv = process.env) => deliveryStandardOn(env) && env.DINAR_DELIVERY_OWN?.trim().toLowerCase() === "true";
+export async function deliverOwn(input: { actorId: string; orderId: string; market: Market; step: "START" | "ON_THE_WAY" }) {
+  if (!ownDeliveryOn()) throw fail(404, "غير متاح.", "OWN_OFF");
+  await expireStale(input.orderId);
+  const order = await ownOrder(input.actorId, input.orderId, input.market);
+  if (input.step === "ON_THE_WAY") {
+    const [row] = await deliveriesOf(input.orderId);
+    if (!row || row.kind !== "OWN" || row.driverId !== input.actorId || row.status !== "ACCEPTED") throw fail(409, "تغيّرت حالة التوصيل. حدّث البطاقة.", "DELIVERY_CHANGED");
+    return move(row, "ON_THE_WAY", input.actorId);
+  }
+  const trip = await tripOf(order, input.actorId, input.market);
+  if (!trip || trip.role !== "SELLER" || !trip.dropoff) throw fail(409, "لا يمكن توصيله بنفسك في حالة الطلب الحالية.", "NO_DELIVERY_NEEDED");
+  const id = randomUUID();
+  try {
+    await db.transaction(async (tx) => {
+      const [locked] = await tx.select({ status: orders.status }).from(orders).where(eq(orders.id, order.id)).for("update");
+      if (!locked || !["ACCEPTED", "IN_PROGRESS"].includes(locked.status)) throw fail(409, "تغيّرت حالة الطلب.", "NO_DELIVERY_NEEDED");
+      await tx.insert(orderDeliveries).values({ id, orderId: order.id, marketId: input.market.id, kind: "OWN", driverId: input.actorId, carrierName: "البائع نفسه", requestedBy: input.actorId, payer: "SELLER", feeNote: null, status: "ACCEPTED", pickup: trip.pickup, dropoff: trip.dropoff! });
+    });
+  } catch (error) {
+    if ((error as any)?.code === "23505" || (error as any)?.cause?.code === "23505") throw fail(409, "طُلب التوصيل لهذا الطلب بالفعل.", "DELIVERY_EXISTS");
+    throw error;
+  }
+  await noteDelivery({ id, orderId: order.id, marketId: input.market.id }, { status: "ACCEPTED", source: "PARTY" });
+}
+/** The buyer's code was entered on the order itself: the store's own delivery ends with it. Never throws. */
+export async function ownDeliveryHandedOver(orderId: string): Promise<void> {
+  try {
+    await db.update(orderDeliveries).set({ status: "DELIVERED", updatedAt: new Date() })
+      .where(and(eq(orderDeliveries.orderId, orderId), eq(orderDeliveries.kind, "OWN"), inArray(orderDeliveries.status, ["ACCEPTED", "ON_THE_WAY"])));
+    // A completed order has already closed it; the step is logged once either way.
+    const [row] = await db.select().from(orderDeliveries).where(and(eq(orderDeliveries.orderId, orderId), eq(orderDeliveries.kind, "OWN"), eq(orderDeliveries.status, "DELIVERED"))).orderBy(desc(orderDeliveries.createdAt)).limit(1);
+    if (row) await noteDelivery(row, { status: "DELIVERED", source: "BUYER_CODE" });
+  } catch (error) {
+    logger.warn({ err: error, orderId }, "own delivery not closed after the handover code");
+  }
 }
 
 // ─── The company without a system, through its link (called by connect/manual-link) ──────────────

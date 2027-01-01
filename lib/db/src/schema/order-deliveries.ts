@@ -36,7 +36,7 @@ export const orderDeliveries = pgTable(
     index("order_deliveries_order_idx").on(t.orderId, t.createdAt),
     index("order_deliveries_driver_idx").on(t.driverId, t.status),
     index("order_deliveries_request_idx").on(t.manualRequestId),
-    check("order_deliveries_kind_valid", sql`(${t.kind} = 'DRIVER' AND ${t.driverId} IS NOT NULL) OR (${t.kind} IN ('LINK','SYSTEM') AND ${t.partnerId} IS NOT NULL)`),
+    check("order_deliveries_kind_valid", sql`(${t.kind} IN ('DRIVER','OWN') AND ${t.driverId} IS NOT NULL) OR (${t.kind} IN ('LINK','SYSTEM') AND ${t.partnerId} IS NOT NULL)`),
     check("order_deliveries_payer_valid", sql`${t.payer} IN ('BUYER','SELLER')`),
     check("order_deliveries_fare_valid", sql`(${t.fareState} IS NULL AND ${t.fareMinor} IS NULL) OR (${t.fareState} IN ('PROPOSED','ACCEPTED') AND ${t.fareMinor} > 0 AND ${t.fareMinor} <= 100000000 AND ${t.kind} = 'DRIVER')`),
     check("order_deliveries_status_valid", sql`${t.status} IN ('REQUESTED','ACCEPTED','ON_THE_WAY','DELIVERED','DECLINED','EXPIRED','CANCELLED')`),
