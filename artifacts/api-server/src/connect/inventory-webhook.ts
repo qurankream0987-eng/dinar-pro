@@ -58,6 +58,9 @@ export const ConnectWebhookEventSchema = z.discriminatedUnion("type", [
   z.object({ eventId: ref, type: z.literal("ORDER_STATUS_CHANGED"), orderRef: ref, status: z.enum(["RECEIVED", "ACCEPTED", "PREPARING", "READY", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"]), occurredAt: z.string().datetime() }).strict(),
   z.object({ eventId: ref, type: z.literal("LOCATION_UPDATED"), orderRef: ref, latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180), occurredAt: z.string().datetime() }).strict(),
   z.object({ eventId: ref, type: z.literal("INVENTORY_CHANGED"), itemRef: ref, availableQuantity: z.number().int().min(0).max(1_000_000), occurredAt: z.string().datetime() }).strict(),
+  // Jassim's delivery standard (2026-12-31): a delivery company's status, by its own shipment reference.
+  // Still a state only: no amount, no address, no phone.
+  z.object({ eventId: ref, type: z.literal("DELIVERY_STATUS_CHANGED"), shipmentRef: ref, status: z.enum(["ACCEPTED", "PICKED_UP", "IN_TRANSIT", "DELIVERED", "DECLINED", "CANCELLED", "FAILED"]), reason: z.enum(["BUYER_UNAVAILABLE", "ADDRESS_UNREACHABLE", "ITEM_ISSUE", "CARRIER_UNABLE", "OTHER"]).optional(), occurredAt: z.string().datetime() }).strict(),
 ]);
 export type ConnectWebhookEvent = z.infer<typeof ConnectWebhookEventSchema>;
 

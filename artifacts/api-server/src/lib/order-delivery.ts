@@ -501,6 +501,30 @@ export async function applyCarrierWord(row: Row, word: unknown, source: "CARRIER
   return updated ?? row;
 }
 
+/** On only with the standard itself and by the owner's word: a company's signed webhook moves its delivery. */
+export const deliveryWebhookStatusOn = (env: NodeJS.ProcessEnv = process.env) => deliveryStandardOn(env) && env.DINAR_DELIVERY_WEBHOOK_STATUS?.trim().toLowerCase() === "true";
+
+const ORDER_EVENT_WORDS: Record<string, DeliveryStatus> = { RECEIVED: "ACCEPTED", ACCEPTED: "ACCEPTED", PREPARING: "ACCEPTED", READY: "ACCEPTED", OUT_FOR_DELIVERY: "IN_TRANSIT", DELIVERED: "DELIVERED", CANCELLED: "CANCELLED" };
+
+/**
+ * A verified, first-time webhook event of a company's integration (connect/webhook-receiver.ts): the open
+ * delivery of THIS integration whose own reference the event names is moved forward, as its system read
+ * would. Another integration's delivery, an unknown reference or a closed delivery changes nothing.
+ */
+export async function applyDeliveryWebhook(integrationId: string, event: { eventId: string; type: string; occurredAt: string; status: string; shipmentRef?: string; orderRef?: string; reason?: string }, nowMs = Date.now()): Promise<boolean> {
+  const reference = event.shipmentRef ?? event.orderRef;
+  const word: DeliveryStatus | undefined = event.type === "DELIVERY_STATUS_CHANGED" ? (event.status as DeliveryStatus) : ORDER_EVENT_WORDS[event.status];
+  if (!reference || !word) return false;
+  const [row] = await db.select().from(orderDeliveries)
+    .where(and(eq(orderDeliveries.integrationId, integrationId), eq(orderDeliveries.kind, "SYSTEM"), inArray(orderDeliveries.status, OPEN_DELIVERY), sql`exists (select 1 from jsonb_each_text(${orderDeliveries.receipt}) as ref(key, value) where ref.value = ${reference} and ref.key <> ${CANCEL_MARK})`))
+    .orderBy(desc(orderDeliveries.createdAt)).limit(1);
+  if (!row) return false;
+  const said = Date.parse(event.occurredAt);
+  const at = new Date(Number.isFinite(said) ? Math.min(said, nowMs) : nowMs);
+  const after = await applyCarrierWord(row, word, "CARRIER_WEBHOOK", { providerEventId: event.eventId, reason: event.reason ?? word, at });
+  return after !== row;
+}
+
 const trackingOf = (receipt: Row["receipt"]) => {
   const found = Object.entries(receipt ?? {}).find(([key]) => /track.*(?:number|id|code|no)$|awb|^tracking$/i.test(key));
   return found ? String(found[1]).slice(0, 60) : null;
