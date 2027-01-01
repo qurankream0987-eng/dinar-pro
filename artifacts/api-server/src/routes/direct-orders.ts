@@ -10,7 +10,7 @@ import { logger } from "../lib/logger";
 import { forgetOrderDetails, saveOrderDetails, setAutoAccept } from "../lib/order-preferences";
 import { marketFor } from "../lib/markets";
 import { DIRECT_STEPS, afterAcceptance, afterStandingAcceptance, arrangeDelivery, assertDirectOrders, buyerPhoneOf, cliqAliasOf, directKey, directOrderCard, directOrderForm, directOrderStep, needsAddress, orderOfCard, orderableListing, ordersAwaitingSeller, sellerCliq, shareCliq, standingAcceptance } from "../lib/direct-orders";
-import { DRIVER_ACTIONS, answerFare, answerJob, cancelCarrier, carrierOptions, carrierQuote, driverJobs, requestCarrier } from "../lib/order-delivery";
+import { DRIVER_ACTIONS, answerFare, answerJob, cancelCarrier, deliverOwn, carrierOptions, carrierQuote, driverJobs, requestCarrier } from "../lib/order-delivery";
 import { placeDirectOrder, runOrderAction } from "./marketplace";
 
 const router = Router();
@@ -179,6 +179,14 @@ router.post("/direct-orders/:id/carrier/fare", open, requireAuth, async (req, re
   const body = z.object({ accept: z.boolean(), fare: z.number().int().positive().max(100_000_000).optional() }).strict().parse(req.body);
   const order = await target(req);
   await answerFare({ ...order, ...body });
+  res.json(await directOrderCard(order));
+});
+
+/** The store carries its own order (DINAR_DELIVERY_OWN): start it, then say it left. The buyer's code ends it. */
+router.post("/direct-orders/:id/carrier/own", open, requireAuth, async (req, res) => {
+  const body = z.object({ step: z.enum(["START", "ON_THE_WAY"]) }).strict().parse(req.body);
+  const order = await target(req);
+  await deliverOwn({ ...order, ...body });
   res.json(await directOrderCard(order));
 });
 

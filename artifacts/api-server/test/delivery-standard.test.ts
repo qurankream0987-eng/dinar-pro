@@ -342,6 +342,31 @@ await test("DS-08 a company's driver: the price comes from the company's own tab
   }
 });
 
+await test("DS-09 the store carries its own order: one tap to start, one to leave, the buyer's code ends it, and the buyer follows the same steps", async () => {
+  process.env.DINAR_DELIVERY_OWN = "true";
+  try {
+    const id = await live("DELIVERY");
+    assert.equal((await get(`/direct-orders/${id}`, seller!)).data.carrier.canDeliverOwn, true);
+    assert.equal((await post(`/direct-orders/${id}/carrier/own`, { step: "START" }, buyer!)).status, 409, "only the seller carries it");
+    const started = await post(`/direct-orders/${id}/carrier/own`, { step: "START" }, seller!);
+    assert.deepEqual([started.status, started.data.carrier.current.own, started.data.carrier.current.status, started.data.carrier.current.canSetOff], [200, true, "ACCEPTED", true], started.raw);
+    const forBuyer = (await get(`/direct-orders/${id}`, buyer!)).data.carrier.current;
+    assert.deepEqual([forBuyer.own, forBuyer.canSetOff, forBuyer.standard.steps.map((step: any) => step.state)], [true, false, ["done", "current", "ahead", "ahead", "ahead"]], "the buyer follows the same steps");
+    assert.equal((await post(`/direct-orders/${id}/carrier/own`, { step: "START" }, seller!)).status, 409, "once");
+    assert.equal(((await get("/delivery-jobs", seller!)).data.jobs as any[]).length, 0, "not a driver's job: it stays in the order card");
+    assert.equal((await post(`/direct-orders/${id}/carrier/own`, { step: "ON_THE_WAY" }, seller!)).data.carrier.current.status, "ON_THE_WAY");
+    assert.equal((await post(`/orders/${id}/handover-code`, { code: await codeOf(id) }, seller!)).status, 200);
+    const last = (await logOf(id)).at(-1)!;
+    assert.deepEqual([last.status, last.source], ["DELIVERED", "BUYER_CODE"], "the order's own code ends the delivery");
+    assert.deepEqual((await logOf(id)).map((event) => event.source), ["PARTY", "PARTY", "BUYER_CODE"]);
+  } finally {
+    process.env.DINAR_DELIVERY_OWN = "false";
+  }
+  const off = await live("DELIVERY");
+  assert.equal((await post(`/direct-orders/${off}/carrier/own`, { step: "START" }, seller!)).status, 404, "off: no own delivery");
+  assert.equal((await get(`/direct-orders/${off}`, seller!)).data.carrier.canDeliverOwn, undefined);
+});
+
 setOrderDeliveryNetworkForTests(undefined);
 server.close();
 await pool.end();

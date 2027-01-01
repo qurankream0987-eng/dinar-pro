@@ -68,7 +68,7 @@ import {
   reportNotCompleted,
   sellWithoutCode,
 } from "../lib/order-closure";
-import { tellCompaniesInBackground } from "../lib/order-delivery";
+import { ownDeliveryHandedOver, tellCompaniesInBackground } from "../lib/order-delivery";
 import { announceOrder, announceOrderChange } from "../lib/order-events";
 import { marketAllowsCashDirect } from "../lib/market-capability-registry";
 import { enqueuePublishedOfferEmailsBestEffort } from "../lib/notification-email-outbox";
@@ -1450,6 +1450,7 @@ router.post("/orders/:id/handover-code", async (req, res) => {
     return;
   }
   announceOrderChange(before, result.order, req.actor!.id);
+  await ownDeliveryHandedOver(result.order.id);
   const [view] = await orderViews([result.order]);
   res.json(view);
 });
@@ -1495,6 +1496,7 @@ export async function orderClosingStepForActor(input: { actorId: string; orderId
     if (result.outcome === "REJECTED") throw fail(422, `رمز التسليم غير صحيح. بقيت ${result.attemptsRemaining} محاولات`);
     if (result.outcome === "LOCKED") throw fail(423, "قُفل رمز التسليم بعد خمس محاولات خاطئة. قل «تم البيع بدون رمز»");
     announceOrderChange(before, result.order, input.actorId);
+    await ownDeliveryHandedOver(result.order.id);
     return result.order as { id: string; status: string };
   }
   const updated = await db.transaction(async (tx) => {

@@ -24,10 +24,12 @@ type Fare = { amount: string; minor: number; state: "PROPOSED" | "ACCEPTED" };
 export type Carrier = {
   canRequest: boolean;
   selfDelivery?: string;
+  /** The seller may carry it themselves as a tracked delivery (DINAR_DELIVERY_OWN). */
+  canDeliverOwn?: boolean;
   needsAddress: boolean;
   place: { city: string; area: string; details: string } | null;
   missed: { name: string; status: string; fareDeclined?: boolean } | null;
-  current: { name: string; kind: "DRIVER" | "LINK" | "SYSTEM"; status: string; fee: string | null; payer: "BUYER" | "SELLER"; tracking: string | null; phone: Phone | null; canCancel: boolean; tellsCompany?: boolean; standard?: Standard | null; payment?: Payment; fare?: Fare | null; canAnswerFare?: boolean } | null;
+  current: { name: string; kind: "DRIVER" | "LINK" | "SYSTEM" | "OWN"; own?: boolean; canSetOff?: boolean; status: string; fee: string | null; payer: "BUYER" | "SELLER"; tracking: string | null; phone: Phone | null; canCancel: boolean; tellsCompany?: boolean; standard?: Standard | null; payment?: Payment; fare?: Fare | null; canAnswerFare?: boolean } | null;
   dropped?: { name: string; told: boolean; tracking: string | null } | null;
 };
 type Ask = { key: string; label: string; type: "text" | "number"; choices: string[] | null };
@@ -35,6 +37,7 @@ type Option = { id: string; kind: string; name: string; note: string | null; fee
 type Options = { payer: "BUYER" | "SELLER"; collect: string | null; options: Option[]; suggested: { id: string; reason: string } | null };
 
 const STATUS: Record<string, string> = { REQUESTED: "بانتظار رده", ACCEPTED: "قبل التوصيل", ON_THE_WAY: "الطلب معه في الطريق", DELIVERED: "سلّم الطلب" };
+const OWN_STATUS: Record<string, string> = { ACCEPTED: "يوصّله البائع بنفسه", ON_THE_WAY: "خرج البائع بالطلب", DELIVERED: "سلّم البائع الطلب" };
 const Call = ({ phone, label }: { phone: Phone; label: string }) => (
   <a href={`tel:${phone.e164}`} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border px-4 text-sm font-semibold"><PhoneIcon size={16} aria-hidden />{label} <span dir="ltr">{phone.display}</span></a>
 );
@@ -72,9 +75,9 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
     return (
       <div className="space-y-3 rounded-xl border border-border p-3 text-sm" data-testid="order-carrier">
         <p className="leading-6">
-          <span className="inline-flex items-center gap-2 font-semibold"><Truck size={16} aria-hidden />{current.name}: {current.kind === "SYSTEM" && current.status === "REQUESTED" ? "وصل الطلب إلى الشركة" : STATUS[current.status]}</span>
+          <span className="inline-flex items-center gap-2 font-semibold"><Truck size={16} aria-hidden />{current.own ? OWN_STATUS[current.status] ?? STATUS[current.status] : `${current.name}: ${current.kind === "SYSTEM" && current.status === "REQUESTED" ? "وصل الطلب إلى الشركة" : STATUS[current.status]}`}</span>
           <br />
-          {current.fee ? `الأجرة: ${current.fee}. ` : ""}{current.payer === "BUYER" ? "يدفعها المشتري" : "يدفعها البائع"} للموصّل مباشرة.
+          {current.own ? "بلا موصّل خارجي، وعند التسليم يعطي المشتري رمز الاستلام." : <>{current.fee ? `الأجرة: ${current.fee}. ` : ""}{current.payer === "BUYER" ? "يدفعها المشتري" : "يدفعها البائع"} للموصّل مباشرة.</>}
           {current.tracking && <><br />رقم التتبع: <span dir="ltr" className="num select-all" data-testid="order-carrier-tracking">{current.tracking}</span></>}
         </p>
         {current.fare?.state === "PROPOSED" && (current.canAnswerFare ? (
@@ -89,10 +92,11 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
         ) : <p className="text-sm" data-testid="order-carrier-fare-waiting">يطلب {current.name} أجرة <span className="num">{current.fare.amount}</span>، بانتظار موافقة من طلب التوصيل.</p>)}
         {current.standard && <TrackingSteps standard={current.standard} />}
         {current.payment && <p className="text-sm" data-testid="order-carrier-payment">{current.payment.label}</p>}
-        {(current.phone || current.canCancel) && (
+        {(current.phone || current.canCancel || current.canSetOff) && (
           <div className="flex flex-wrap gap-2">
+            {current.canSetOff && <Button loading={busy === "OWN_WAY"} disabled={!!busy} onClick={() => void send("OWN_WAY", `${base}/carrier/own`, { step: "ON_THE_WAY" })} data-testid="order-carrier-own-way">خرجت للتوصيل</Button>}
             {current.phone && <Call phone={current.phone} label="اتصل بالموصّل" />}
-            {current.canCancel && <Button variant="ghost" loading={busy === "CANCEL"} onClick={() => void send("CANCEL", `${base}/carrier/cancel`, {})} data-testid="order-carrier-cancel">{current.kind === "SYSTEM" ? "اختر غيره" : "ألغِ التوصيل"}</Button>}
+            {current.canCancel && <Button variant="ghost" loading={busy === "CANCEL"} onClick={() => void send("CANCEL", `${base}/carrier/cancel`, {})} data-testid="order-carrier-cancel">{current.kind === "SYSTEM" ? "اختر غيره" : current.own ? "اطلب موصّلًا بدلًا من ذلك" : "ألغِ التوصيل"}</Button>}
           </div>
         )}
         {current.kind === "SYSTEM" && current.canCancel && <p className="text-xs text-muted-foreground">{current.tellsCompany ? "إن اخترت غيره أبلغ جاسم الشركة بالإلغاء." : "إن اخترت غيره فألغِ الطلب لدى الشركة أيضًا."}</p>}
@@ -134,6 +138,9 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
       {carrier.selfDelivery && <><br /><span data-testid="order-carrier-self">{carrier.selfDelivery}</span></>}
     </p>
   );
+  const own = carrier.canDeliverOwn && (
+    <Button variant="secondary" loading={busy === "OWN"} disabled={!!busy} onClick={() => void send("OWN", `${base}/carrier/own`, { step: "START" })} data-testid="order-carrier-own">سأوصّله بنفسي</Button>
+  );
   return (
     <div className="space-y-3">
       {dropped}
@@ -157,7 +164,7 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
       ) : options.isError ? (
         <InlineAlert tone="danger">{friendlyError(options.error)}</InlineAlert>
       ) : !all.length ? (
-        <p className="text-sm text-muted-foreground" data-testid="order-carrier-none">لا يوجد موصّل متاح في هذه المنطقة الآن.{carrier.selfDelivery && <> <span data-testid="order-carrier-self">{carrier.selfDelivery}</span></>}</p>
+        <div className="space-y-2"><p className="text-sm text-muted-foreground" data-testid="order-carrier-none">لا يوجد موصّل متاح في هذه المنطقة الآن.{carrier.selfDelivery && <> <span data-testid="order-carrier-self">{carrier.selfDelivery}</span></>}</p>{own}</div>
       ) : !choosing && best ? (
         <section aria-label="موصّل يقترحه جاسم" className="space-y-3 rounded-xl border border-border p-3" data-testid="order-carrier-suggested">
           <p className="text-sm leading-6">
@@ -168,6 +175,7 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
           <div className="flex flex-wrap gap-2">
             <Button loading={busy === "ASK"} disabled={!!busy} onClick={() => (best.asks.length ? (setPicked(best.id), setChoosing(true)) : void ask(best))} data-testid="order-carrier-suggested-send">{best.asks.length ? "أكمل الطلب" : "اطلب التوصيل منه"}</Button>
             {all.length > 1 && <Button variant="secondary" disabled={!!busy} onClick={() => setChoosing(true)} data-testid="order-carrier-open">خيارات أخرى ({all.length - 1})</Button>}
+            {own}
           </div>
           {terms}
         </section>
@@ -197,6 +205,7 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
             </fieldset>
           )}
           {terms}
+          {own}
           <Button block loading={busy === "ASK"} disabled={!chosen || !answered || !!busy} onClick={() => chosen && void ask(chosen)} data-testid="order-carrier-send">{chosen ? `اطلب التوصيل من ${chosen.name}${fee ? ` (${fee})` : ""}` : "اختر موصّلًا"}</Button>
         </>
       )}
