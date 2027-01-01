@@ -57,6 +57,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { aiResultSets, aiUiBlocks, db, messages, offers , users } from "@workspace/db";
 import { learnedRewriteDurable, rememberRewrite, spellingCorrection } from "./zero-token-search";
+import { implicitNeedOf, implicitNeedsEnabled } from "./implicit-needs";
 import { isMarketAvailable, type marketFor } from "../lib/markets";
 import { publishedListingCities, searchMarketplaceListings } from "../lib/marketplace-listings";
 import {
@@ -1366,6 +1367,29 @@ const hasGroundedDisplay = (turn: RuntimeTurn) => Boolean((turn.result as { disp
  */
 async function executeWithRoutingMode(context: RuntimeContext, options: RuntimeOptions): Promise<RuntimeTurn> {
   const mode = aiRoutingMode();
+  // implicit-needs.ts: «جعان»، «شعري طويل»، «هاتفي انكسر» are searched for what would help, with no model:
+  // published listings first, then published, verified businesses of that kind.
+  if (implicitNeedsEnabled() && !options.noModel && !options.planStep && !options.modelStage && context.actorId && !context.imageObjectPaths?.length && context.location === undefined) {
+    const need = implicitNeedOf(context.message);
+    if (need) {
+      const found = await executeRegisteredTool("searchListings", JSON.stringify({ query: need.search }), { conversationId: context.conversationId, market: context.market, actorId: context.actorId, userMessage: context.message });
+      if (found.result.kind === "SEARCH" && !found.result.listings.length) {
+        const directory = businessDirectoryRequest(need.search);
+        const places = directory && !directory.health ? await businessDirectoryTurn(context.market, directory) : null;
+        if (places && (places.result.resourceIds?.length ?? 0) > 0) {
+          logger.info({ event: "implicit_need", need: need.key, source: "BUSINESSES" }, "need understood without the model");
+          options.onToolSelected?.(places.tool);
+          return { ...places, result: { ...places.result, prompt: `${need.found} ${places.result.prompt ?? ""}`.trim() } };
+        }
+      }
+      if (found.result.kind === "SEARCH") {
+        const result = found.result;
+        logger.info({ event: "implicit_need", need: need.key, found: result.listings.length }, "need understood without the model");
+        options.onToolSelected?.("searchListings");
+        return { ...found, result: { ...result, query: { ...result.query, implicitNeed: need.key, buyer: { message: result.listings.length ? need.found : need.empty, authority: "DINAR" } } } };
+      }
+    }
+  }
   // A step of a running plan («ساعدني أختار اسمًا», «ابحث عن دومين») that DINAR's own path only
   // soft-misses (an empty product search) is interpreted once by the model, in every mode: an
   // empty search is no answer to a step the user asked for. Bounded: one model stage per step.
