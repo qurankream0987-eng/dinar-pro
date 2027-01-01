@@ -73,6 +73,8 @@ import {
   roleOf,
 } from "../lib/negotiations";
 import { notifyOfferParty } from "../lib/offer-notices";
+import { RIDE_DRIVER_ACTIONS, driverRideAction, passengerRideAction, requestRide } from "../lib/rides";
+import { rideRequests } from "@workspace/db";
 import { answerForSeller } from "../lib/sales-agent";
 import {
   directPurchaseAllowed,
@@ -520,6 +522,28 @@ async function readDispatch(actorId: string, key: string, tx: any = db): Promise
 }
 const DRIVER_STEP_ACTION = { DRIVER_ACCEPT: "ACCEPT", DRIVER_DECLINE: "DECLINE", DRIVER_QUOTE: "QUOTE", DRIVER_WAY: "ON_THE_WAY", DRIVER_DONE: "DELIVERED", DRIVER_PROBLEM: "PROBLEM", DRIVER_AT_PICKUP: "AT_PICKUP", DRIVER_AT_DROPOFF: "AT_DROPOFF" } as const;
 
+const RIDE_NEW_KEY = /^ride:new:([0-9a-f-]{36}):([A-Z]{2})$/;
+const RIDE_KEY = /^ride:([0-9a-f-]{36})$/;
+async function readRideNew(actorId: string, key: string, tx: any = db): Promise<ServerSnapshot | undefined> {
+  const match = RIDE_NEW_KEY.exec(key);
+  if (!match || match[1] !== actorId) return undefined;
+  const [actor] = await tx.select({ status: users.status }).from(users).where(eq(users.id, actorId));
+  if (!actor) return undefined;
+  return { actorStatus: actor.status, actorMarketId: match[2]!, resourceMarketId: match[2]!, resourceStatus: "OPEN", ownerId: actorId, unitPriceMinor: null, available: null, version: "NEW" };
+}
+async function readRide(actorId: string, key: string, tx: any = db): Promise<ServerSnapshot | undefined> {
+  const match = RIDE_KEY.exec(key);
+  if (!match) return undefined;
+  const [row] = await tx.select({ ride: rideRequests, driverUserId: driverProfiles.userId }).from(rideRequests).innerJoin(driverProfiles, eq(driverProfiles.id, rideRequests.driverProfileId)).where(eq(rideRequests.id, match[1]!));
+  if (!row || (row.ride.passengerId !== actorId && row.driverUserId !== actorId)) return undefined;
+  const [actor] = await tx.select({ status: users.status }).from(users).where(eq(users.id, actorId));
+  if (!actor) return undefined;
+  return {
+    actorStatus: actor.status, actorMarketId: row.ride.marketId, resourceMarketId: row.ride.marketId, resourceStatus: "OPEN", ownerId: actorId, unitPriceMinor: null, available: null,
+    version: `${row.ride.status}:${row.ride.fareState ?? "-"}:${row.ride.fareMinor ?? "-"}`, deliveryActor: row.driverUserId === actorId ? "DRIVER" : "PARTY",
+  };
+}
+
 /** Only these names can ever be reviewed or executed; each delegates to an existing authority. */
 export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
   /**
@@ -691,6 +715,39 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
         .filter((entry) => typeof entry?.orderId === "string" && /^[cd]:[A-Za-z0-9-]{8,80}$/u.test(String(entry.option)))
         .map(({ orderId, option, address }) => ({ orderId, option, ...(address && text(address.city, 80) && text(address.area, 80) && text(address.details, 300) ? { address: { city: address.city, area: address.area, details: address.details } } : {}) }));
       return runDispatch(actorId, market, plan);
+    },
+  },
+  /** Jassim Ride (DINAR_JASSIM_RIDE): a trip asked of one verified passenger driver, after «نعم». */
+  RIDE_REQUEST: {
+    required: ["targetResource", "pickup", "dropoff", "driver", "summary"],
+    requiresConfirmation: true,
+    read: readRideNew,
+    allowed: () => undefined,
+    reviewLines: (_snapshot, input) => [...String(input.summary).split("\n").slice(0, 4), "يصل الطلب للسائق ليقبله أو يعتذر خلال 10 دقائق. يعرض أجرته وتقبلها قبل أن يبدأ، وتدفعها له مباشرة."],
+    execute: async ({ actorId, market, values }) => {
+      const place = (raw: unknown) => { const value = JSON.parse(String(raw)) as { city: string; area: string; details?: string }; return { city: String(value.city).slice(0, 100), area: String(value.area).slice(0, 100), details: value.details ? String(value.details).slice(0, 300) : null }; };
+      const { ride } = await requestRide({ passengerId: actorId, market, pickup: place(values.pickup), dropoff: place(values.dropoff), seats: Number(values.seats ?? 1), driverProfileId: String(values.driver) });
+      return { rideId: ride.id };
+    },
+  },
+  RIDE_STEP: {
+    required: ["targetResource", "step", "summary"],
+    requiresConfirmation: true,
+    read: readRide,
+    allowed: (snapshot, _actorId, input) => {
+      const step = String(input.step);
+      const driverStep = (RIDE_DRIVER_ACTIONS as string[]).includes(step);
+      if (!driverStep && !["FARE_YES", "FARE_NO", "CANCEL"].includes(step)) return "خطوة غير معروفة";
+      return driverStep === (snapshot.deliveryActor === "DRIVER") ? undefined : driverStep ? "هذه الخطوة لسائق المشوار" : "هذه الخطوة للراكب";
+    },
+    reviewLines: (_snapshot, input) => [String(input.summary).slice(0, 300)],
+    execute: async ({ actorId, resourceId, values }) => {
+      const rideId = RIDE_KEY.exec(resourceId)?.[1];
+      if (!rideId) throw fail(404, "المشوار غير موجود");
+      const step = String(values.step);
+      if ((RIDE_DRIVER_ACTIONS as string[]).includes(step)) await driverRideAction({ userId: actorId, rideId, action: step as (typeof RIDE_DRIVER_ACTIONS)[number], ...(values.amount ? { fare: String(values.amount) } : {}) });
+      else await passengerRideAction({ userId: actorId, rideId, action: step as "FARE_YES" | "FARE_NO" | "CANCEL", ...(step === "FARE_YES" && values.fare ? { fare: Number(values.fare) } : {}) });
+      return { rideId, step };
     },
   },
   /** NEXT G2: one buyer–seller message, sent verbatim only after its author confirms it. */
