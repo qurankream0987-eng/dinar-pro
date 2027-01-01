@@ -101,7 +101,7 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
         ) : <p className="text-sm" data-testid="order-carrier-fare-waiting">يطلب {current.name} أجرة <span className="num">{current.fare.amount}</span>، بانتظار موافقة من طلب التوصيل.</p>)}
         {current.problem && (
           <div className="space-y-2" data-testid="order-carrier-problem">
-            <InlineAlert tone="warning">{current.problem.label}. {current.canAnswerProblem ? "تواصل معه أو قرّر: يحاول مرة ثانية، أو يعيده إليك. لن يسلّمه لغير المشتري." : "تواصل مع السائق، والقرار للبائع."}</InlineAlert>
+            <InlineAlert tone="warning">{current.problem.label}. {current.canAnswerProblem ? (current.problem.kind === "VEHICLE_BREAKDOWN" ? "تواصل معه أو قرّر: اطلب سائقًا بديلًا يستلمه منه، أو يعيده إليك. لن يسلّمه لغير المشتري." : "تواصل معه أو قرّر: يحاول مرة ثانية، أو يعيده إليك. لن يسلّمه لغير المشتري.") : "تواصل مع السائق، والقرار للبائع."}</InlineAlert>
             {current.canAnswerProblem && (
               <div className="flex flex-wrap gap-2">
                 {current.problem.kind === "VEHICLE_BREAKDOWN"
@@ -185,9 +185,9 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
           <Button block type="submit" data-testid="carrier-place-next">اعرض الموصّلين</Button>
         </form>
       ) : options.isLoading ? (
-        <div aria-busy="true" aria-label="جارٍ البحث عن موصّلين"><Skeleton className="h-28 w-full rounded-xl" /></div>
+        <div className="space-y-2"><div aria-busy="true" aria-label="جارٍ البحث عن موصّلين"><Skeleton className="h-28 w-full rounded-xl" /></div>{own}</div>
       ) : options.isError ? (
-        <InlineAlert tone="danger">{friendlyError(options.error)}</InlineAlert>
+        <div className="space-y-2"><InlineAlert tone="danger">{friendlyError(options.error)}</InlineAlert>{own}</div>
       ) : !all.length ? (
         <div className="space-y-2"><p className="text-sm text-muted-foreground" data-testid="order-carrier-none">لا يوجد موصّل متاح في هذه المنطقة الآن.{carrier.selfDelivery && <> <span data-testid="order-carrier-self">{carrier.selfDelivery}</span></>}</p>{own}</div>
       ) : !choosing && best ? (
@@ -357,7 +357,7 @@ export function DeliveryJobs({ open, onOpenChange: setOpen }: { open: boolean; o
                   {job.steps && job.status === "ON_THE_WAY" && !job.steps.atDropoff && <Button variant="ghost" disabled={!!busy} onClick={() => void act(job, "AT_DROPOFF")} data-testid="delivery-job-at-dropoff">وصلت للمشتري</Button>}
                   {job.steps && job.status === "ACCEPTED" && (
                     <Field label={job.photoRequired ? "صوّر الطلب عند استلامه (مطلوب لهذا النوع)" : "صورة الطلب عند الاستلام (اختيارية)"}>
-                      <Input type="file" accept="image/*" capture="environment" onChange={async (e) => { const file = e.target.files?.[0]; if (!file) return; setBusy(`${job.id}PHOTO`); try { const path = await uploadListingPhoto(file); setPhotos({ ...photos, [job.id]: path }); } catch (err) { setError(friendlyError(err)); } finally { setBusy(""); } }} data-testid="delivery-job-photo" />
+                      <Input type="file" accept="image/*" capture="environment" disabled={!!busy} onChange={async (e) => { const file = e.target.files?.[0]; if (!file || busy) return; setBusy(`${job.id}PHOTO`); try { const path = await uploadListingPhoto(file); setPhotos((held) => ({ ...held, [job.id]: path })); } catch (err) { setError(friendlyError(err)); } finally { setBusy(""); } }} data-testid="delivery-job-photo" />
                     </Field>
                   )}
                   {job.status === "ACCEPTED" && <Button variant="secondary" loading={busy === `${job.id}ON_THE_WAY`} disabled={!!busy || Boolean(job.photoRequired && !photos[job.id])} onClick={() => void act(job, "ON_THE_WAY")} data-testid="delivery-job-way">استلمته وأنا في الطريق</Button>}

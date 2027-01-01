@@ -507,7 +507,8 @@ async function readDeliveryForStep(actorId: string, key: string, tx: any = db): 
   return {
     actorStatus: actor.status, actorMarketId: order.marketId, resourceMarketId: order.marketId, resourceStatus: order.status, ownerId: actorId,
     unitPriceMinor: null, available: null,
-    version: `${order.status}:${row?.id ?? "-"}:${row?.status ?? "-"}:${row?.fareState ?? "-"}:${row?.fareMinor ?? "-"}`,
+    // The problem at the door is part of what was reviewed: a changed report needs a new look.
+    version: `${order.status}:${row?.id ?? "-"}:${row?.status ?? "-"}:${row?.fareState ?? "-"}:${row?.fareMinor ?? "-"}:${String((row?.receipt as Record<string, unknown> | undefined)?.jassimProblem ?? "-")}`,
     deliveryActor: party ? "PARTY" : "DRIVER",
     inquiryTitle: String(order.data?.listingTitle ?? ""),
   };
@@ -682,7 +683,11 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
       if (!orderId) throw fail(404, "الطلب غير موجود");
       const step = String(values.step) as DeliveryStep;
       const input = { actorId, orderId, market };
-      if (step === "REQUEST") await requestCarrier({ ...input, option: String(values.option), ...(values.address ? { address: JSON.parse(String(values.address)) } : {}) });
+      if (step === "REQUEST") {
+        let address: { city: string; area: string; details: string } | undefined;
+        try { address = values.address ? JSON.parse(String(values.address)) : undefined; } catch { throw fail(400, "عنوان التوصيل غير مفهوم"); }
+        await requestCarrier({ ...input, option: String(values.option), ...(address ? { address } : {}) });
+      }
       else if (step === "FARE_YES" || step === "FARE_NO") await answerFare({ ...input, accept: step === "FARE_YES", ...(step === "FARE_YES" ? { fare: Number(values.fare) } : {}) });
       else if (step === "OWN_START" || step === "OWN_WAY") await deliverOwn({ ...input, step: step === "OWN_START" ? "START" : "ON_THE_WAY" });
       else if (step === "CANCEL") await cancelCarrier(input);
@@ -711,9 +716,9 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
     reviewLines: (_snapshot, input) => [...String(input.summary).split("\n").slice(0, 5), "يصل كل طلب لموصّله ليقبله أو يعتذر، كما من بطاقة الطلب. تُدفع الأجرة لكل موصّل مباشرة."],
     execute: async ({ actorId, market, values }) => {
       const text = (value: unknown, max: number) => typeof value === "string" && value.trim() && value.length <= max;
-      const plan = (JSON.parse(String(values.plan)) as { orderId: string; option: string; address?: { city: string; area: string; details: string } }[])
+      const plan = (JSON.parse(String(values.plan)) as { orderId: string; option: string; fee?: string | null; address?: { city: string; area: string; details: string } }[])
         .filter((entry) => typeof entry?.orderId === "string" && /^[cd]:[A-Za-z0-9-]{8,80}$/u.test(String(entry.option)))
-        .map(({ orderId, option, address }) => ({ orderId, option, ...(address && text(address.city, 80) && text(address.area, 80) && text(address.details, 300) ? { address: { city: address.city, area: address.area, details: address.details } } : {}) }));
+        .map(({ orderId, option, fee, address }) => ({ orderId, option, ...(fee === null || (typeof fee === "string" && fee.length <= 200) ? { fee } : {}), ...(address && text(address.city, 80) && text(address.area, 80) && text(address.details, 300) ? { address: { city: address.city, area: address.area, details: address.details } } : {}) }));
       return runDispatch(actorId, market, plan);
     },
   },

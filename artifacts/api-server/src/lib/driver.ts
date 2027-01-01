@@ -83,6 +83,9 @@ export async function setDriverWork(input: { userId: string; market: Market; pat
   return db.transaction(async (tx) => {
     const [profile] = await tx.select().from(driverProfiles).where(and(eq(driverProfiles.userId, input.userId), eq(driverProfiles.marketId, input.market.id))).for("update");
     if (!profile) throw fail(404, "لست مسجلًا كسائق في هذا السوق. قل «سجلني سائق» لتبدأ.", "NO_PROFILE");
+    // A restricted account or a suspended driver cannot change how they work.
+    await activeUser(tx, input.userId);
+    if (profile.status === "SUSPENDED") throw fail(409, "حساب السائق موقوف؛ لا يمكن تغيير أوقات العمل أو مناطقه الآن.", "DRIVER_SUSPENDED");
     const { patch } = input;
     const set = {
       ...(patch.serviceAreas ? { serviceAreas: [...new Set(patch.serviceAreas.map((area) => area.trim().slice(0, 40)).filter((area) => area.length >= 2))].slice(0, 15) } : {}),

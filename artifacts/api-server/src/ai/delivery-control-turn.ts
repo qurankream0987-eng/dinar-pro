@@ -10,6 +10,7 @@
  * pending action (DELIVERY_STEP): the review says what will happen, with the carrier and the amount, and the step
  * runs only after «نعم» or the card's button, through the same authority as the order card. Anything else is null.
  */
+import { areaChoices } from "./places";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { ProductControlPayload } from "@workspace/api-zod/conversation-runtime";
@@ -86,14 +87,15 @@ export function deliveryIntentOf(normalized: string, raw = normalized): Intent |
   const breakdown = /^(?:انا\s+)?(?:تعطلت|خربت|تعطل|خرب|عطلت)\s+(?:(?:ال)?(?:سياره|مركبه|موتور|دراجه|دراجتي|سيارتي|مركبتي|موتوري))/u.test(text);
   if (breakdown) return { kind: "PROBLEM", problem: "VEHICLE_BREAKDOWN", ...(/#?([0-9a-f]{8})$/u.exec(text)?.[1] ? { ref: /#?([0-9a-f]{8})$/u.exec(text)![1] } : {}) };
   const problem = PROBLEM.exec(text.replace(/\s+#?[0-9a-f]{8}$/u, ""));
-  if (problem) return { kind: "PROBLEM", problem: /عنوان|مكان|بيت/u.test(problem[0]) ? "ADDRESS_UNREACHABLE" : "BUYER_UNAVAILABLE", ...(/#?([0-9a-f]{8})$/u.exec(text)?.[1] ? { ref: /#?([0-9a-f]{8})$/u.exec(text)![1] } : {}) };
+  if (problem) return { kind: "PROBLEM", problem: /عنوان|مكان|(?<!بال)بيت/u.test(problem[0]) ? "ADDRESS_UNREACHABLE" : "BUYER_UNAVAILABLE", ...(/#?([0-9a-f]{8})$/u.exec(text)?.[1] ? { ref: /#?([0-9a-f]{8})$/u.exec(text)![1] } : {}) };
   const done = DONE.exec(text);
   if (done) return { kind: "DONE", code: done[1], ...(done[2] ? { ref: done[2] } : {}) };
   for (const [kind, pattern] of PATTERNS) {
     const match = pattern.exec(text);
     if (match) {
       const reason = kind === "DRIVER_DECLINE" ? (/مشغول/u.test(text) ? "BUSY" : /بعيد/u.test(text) ? "FAR" : /اجره|سعر/u.test(text) ? "PRICE" : /مركبت/u.test(text) ? "VEHICLE" : undefined) : undefined;
-      return { kind, ...(match[1] ? { ref: match[1] } : {}), ...(reason ? { reason } : {}) };
+      const ref = match.slice(1).find(Boolean);
+      return { kind, ...(ref ? { ref } : {}), ...(reason ? { reason } : {}) };
     }
   }
   return undefined;
@@ -110,6 +112,7 @@ function notice(title: string, lines: string[], tone: "INFO" | "UNAVAILABLE" | "
   };
 }
 const short = (id: string) => id.slice(0, 8);
+const DECLINE_WORDS: Record<string, string> = { BUSY: "مشغول", FAR: "المكان بعيد", PRICE: "الأجرة لا تناسب", VEHICLE: "المركبة لا تناسب" };
 
 /** Which of the person's orders the words fit, and what the review will say about it. */
 type Fit = { target: ChatDeliveryTarget; step: DeliveryStep; summary: string; values?: Record<string, string>; blocked?: string };
@@ -135,7 +138,7 @@ function fitOf(intent: Intent, target: ChatDeliveryTarget, currency: string): Fi
       if (job?.status !== "REQUESTED") return null;
       return { target, step: "DRIVER_ACCEPT", summary: `من ${job.pickup.area || job.pickup.city} إلى ${job.dropoff.area || job.dropoff.city}، الأجرة: ${job.fee ?? "تتفقان عليها"}.`, ...("fare" in job && !job.fee ? { blocked: "اكتب أجرتك لهذا الطلب أولًا، مثل «أجرتي 3»، ويبدأ حين يقبلها من طلبه." } : {}) };
     case "DRIVER_DECLINE":
-      return job?.status === "REQUESTED" ? { target, step: "DRIVER_DECLINE", summary: `من ${job.pickup.area || job.pickup.city} إلى ${job.dropoff.area || job.dropoff.city}.`, ...(intent.reason ? { values: { reason: intent.reason } } : {}) } : null;
+      return job?.status === "REQUESTED" ? { target, step: "DRIVER_DECLINE", summary: `من ${job.pickup.area || job.pickup.city} إلى ${job.dropoff.area || job.dropoff.city}.${intent.reason ? ` السبب: ${DECLINE_WORDS[intent.reason] ?? ""}.` : ""}`, ...(intent.reason ? { values: { reason: intent.reason } } : {}) } : null;
     case "AT_PICKUP":
       return job?.status === "ACCEPTED" && "steps" in job ? { target, step: "DRIVER_AT_PICKUP", summary: `عند ${job.pickup.area || job.pickup.city}.` } : null;
     case "AT_DROPOFF":
@@ -199,9 +202,25 @@ const WORK_SAID: Record<WorkIntent["kind"], string> = {
   HEADING: "ستصلك لثلاث ساعات طلبات توصيل إلى هذه المنطقة ولو من خارج مدينتك.", HEADING_OFF: "أوقفت طلبات طريق العودة.",
   DOCUMENTS: "سجّلت إقرارك بأنك تملك رخصة سارية وتأمينًا. تراجع الإدارة الوثائق قبل الاعتماد، ولا يحفظ جاسم أرقامها.",
 };
+/** Pure: areas said as a list; «و» joins two of them, unless the market knows a name that starts with it. */
+export function splitAreas(text: string, marketId: string): string[] {
+  const known = areaChoices(marketId).map((name) => fold(name));
+  return text.split(/[،,\n]+/u).flatMap((part) => {
+    const out: string[] = [];
+    for (const piece of part.trim().split(/\s+(?=و\S)/u)) {
+      const bare = piece.replace(/^و(?=\S)/u, "");
+      const isKnown = (words: string) => known.some((name) => fold(words).startsWith(name));
+      if (!out.length || isKnown(piece)) out.push(piece);
+      else if (isKnown(bare) || /^و\s/u.test(piece)) out.push(bare);
+      // A name the market does not list («حي ورود») stays one name.
+      else out[out.length - 1] = `${out[out.length - 1]} ${piece}`;
+    }
+    return out;
+  }).map((area) => area.trim()).filter(Boolean);
+}
 async function driverWorkTurn(input: Input, intent: WorkIntent): Promise<Turn | null> {
   let patch: DriverWorkPatch;
-  if (intent.kind === "AREAS") patch = { serviceAreas: intent.text!.split(/[،,\n]+|\s+و\s*(?=\S)/u).map((area) => area.trim()).filter(Boolean) };
+  if (intent.kind === "AREAS") patch = { serviceAreas: splitAreas(intent.text!, input.market.id) };
   else if (intent.kind === "HOURS") patch = { workingHoursNote: intent.text! };
   else if (intent.kind === "TYPES") {
     const kinds = orderTypesOf(intent.text!).filter((kind) => kind !== "PASSENGERS");
@@ -249,9 +268,9 @@ async function merchantTurn(input: Input, text: string): Promise<Turn | null> {
     ], day.late.length || day.problems ? "UNAVAILABLE" : "INFO", day.needCarrier ? [{ label: "وزّع طلباتي", message: "وزع طلباتي" }] : undefined);
   }
   if (!DISPATCH.test(plain)) return null;
-  const { groups, left } = await dispatchPlan(input.actorId, input.market);
+  const { groups, left, more } = await dispatchPlan(input.actorId, input.market);
   if (!groups.length) return notice("لا طلبات تنتظر موصّلًا", [left.length ? `${left.length} ${left.length === 1 ? "طلب" : "طلبات"} بلا موصّل متاح لمنطقته الآن.` : "كل طلباتك لها توصيل أو لا تحتاجه. لم يتغير شيء."], "INFO");
-  const plan = groups.flatMap((group) => group.orders.map((order) => ({ orderId: order.orderId, option: group.carrier.id })));
+  const plan = groups.flatMap((group) => group.orders.map((order) => ({ orderId: order.orderId, option: group.carrier.id, fee: group.carrier.fee })));
   const summary = groups.map((group) => `${group.area}: ${group.orders.length} ${group.orders.length === 1 ? "طلب" : "طلبات"} ← ${group.carrier.name}${group.carrier.fee ? ` (${group.carrier.fee})` : ""}`).join("\n");
   try {
     const review = await createPendingAction({
@@ -263,7 +282,7 @@ async function merchantTurn(input: Input, text: string): Promise<Turn | null> {
       },
     });
     return notice(`توزيع ${plan.length} ${plan.length === 1 ? "طلب" : "طلبات"} على ${groups.length} ${groups.length === 1 ? "موصّل" : "موصّلين"}`,
-      [...review.lines, ...(left.length ? [`بلا موصّل متاح: ${left.map((row) => `«${row.title}»`).join("، ").slice(0, 120)}.`] : []), "لم يتغير شيء بعد."], "INFO",
+      [...review.lines, ...(left.length ? [`بلا موصّل متاح: ${left.map((row) => `«${row.title}»`).join("، ").slice(0, 120)}.`] : []), ...(more ? ["هذه أقدم 30 طلبًا، وبعدها طلبات أخرى توزّعها بعد هذه."] : []), "لم يتغير شيء بعد."], "INFO",
       [{ label: "تأكيد", message: "نعم" }, { label: "إلغاء", message: "إلغاء" }], { resultSetId: review.actionId, query: { kind: "ACTION_REVIEW" } });
   } catch (error) {
     const status = (error as { status?: number }).status;
@@ -285,7 +304,8 @@ export function fixedHoursOf(text: string): { name: string; from: number; to: nu
   if (!match) return null;
   const [, name, h1, m1, p1, h2, m2, p2] = match;
   // «2 بالليل» is two after midnight; «10 بالليل» is ten in the evening.
-  const at = (hour: number, word?: string) => (word && /ليل/u.test(word) && hour < 5 ? hour : word && EVENING.test(word) && hour < 12 ? hour + 12 : word && MORNING.test(word) && hour === 12 ? 0 : hour);
+  if (Number(m1 ?? 0) > 59 || Number(m2 ?? 0) > 59) return null;
+  const at = (hour: number, word?: string) => (word && /ليل/u.test(word) && (hour < 5 || hour === 12) ? hour % 12 : word && EVENING.test(word) && hour < 12 ? hour + 12 : word && MORNING.test(word) && hour === 12 ? 0 : hour);
   let to = at(Number(h2), p2);
   let from = at(Number(h1), p1);
   if (!p1 && p2 && EVENING.test(p2) && from < 12 && from + 12 < to) from += 12;
@@ -326,7 +346,7 @@ async function combinedTurn(input: Input, text: string): Promise<Turn | null> {
   if (!separate.length) return notice("لا طلبات تنتظر من ينقلها", [...(leftLine.length ? leftLine : ["كل طلباتك لها توصيل أو لا تحتاجه."]), "لم يتغير شيء."], "INFO");
   const one = !each && together;
   const to = address ? { address } : {};
-  const plan = one ? together!.orders.map((order) => ({ orderId: order.orderId, option: together!.carrier.id, ...to })) : separate.map((row) => ({ orderId: row.orderId, option: row.carrier.id, ...to }));
+  const plan = one ? together!.orders.map((order) => ({ orderId: order.orderId, option: together!.carrier.id, ...to })) : separate.map((row) => ({ orderId: row.orderId, option: row.carrier.id, fee: row.carrier.fee, ...to }));
   const summary = one
     ? `مشوار واحد مع ${together!.carrier.name}: ${together!.orders.length} طلبات من ${new Set(together!.orders.map((order) => order.store)).size} متاجر${together!.carrier.fee ? ` (${together!.carrier.fee})` : ""}`
     : separate.map((row) => `«${row.title}» من ${row.store} ← ${row.carrier.name}${row.carrier.fee ? ` (${row.carrier.fee})` : ""}`).join("\n");
@@ -366,7 +386,7 @@ export async function executeDeliveryControlTurn(input: Input, text: string, env
   if (!intent) return null;
   if (intent.kind === "EARNINGS") return earningsTurn(input, env);
   if (await otherReviewWaiting(input.conversationId)) return null;
-  const targets = (await chatDeliveryTargets(input.actorId, input.market)).filter((target) => !intent.ref || target.orderId.startsWith(intent.ref));
+  const targets = (await chatDeliveryTargets(input.actorId, input.market)).filter((target) => !intent.ref || target.orderId.toLowerCase().startsWith(intent.ref.toLowerCase()));
   const fits = targets.map((target) => fitOf(intent, target, input.market.currencyCode)).filter((fit): fit is Fit => fit !== null);
   // Nothing of this person's fits: let the other adapters read the sentence (the older courier fare among them).
   if (!fits.length) return intent.ref ? notice(`لا يوجد توصيل للطلب #${intent.ref} ينتظر هذه الخطوة`, ["تحقق من رقم الطلب في «طلباتي». لم يتغير شيء."], "REFUSED", [{ label: "طلباتي", message: "طلباتي" }]) : null;
@@ -384,7 +404,7 @@ export async function executeDeliveryControlTurn(input: Input, text: string, env
     const place = fit.target.card?.needsAddress ? fit.target.card.place : null;
     if (fit.target.card?.needsAddress && !place?.details) return notice(`${LABEL.REQUEST}: «${fit.target.title}»`, ["اكتب عنوان التوصيل في بطاقة الطلب أولًا. لم يتغير شيء."], "INFO");
     const list = await carrierOptions({ actorId: input.actorId, orderId: fit.target.orderId, market: input.market, ...(place ? { city: place.city, area: place.area } : {}) });
-    const chosen = list.options.find((option) => option.id === list.suggested?.id) ?? list.options.find((option) => !option.asks.length);
+    const chosen = list.options.find((option) => option.id === list.suggested?.id && !option.asks.length) ?? list.options.find((option) => !option.asks.length);
     if (!chosen) return notice(`${LABEL.REQUEST}: «${fit.target.title}»`, ["لا يوجد موصّل متاح الآن يكفيه ما عندي من بيانات. افتح بطاقة الطلب لترى الخيارات. لم يتغير شيء."], "INFO");
     values.option = chosen.id;
     if (place) values.address = JSON.stringify(place);
@@ -455,6 +475,8 @@ export async function decideDeliveryStep(input: Input, decision: "CONFIRM" | "CA
   const query = latest?.query as { kind?: string; ownerId?: string; action?: string; status?: string; structuredInput?: Record<string, { value: unknown }> } | undefined;
   if (!latest || query?.kind !== "ACTION" || query.ownerId !== input.actorId || (query.action !== "DELIVERY_STEP" && query.action !== "DELIVERY_DISPATCH")) return null;
   if (query.status !== "PENDING") return notice("تمت معالجة هذه الخطوة من قبل", ["لم يتغير شيء."]);
+  // A review made while the feature was on is not carried out once it is switched off.
+  if (decision === "CONFIRM" && (query.action === "DELIVERY_STEP" ? !deliveryChatOn() : !merchantDispatchOn() && !compoundTasksOn())) return notice("هذه الخطوة غير متاحة الآن", ["لم يتغير شيء."], "UNAVAILABLE");
   if (query.action === "DELIVERY_DISPATCH") {
     const outcome = await confirmPendingAction({ actionId: latest.id, actorId: input.actorId, market: input.market, decision });
     if (outcome.status === "CANCELLED") return notice("أُلغي التوزيع", ["لم يتغير شيء."]);

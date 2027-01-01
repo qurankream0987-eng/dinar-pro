@@ -224,17 +224,20 @@ async function driverOptions(trip: Trip, declined: string[], dropoff: Pick<Deliv
   // Heading back to the buyer's area: a job on the way reaches them even from outside their own city.
   const heading = (profile: typeof driverProfiles.$inferSelect) => Boolean(work && dropoff && profile.headingArea && profile.headingUntil && profile.headingUntil.getTime() > now && (sameCourierCity(profile.headingArea, dropoff.area) || sameCourierCity(profile.headingArea, dropoff.city)));
   // Working only inside their own areas: the pickup must be in one of them.
-  const reaches = (profile: typeof driverProfiles.$inferSelect) => (work && profile.zoneOnly && profile.serviceAreas?.length ? serves(profile, trip.pickup) : sameCourierCity(profile.serviceCity, trip.pickup.city) || serves(profile, trip.pickup));
+  const reaches = (profile: typeof driverProfiles.$inferSelect) => (work && profile.zoneOnly ? serves(profile, trip.pickup) : sameCourierCity(profile.serviceCity, trip.pickup.city) || serves(profile, trip.pickup));
   // The kinds of goods they carry, when both sides are known.
   const kinds = work ? orderTypesOf(trip.title) : [];
+  const fixed = fixedDriverOn() ? await fixedOf(trip.order.sellerId) : null;
+  const pinned = fixed && withinHours(minuteNow(), fixed.from, fixed.to) ? fixed.driverId : null;
   const carries = (profile: typeof driverProfiles.$inferSelect) => !kinds.length || !(profile.shipmentTypes ?? []).length || kinds.some((kind) => (profile.shipmentTypes ?? []).includes(kind));
   // Between two towns (Amman → Irbid): only drivers who named the other town or are heading there.
   const intercity = compoundTasksOn() && dropoff ? !sameCourierCity(trip.pickup.city, dropoff.city) : false;
   const goesThere = (profile: typeof driverProfiles.$inferSelect) => !intercity || serves(profile, dropoff as DeliveryPlace) || sameCourierCity(profile.serviceCity, dropoff!.city) || heading(profile);
   return rows
     .filter(({ profile }) => ![trip.order.buyerId, trip.order.sellerId, ...declined].includes(profile.userId) && (reaches(profile) || heading(profile)) && carries(profile) && goesThere(profile))
-    // Those who named the pickup area first, then those who wrote their fee.
-    .sort((a, b) => Number(serves(b.profile, trip.pickup)) - Number(serves(a.profile, trip.pickup)) || Number(Boolean(b.profile.deliveryPriceNote)) - Number(Boolean(a.profile.deliveryPriceNote)))
+    // The store's fixed driver in their hours first, so the cap never drops them; then those who named the
+    // pickup area, then those who wrote their fee.
+    .sort((a, b) => Number(b.profile.id === pinned) - Number(a.profile.id === pinned) || Number(serves(b.profile, trip.pickup)) - Number(serves(a.profile, trip.pickup)) || Number(Boolean(b.profile.deliveryPriceNote)) - Number(Boolean(a.profile.deliveryPriceNote)))
     .slice(0, MAX_DRIVERS)
     .map(({ profile, name }) => ({
       id: `d:${profile.id}`, kind: "DRIVER" as const, name: profile.companyName ?? name,
@@ -291,6 +294,8 @@ export async function carrierOptions(input: { actorId: string; orderId: string; 
     driverOptions(trip, past.filter((row) => ["DECLINED", "EXPIRED"].includes(row.status)).map((row) => row.driverId ?? ""), dropoff),
   ]);
   const priced = await withTablePrices([...companies.filter((option) => option.kind === "SYSTEM"), ...companies.filter((option) => option.kind === "LINK"), ...drivers], trip.order, dropoff);
+  // Goods with a broken-down driver: only a driver can collect them from him.
+  if (await custodyPickup(input.orderId, input.market)) priced.splice(0, priced.length, ...priced.filter((option) => option.kind === "DRIVER"));
   const route = compoundTasksOn() && dropoff && !sameCourierCity(trip.pickup.city, dropoff.city) ? `${trip.pickup.city} ← ${dropoff.city}` : null;
   return { payer: trip.role, collect: trip.collect, ...(route ? { route } : {}), ...(await withFixedDriver(suggestCarrier(priced), input.actorId, trip.order.sellerId)) };
 }
@@ -356,6 +361,7 @@ export async function requestCarrier(input: { actorId: string; orderId: string; 
   const target = input.option.slice(2);
   const id = randomUUID();
   const answers = input.answers ?? {};
+  if (custody && chosen.kind !== "DRIVER") throw fail(409, "الطلب مع السائق الذي تعطلت مركبته؛ اختر سائقًا يستلمه منه.", "CUSTODY_DRIVER_ONLY");
   const base = { id, orderId: trip.order.id, marketId: input.market.id, kind: chosen.kind, carrierName: chosen.name, requestedBy: input.actorId, payer: trip.role, feeNote: chosen.fee, pickup: custody?.pickup ?? trip.pickup, dropoff };
   const insert = async (values: Partial<typeof orderDeliveries.$inferInsert>) => {
     try {
@@ -700,6 +706,7 @@ export async function answerJob(input: { actorId: string; id: string; market: Ma
   const [row] = await db.select().from(orderDeliveries).where(and(eq(orderDeliveries.id, input.id), eq(orderDeliveries.driverId, input.actorId), eq(orderDeliveries.marketId, input.market.id)));
   if (!row) throw fail(404, "طلب التوصيل غير موجود", "DELIVERY_NOT_FOUND");
   if (input.action === "DELIVERED") return handOver(row, input.actorId, input.code ?? "");
+  if (input.action === "DECLINE" && row.status === "REQUESTED" && Date.now() - row.createdAt.getTime() > ANSWER_MS) throw fail(409, "انتهت مهلة هذا الطلب.", "DELIVERY_EXPIRED");
   if (input.action === "ACCEPT" || input.action === "QUOTE") {
     const [user] = await db.select().from(users).where(eq(users.id, input.actorId));
     const blocked = driverWorkBlock(await driverProfileFor(input.actorId, input.market.id), user, input.market);
@@ -710,6 +717,9 @@ export async function answerJob(input: { actorId: string; id: string; market: Ma
   if (input.action === "PROBLEM") return reportProblem(row, input.problem ?? "BUYER_UNAVAILABLE");
   if (input.action === "AT_PICKUP" || input.action === "AT_DROPOFF") return arrived(row, input.action);
   if (driverStepsOn() && row.kind === "DRIVER") {
+    // The reason and the photo are kept only for a step the row still allows.
+    const to = input.action === "DECLINE" ? "DECLINED" : input.action === "ON_THE_WAY" ? "ON_THE_WAY" : null;
+    if (to && !FROM[to]!.includes(row.status)) throw fail(409, "تغيّرت حالة التوصيل. حدّث البطاقة.", "DELIVERY_CHANGED");
     if (input.action === "DECLINE" && input.reason) await markReceipt(row, { [DECLINE_KEY]: input.reason });
     if (input.action === "ON_THE_WAY") await pickupProof(row, input.actorId, input.photo);
   }
@@ -846,11 +856,12 @@ export async function deliverOwn(input: { actorId: string; orderId: string; mark
 /** The buyer's code was entered on the order itself: the store's own delivery ends with it. Never throws. */
 export async function ownDeliveryHandedOver(orderId: string): Promise<void> {
   try {
-    await db.update(orderDeliveries).set({ status: "DELIVERED", updatedAt: new Date() })
-      .where(and(eq(orderDeliveries.orderId, orderId), eq(orderDeliveries.kind, "OWN"), inArray(orderDeliveries.status, ["ACCEPTED", "ON_THE_WAY"])));
-    // A completed order has already closed it; the step is logged once either way.
-    const [row] = await db.select().from(orderDeliveries).where(and(eq(orderDeliveries.orderId, orderId), eq(orderDeliveries.kind, "OWN"), eq(orderDeliveries.status, "DELIVERED"))).orderBy(desc(orderDeliveries.createdAt)).limit(1);
-    if (row) await noteDelivery(row, { status: "DELIVERED", source: "BUYER_CODE" });
+    const [closed] = await db.update(orderDeliveries).set({ status: "DELIVERED", updatedAt: new Date() })
+      .where(and(eq(orderDeliveries.orderId, orderId), eq(orderDeliveries.kind, "OWN"), inArray(orderDeliveries.status, ["ACCEPTED", "ON_THE_WAY"]))).returning();
+    // A completed order may already have closed it without its step: log DELIVERED once, never twice.
+    const [row] = closed ? [closed] : await db.select().from(orderDeliveries).where(and(eq(orderDeliveries.orderId, orderId), eq(orderDeliveries.kind, "OWN"), eq(orderDeliveries.status, "DELIVERED"))).orderBy(desc(orderDeliveries.createdAt)).limit(1);
+    const logged = row ? (await deliveryTimelines([row.id])).get(row.id)?.some((step) => step.status === "DELIVERED") : false;
+    if (row && !logged) await noteDelivery(row, { status: "DELIVERED", source: "BUYER_CODE" });
   } catch (error) {
     logger.warn({ err: error, orderId }, "own delivery not closed after the handover code");
   }
@@ -899,7 +910,7 @@ export async function answerProblem(input: { actorId: string; orderId: string; m
   const now = new Date();
   const cleared = sql`${orderDeliveries.receipt} - ${PROBLEM_KEY}`;
   const [updated] = await db.update(orderDeliveries).set(input.decision === "RETRY" ? { receipt: cleared, updatedAt: now } : { receipt: cleared, status: "CANCELLED", updatedAt: now })
-    .where(and(eq(orderDeliveries.id, row.id), inArray(orderDeliveries.status, ["ACCEPTED", "ON_THE_WAY"]))).returning();
+    .where(and(eq(orderDeliveries.id, row.id), inArray(orderDeliveries.status, ["ACCEPTED", "ON_THE_WAY"]), sql`(${orderDeliveries.receipt} ->> ${PROBLEM_KEY}) = ${`${problem.kind}|${problem.at}`}`)).returning();
   if (!updated) throw fail(409, "تغيّرت حالة التوصيل. حدّث البطاقة.", "DELIVERY_CHANGED");
   if (input.decision === "RETURN") {
     await noteDelivery(row, { status: "FAILED", source: "PARTY", reason: problem.kind === "VEHICLE_BREAKDOWN" ? "CARRIER_UNABLE" : problem.kind, at: now });
@@ -910,7 +921,8 @@ export async function answerProblem(input: { actorId: string; orderId: string; m
 
 /** What the driver earned today by their own accepted fares: agreed amounts only, paid to them outside Jassim. */
 export async function driverDayOf(driverId: string, market: Market) {
-  const since = new Date(Date.now() - 24 * 3_600_000);
+  // Today in the market's own time, from midnight there.
+  const since = new Date(Date.now() - minuteNow() * 60_000 - new Date().getSeconds() * 1000);
   const rows = await db.select({ row: orderDeliveries, order: orders }).from(orderDeliveries).innerJoin(orders, eq(orders.id, orderDeliveries.orderId))
     .where(and(eq(orderDeliveries.driverId, driverId), eq(orderDeliveries.marketId, market.id), eq(orderDeliveries.kind, "DRIVER"), eq(orderDeliveries.status, "DELIVERED"), sql`${orderDeliveries.updatedAt} > ${since}`));
   const priced = rows.filter(({ row }) => row.fareState === "ACCEPTED" && row.fareMinor);
@@ -974,10 +986,13 @@ async function pickupProof(row: Row, driverId: string, photo: string | undefined
  */
 export const merchantDispatchOn = (env: NodeJS.ProcessEnv = process.env) => deliveryStandardOn(env) && env.DINAR_MERCHANT_DISPATCH?.trim().toLowerCase() === "true";
 export type DispatchGroup = { area: string; orders: { orderId: string; title: string }[]; carrier: { id: string; name: string; fee: string | null } };
-export async function dispatchPlan(sellerId: string, market: Market): Promise<{ groups: DispatchGroup[]; left: { orderId: string; title: string; why: string }[] }> {
-  const mine = await db.select().from(orders)
+export async function dispatchPlan(sellerId: string, market: Market): Promise<{ groups: DispatchGroup[]; left: { orderId: string; title: string; why: string }[]; more: boolean }> {
+  const fetched = await db.select().from(orders)
     .where(and(eq(orders.sellerId, sellerId), eq(orders.marketId, market.id), inArray(orders.status, ["ACCEPTED", "IN_PROGRESS"]), sql`${orders.data} ? 'direct'`))
-    .orderBy(orders.createdAt).limit(30);
+    .orderBy(orders.createdAt).limit(31);
+  // Thirty at a time; the card says when more are waiting behind them.
+  const more = fetched.length > 30;
+  const mine = fetched.slice(0, 30);
   const needing: { order: Order; area: string; options: CarrierOption[]; suggested: string | null }[] = [];
   const left: { orderId: string; title: string; why: string }[] = [];
   for (const order of mine) {
@@ -986,27 +1001,35 @@ export async function dispatchPlan(sellerId: string, market: Market): Promise<{ 
     if (!trip?.dropoff) continue;
     const [latest] = await deliveriesOf(order.id);
     if (latest && [...OPEN_DELIVERY, "DELIVERED"].includes(latest.status)) continue;
-    const list = await carrierOptions({ actorId: sellerId, orderId: order.id, market }).catch(() => null);
-    const usable = (list?.options ?? []).filter((option) => !option.asks.length);
+    const list = await carrierOptions({ actorId: sellerId, orderId: order.id, market }).catch((error) => { logger.warn({ err: error, orderId: order.id }, "carrier options for dispatch failed"); return undefined; });
+    if (list === undefined) { left.push({ orderId: order.id, title: trip.title, why: "تعذّر جلب الموصّلين لهذا الطلب الآن" }); continue; }
+    const usable = list.options.filter((option) => !option.asks.length);
     if (!usable.length) { left.push({ orderId: order.id, title: trip.title, why: "لا موصّل متاح لمنطقته الآن" }); continue; }
     needing.push({ order, area: trip.dropoff.area || trip.dropoff.city, options: usable, suggested: list!.suggested?.id ?? null });
   }
   const groups: DispatchGroup[] = [];
   for (const entry of needing) {
-    const group = groups.find((candidate) => sameCourierCity(candidate.area, entry.area) && entry.options.some((option) => option.id === candidate.carrier.id));
+    const group = groups.find((candidate) => sameCourierCity(candidate.area, entry.area) && entry.options.some((option) => option.id === candidate.carrier.id && option.fee === candidate.carrier.fee));
     if (group) { group.orders.push({ orderId: entry.order.id, title: titleOf(entry.order.data) }); continue; }
     // One carrier for the area: the one Jassim suggests for the first order, if it can take it.
     const chosen = entry.options.find((option) => option.id === entry.suggested) ?? entry.options[0]!;
     groups.push({ area: entry.area, orders: [{ orderId: entry.order.id, title: titleOf(entry.order.data) }], carrier: { id: chosen.id, name: chosen.name, fee: chosen.fee } });
   }
-  return { groups, left };
+  return { groups, left, more };
 }
 /** Sends each planned request as the card would; what fails is said, never hidden. */
-export async function runDispatch(sellerId: string, market: Market, plan: { orderId: string; option: string; address?: { city: string; area: string; details: string } }[]) {
+export async function runDispatch(sellerId: string, market: Market, plan: { orderId: string; option: string; fee?: string | null; address?: { city: string; area: string; details: string } }[]) {
   const sent: string[] = [];
   const failed: { orderId: string; why: string }[] = [];
-  for (const { orderId, option, address } of plan.slice(0, 30)) {
+  for (const { orderId, option, fee, address } of plan.slice(0, 30)) {
     try {
+      // What was reviewed still holds: no delivery since, and the same fee.
+      const [latest] = await deliveriesOf(orderId);
+      if (latest && [...OPEN_DELIVERY, "DELIVERED"].includes(latest.status)) throw fail(409, "صار له توصيل منذ المراجعة", "DELIVERY_CHANGED");
+      if (fee !== undefined) {
+        const now = (await carrierOptions({ actorId: sellerId, orderId, market, ...(address ? { city: address.city, area: address.area } : {}) })).options.find((row) => row.id === option);
+        if (now && (now.fee ?? null) !== (fee ?? null)) throw fail(409, `تغيّرت أجرة ${now.name} منذ المراجعة؛ راجعها من بطاقة الطلب`, "FEE_CHANGED");
+      }
       await requestCarrier({ actorId: sellerId, orderId, market, option, ...(address ? { address } : {}) });
       sent.push(orderId);
     } catch (error) {
@@ -1165,7 +1188,7 @@ async function reassign(row: Row, kind: ProblemKind) {
   const carrying = row.status === "ON_THE_WAY";
   const [updated] = await db.update(orderDeliveries)
     .set({ status: "CANCELLED", updatedAt: now, receipt: sql`(${orderDeliveries.receipt} - ${PROBLEM_KEY}) || ${JSON.stringify(carrying ? { [CUSTODY_KEY]: `WITH_DRIVER|${now.toISOString()}` } : {})}::jsonb` })
-    .where(and(eq(orderDeliveries.id, row.id), inArray(orderDeliveries.status, ["ACCEPTED", "ON_THE_WAY"]))).returning();
+    .where(and(eq(orderDeliveries.id, row.id), inArray(orderDeliveries.status, ["ACCEPTED", "ON_THE_WAY"]), sql`(${orderDeliveries.receipt} ->> ${PROBLEM_KEY}) IS NOT NULL`)).returning();
   if (!updated) throw fail(409, "تغيّرت حالة التوصيل. حدّث البطاقة.", "DELIVERY_CHANGED");
   await noteDelivery(row, { status: "FAILED", source: "PARTY", reason: "CARRIER_UNABLE", at: now });
   announceFare(row.orderId, row.driverId!, "delivery.problem");
@@ -1173,8 +1196,8 @@ async function reassign(row: Row, kind: ProblemKind) {
 /** The goods are with the last driver: the next request collects them from there, not from the seller. */
 async function custodyPickup(orderId: string, market: Market): Promise<{ pickup: DeliveryPlace; from: Row } | null> {
   if (!merchantHandoffOn()) return null;
-  const [last] = await deliveriesOf(orderId);
-  if (!last || last.kind !== "DRIVER" || !String(last.receipt?.[CUSTODY_KEY] ?? "").startsWith("WITH_DRIVER")) return null;
+  const last = (await deliveriesOf(orderId)).find((row) => row.kind === "DRIVER" && row.receipt?.[CUSTODY_KEY]);
+  if (!last || !String(last.receipt?.[CUSTODY_KEY] ?? "").startsWith("WITH_DRIVER")) return null;
   const profile = last.driverId ? await driverProfileFor(last.driverId, market.id) : undefined;
   const phone = profile?.publicPhoneConsentAt ? publicPhoneOf(profile.publicPhone, market.id)?.e164 ?? null : null;
   return { from: last, pickup: { city: last.pickup.city, area: last.pickup.area, details: `استلمه من ${last.carrierName}: تعطلت مركبته والطلب معه`, phone } };
@@ -1218,12 +1241,12 @@ export async function chatDeliveryTargets(actorId: string, market: Market): Prom
     .where(and(eq(orders.marketId, market.id), or(eq(orders.buyerId, actorId), eq(orders.sellerId, actorId)), inArray(orders.status, ["ACCEPTED", "IN_PROGRESS"]), sql`${orders.data} ? 'direct'`))
     .orderBy(desc(orders.createdAt)).limit(6);
   const party = await Promise.all(own.map(async (order): Promise<ChatDeliveryTarget> => {
-    const card = await carrierView({ actorId, order, market }).catch(() => null);
+    const card = await carrierView({ actorId, order, market }).catch((error) => { logger.warn({ err: error, orderId: order.id }, "delivery card for chat failed"); return null; });
     const [row] = await deliveriesOf(order.id);
     return { orderId: order.id, title: titleOf(order.data), as: "PARTY", card, job: null, row: row ?? null };
   }));
   const carried = await db.select({ row: orderDeliveries, order: orders }).from(orderDeliveries).innerJoin(orders, eq(orders.id, orderDeliveries.orderId))
-    .where(and(eq(orderDeliveries.driverId, actorId), eq(orderDeliveries.marketId, market.id), eq(orderDeliveries.kind, "DRIVER"), inArray(orderDeliveries.status, ["REQUESTED", "ACCEPTED", "ON_THE_WAY"]), notInArray(orders.status, NOTHING_TO_CARRY)))
+    .where(and(eq(orderDeliveries.driverId, actorId), eq(orderDeliveries.marketId, market.id), eq(orderDeliveries.kind, "DRIVER"), inArray(orderDeliveries.status, ["REQUESTED", "ACCEPTED", "ON_THE_WAY"]), notInArray(orders.status, NOTHING_TO_CARRY), or(notInArray(orderDeliveries.status, ["REQUESTED"]), sql`${orderDeliveries.createdAt} > ${new Date(Date.now() - ANSWER_MS)}`)))
     .orderBy(desc(orderDeliveries.createdAt)).limit(6);
   const agreements = await agreementsOf(carried.map(({ order }) => order.id));
   return [...party, ...carried.map(({ row, order }): ChatDeliveryTarget => ({ orderId: order.id, title: titleOf(order.data), as: "DRIVER", card: null, job: jobView(row, order, agreements.get(order.id)), row }))];

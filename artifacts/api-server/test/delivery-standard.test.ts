@@ -551,7 +551,7 @@ await test("DS-13 how a driver works, in their own words: areas and only them, h
     assert.equal((await carriers(id, seller!)).some((option) => option.id === `d:${second}`), false);
   } finally {
     process.env.DINAR_DRIVER_WORK = "false";
-    await db.update(driverProfiles).set({ serviceCity: "عمان", serviceAreas: [], zoneOnly: false, headingArea: null, headingUntil: null }).where(eq(driverProfiles.id, second));
+    await db.update(driverProfiles).set({ serviceCity: "عمان", serviceAreas: [], zoneOnly: false, workingHoursNote: null, headingArea: null, headingUntil: null }).where(eq(driverProfiles.id, second));
   }
 });
 
@@ -782,6 +782,41 @@ await test("DS-19 Jassim Ride inside Connect: a trip asked of a verified passeng
     assert.equal((await get("/rides/mine", buyer!)).data.ride, null, "a finished trip is no longer open");
   } finally {
     Object.assign(process.env, { DINAR_JASSIM_RIDE: "false", DINAR_PARTNER_REGISTRY: "false", DINAR_CHAT_FULL_CONTROL: "false" });
+  }
+});
+
+await test("DS-20 review fixes: words read right, a late decline refused, an own handover logged once", async () => {
+  const { deliveryIntentOf, fixedHoursOf, splitAreas } = await import("../src/ai/delivery-control-turn");
+  assert.equal(deliveryIntentOf("المشتري مش بالبيت")?.problem, "BUYER_UNAVAILABLE", "not at home is the buyer, not the address");
+  assert.equal(deliveryIntentOf("العنوان غلط")?.problem, "ADDRESS_UNREACHABLE");
+  assert.equal(deliveryIntentOf("حوله لسائق ثاني #abcdef12")?.ref, "abcdef12", "the reference of the second wording is kept");
+  assert.deepEqual(fixedHoursOf("سائقي الثابت سامر من 8 مساء الى 12 بالليل"), { name: "سامر", from: 20 * 60, to: 0 }, "12 at night is midnight");
+  assert.equal(fixedHoursOf("سائقي الثابت سامر من 1:99 الى 5 مساء"), null, "no minute above 59");
+  assert.deepEqual(splitAreas("خلدا وصويلح، وادي السير", "JO"), ["خلدا", "صويلح", "وادي السير"], "«و» joins two areas, a name that starts with it stays whole");
+  assert.deepEqual(splitAreas("خلدا ووادي السير", "JO"), ["خلدا", "وادي السير"]);
+  Object.assign(process.env, { DINAR_DRIVER_STEPS: "true" });
+  try {
+    const id = await live("DELIVERY");
+    assert.equal((await post(`/direct-orders/${id}/carrier`, { option: `d:${second}` }, seller!)).status, 201);
+    const job = (await get("/delivery-jobs", other!)).data.jobs.filter((row: any) => row.status === "REQUESTED").at(-1);
+    await db.update(orderDeliveries).set({ createdAt: new Date(Date.now() - 31 * 60_000) }).where(eq(orderDeliveries.id, job.id));
+    const late = await post(`/delivery-jobs/${job.id}`, { action: "DECLINE", reason: "BUSY" }, other!);
+    assert.equal(late.status, 409, "a request past its time cannot be declined either");
+    const [row] = await db.select().from(orderDeliveries).where(eq(orderDeliveries.id, job.id));
+    assert.equal(row!.receipt.jassimDeclineReason, undefined, "nothing is kept from a refused step");
+  } finally {
+    process.env.DINAR_DRIVER_STEPS = "false";
+  }
+  Object.assign(process.env, { DINAR_DELIVERY_OWN: "true" });
+  try {
+    const { ownDeliveryHandedOver } = await import("../src/lib/order-delivery");
+    const id = await live("DELIVERY");
+    assert.equal((await post(`/direct-orders/${id}/carrier/own`, { step: "START" }, seller!)).status, 200);
+    await ownDeliveryHandedOver(id);
+    await ownDeliveryHandedOver(id);
+    assert.equal((await logOf(id)).filter((step) => step.status === "DELIVERED").length, 1, "logged once however often the code arrives");
+  } finally {
+    process.env.DINAR_DELIVERY_OWN = "false";
   }
 });
 
