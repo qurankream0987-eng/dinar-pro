@@ -179,6 +179,7 @@ import {
 } from "../lib/marketplace-categories";
 import { findCardAddReceipt } from "../lib/marketplace-cart";
 import { taskPlanNotice } from "../ai/task-plan";
+import { GUEST_DELIVERY_NOTE, GUEST_JOB_NOTE, GUEST_SELL_NOTE, guestDeliveryAsk, guestJobAsk, guestPlansAsk, guestPlansText } from "../lib/guest-asks";
 import { executeAiConversationTurn } from "../ai/conversation-runtime";
 import { claimsCompletedAction, claimsUsersCompletedAction, enforceModelAuthority, MODEL_CLAIM_WITHHELD, receiptIdsOf, receiptsForTurn, receiptViews, receiptViewsByIds } from "../ai/action-receipts";
 import { runInTurn } from "../ai/turn-context";
@@ -1401,6 +1402,14 @@ router.post("/ai/preview", async (req, res) => {
       blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH", authMode: "REGISTER" } }],
     });
   }
+  // A delivery, a job or the plans from a visitor: read in code before the product search (lib/guest-asks.ts).
+  if (!req.actor) {
+    const said = normalizeSearch(message);
+    const registerCard = [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH", authMode: "REGISTER" } }];
+    if (guestPlansAsk(said)) return sendGuestPreview(res, { body: await guestPlansText(market), requiresAuth: true, blocks: registerCard });
+    if (guestDeliveryAsk(said)) return sendGuestPreview(res, { body: GUEST_DELIVERY_NOTE, requiresAuth: true, blocks: registerCard });
+    if (guestJobAsk(said)) return sendGuestPreview(res, { body: GUEST_JOB_NOTE, requiresAuth: true, blocks: registerCard });
+  }
   if (!req.actor && GUEST_NEGOTIATION_OFFER_INTENT.test(normalizeSearch(message)))
     return sendGuestPreview(res, {
       body: "عرض السعر يصل إلى البائع باسمك، لذلك يحتاج حسابًا. أنشئ حسابك المجاني أو سجّل دخولك؛ لن يُرسل أي عرض قبل مراجعتك للمبلغ.",
@@ -1466,10 +1475,14 @@ router.post("/ai/preview", async (req, res) => {
     const sideQuestion = guestDraftOpen && guestSurface !== "SELL" && OPEN_GUEST_SELLER_QUESTION.test(message) && !draftFieldEdit(message);
     if (!sideQuestion) {
       const drafted = await listingDraft("", message, guestSurface === "SELL" ? "SELL" : undefined, [], undefined, undefined, { previous: guestDraft });
+      // Selling needs an account (owner decision 2027-01-01): a new sale keeps the guest's facts in the
+      // draft, but the answer is the sign-up button, not the next question (the price type had no buttons).
+      const signUpFirst = !guestDraftOpen;
       if (drafted?.kind === "SURFACE" && drafted.draft)
         return sendGuestPreview(res, {
-          body: String(drafted.prompt ?? ""),
-          blocks: [{
+          body: signUpFirst ? GUEST_SELL_NOTE : String(drafted.prompt ?? ""),
+          ...(signUpFirst ? { requiresAuth: true } : {}),
+          blocks: [...(signUpFirst ? [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH", authMode: "REGISTER" } }] : []), {
             type: "SURFACE",
             version: 1,
             payload: {
@@ -1808,6 +1821,10 @@ router.post("/ai/preview", async (req, res) => {
     const left = bareWords.filter((word) => !kept.has(word) && !BASIC_MODE_LEAD_WORDS.test(word));
     if (listings.length && left.length) dropped = left;
   }
+  // A market with nothing published yet: say so, and point to the market picker (guest test 2027-01-01).
+  const emptyMarketNote = !listings.length && !reference && !(await searchMarketplaceListings(market, { limit: 1, sponsoredPlacement: false }).catch(() => [{}])).length
+    ? ` لا توجد عروض منشورة في سوق ${market.countryNameAr} بعد؛ غيّر السوق من القائمة الجانبية لترى الأسواق التي فيها عروض.`
+    : "";
   return sendGuestPreview(res, {
     query: reference ? previous : query,
     searchState: activeSearchState,
@@ -1815,7 +1832,7 @@ router.post("/ai/preview", async (req, res) => {
       ? `لم أجد ما يذكر «${dropped.join(" ")}»، وهذه أقرب العروض لبقية طلبك.`
       : listings.length
       ? `وجدت ${countAr(listings.filter((listing) => !listing.isSponsored).length || listings.length, { one: "نتيجة واحدة", two: "نتيجتين", few: "نتائج", many: "نتيجة" })} في ${marketUnchosen ? `سوق ${market.countryNameAr}. لدولة أخرى غيّر السوق من القائمة الجانبية` : "سوقك"}.`
-      : `${activeSearchState.search ? `لا يوجد «${activeSearchState.search}» معروض` : "لا توجد عروض مطابقة"} في سوق ${market.countryNameAr} الآن. جرّب اسمًا آخر أو وصفًا أقصر. سجّل الدخول لحفظ المحادثة ومتابعة البحث بسياقه.`),
+      : `${activeSearchState.search ? `لا يوجد «${activeSearchState.search}» معروض` : "لا توجد عروض مطابقة"} في سوق ${market.countryNameAr} الآن.${emptyMarketNote || " جرّب اسمًا آخر أو وصفًا أقصر."} سجّل الدخول لحفظ المحادثة ومتابعة البحث بسياقه.`),
     blocks: [
       {
         type: "LISTING_RESULTS",

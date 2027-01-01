@@ -1,0 +1,67 @@
+/**
+ * What a visitor asks that belongs to an account, read in code before the product search (guest test
+ * on production, 2027-01-01): a delivery, a job, selling. Each gets the sign-up card with one honest
+ * line, never «لا يوجد … معروض». The plans and their prices are public, so a visitor reads them first.
+ * No model call.
+ */
+import { businessPlans } from "./business";
+import { getCommercialPolicy } from "./commercial-policy";
+import { formatReferencePrice, PLAN_CODES } from "./subscription-plans";
+
+type Market = Parameters<typeof businessPlans>[0];
+
+const WISH = String.raw`(?:ابي|ابغي|ابغى|بدي|اريد|احتاج|محتاج|ودي|حاب|ممكن|بسرعه|لو سمحت)`;
+
+/** «أبي توصيل غرض من عمان للزرقاء», «بدي مندوب يوصل طلب», «أحتاج سائق يوصل لي». Not «سيارة توصيل للبيع». */
+const DELIVERY = new RegExp(
+  String.raw`^(?:(?:جاسم|يا جاسم)\s+)?(?:${WISH}\s+)?(?:(?:ان\s+)?(?:اطلب|طلب)\s+)?(?:توصيل|مندوب|مندوب توصيل|سائق توصيل|سائق يوصل|كابتن|مشوار|حد يوصل|احد يوصل|شخص يوصل)(?:\s|$)|^(?:${WISH}\s+)?(?:وصل|وصلي|وصلولي|وصل لي|اوصل|توصل)\s+(?:لي\s+)?(?:غرض|طلب|طرد|شحنه|اغراض|اكل|هديه|ورق|اوراق|مفتاح)`,
+  "u",
+);
+const FOR_SALE = /(?:للبيع|بيع|اشتري|شراء|سعر|بكم)/u;
+
+export function guestDeliveryAsk(normalized: string): boolean {
+  return DELIVERY.test(normalized) && !FOR_SALE.test(normalized);
+}
+
+/** «أبحث عن وظيفة محاسب», «بدي شغل», «وظفني», «نحتاج موظف مبيعات». */
+const JOB = new RegExp(
+  String.raw`(?:^|\s)(?:ابحث عن|${WISH}|دور لي|دورلي|يوجد|عندكم)\s+(?:(?:ال)?وظيف[هة]|(?:ال)?وظايف|(?:ال)?وظائف|شغل|دوام)(?:\s|$)|^(?:(?:ال)?وظيف[هة]|(?:ال)?وظايف|(?:ال)?وظائف)\s+\S+|(?:^|\s)(?:وظفني|وظفوني|اتوظف)(?:\s|$)|(?:^|\s)(?:${WISH}|نحتاج|مطلوب|ابحث عن|نبحث عن)\s+(?:موظف|موظفه|موظفين|مرشحين)(?:\s|$)`,
+  "u",
+);
+
+export function guestJobAsk(normalized: string): boolean {
+  return JOB.test(normalized) && !/(?:كيف|ليش|لماذا|شو رايك|نصيح[هة])/u.test(normalized);
+}
+
+/** «شو الباقات والأسعار عندكم؟», «كم سعر الاشتراك», «ما هي خطط جاسم». */
+const PLANS = /(?:^|\s)(?:ال)?(?:باقات|باق[هة]|خطط|اشتراكات|اشتراك)(?:\s|$)/u;
+const ASKING = /(?:^|\s)(?:شو|وش|ايش|ما|ماهي|كم|بكم|قديش|اعرض|وريني|اسعار|سعر|الاسعار|عندكم|الفرق|تكلف[هة])(?:\s|$)|[؟?]/u;
+
+export function guestPlansAsk(normalized: string): boolean {
+  return PLANS.test(normalized) && ASKING.test(normalized);
+}
+
+/** The free plan and each plan open in this market, with the market's own approved price. */
+export async function guestPlansText(market: Market): Promise<string> {
+  const [commercial, catalog] = await Promise.all([
+    getCommercialPolicy(market.id),
+    businessPlans(market).catch((): Awaited<ReturnType<typeof businessPlans>> => []),
+  ]);
+  const lines = PLAN_CODES.filter((code) => code !== "DINAR_BUSINESS").flatMap((code) => {
+    const plan = commercial.subscriptionPlans.plans[code];
+    if (!plan || plan.status === "RETIRED" || !plan.availableInMarket) return [];
+    const product = catalog.find((item) => item.planCode === code);
+    const price = product ? `${product.priceLabel} لكل ${product.durationDays} يومًا` : `${formatReferencePrice(plan.referencePrice)} شهريًا`;
+    return [`- ${plan.nameAr}: ${price}.`];
+  });
+  return [
+    "باقات جاسم:",
+    "- المجانية: تبدأ بها دون دفع.",
+    ...lines,
+    "كل الباقات فيها قدرات جاسم نفسها، والفرق في سعة الاستخدام. للاشتراك أنشئ حسابك المجاني من البطاقة أدناه، ثم قل «أريد أن أشترك».",
+  ].join("\n");
+}
+
+export const GUEST_DELIVERY_NOTE = "التوصيل يُطلب باسمك ويصل إلى سائق حقيقي، لذلك يحتاج حسابًا. أنشئ حسابك المجاني من البطاقة أدناه، ثم اكتب طلبك مرة أخرى وأجهّزه لك. لم يُرسل شيء.";
+export const GUEST_JOB_NOTE = "البحث عن وظيفة أو عن موظفين يُحفظ في حسابك، لذلك يحتاج حسابًا. أنشئ حسابك المجاني من البطاقة أدناه، ثم اكتب طلبك مرة أخرى وأعرض لك المطابق.";
+export const GUEST_SELL_NOTE = "البيع في جاسم يحتاج حسابًا، حتى يُحفظ إعلانك باسمك ويصلك المشترون. أنشئ حسابك المجاني من البطاقة أدناه، وبعد الدخول أكمل معك الإعلان نفسه من حيث توقفنا.";

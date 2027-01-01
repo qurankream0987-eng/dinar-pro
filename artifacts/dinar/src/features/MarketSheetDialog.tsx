@@ -21,7 +21,8 @@ function marketAvailabilityLabel(market: Market) {
   if (market.status === "DISABLED") return "غير متاح";
   if (market.operationMode === "PRE_LEGAL") return "تشغيل تقني — الدفع نقدًا فقط";
   if (!isMarketAvailable(market)) return "قريبًا";
-  return market.status === "LIMITED" ? "متاح بنطاق محدود" : "متاح الآن";
+  // «بنطاق محدود» read as less open than markets with nothing yet (guest test 2027-01-01); an empty market says so in search.
+  return "متاح الآن";
 }
 
 export default function MarketSheetDialog({
