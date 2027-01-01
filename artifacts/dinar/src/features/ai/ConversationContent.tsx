@@ -1457,7 +1457,7 @@ function ResultBlock({
               <OfferCard
                 conversational
                 offer={listing}
-                eager={activeResults && index < 2}
+                eager={Boolean(activeResults) && index < 6}
                 onOpen={() => { reportPaidResultOpened(listing); setSelected(listing.id); }}
               />
               {showSellerOfferBadge && universalCard.pricing && (

@@ -86,11 +86,15 @@ await test("GF-D1 a sale request starts a real draft with the guest's own facts"
   const data = await preview(`ابي ابيع كاميرا كانون ${runId} مستعملة بسعر 200 دينار`);
   started = sellOf(data);
   assert.ok(started?.draft, JSON.stringify(data).slice(0, 400));
-  assert.equal(data.requiresAuth, undefined, "starting a draft needs no account");
+  // Owner decision 2027-01-01: selling needs an account, so the answer is the sign-up button; the
+  // guest's facts stay in the draft and continue after sign-in.
+  assert.equal(data.requiresAuth, true);
+  assert.deepEqual([data.blocks?.[0]?.payload?.surface, data.blocks?.[0]?.payload?.authMode], ["AUTH", "REGISTER"]);
+  assert.match(data.body, /يحتاج حسابًا/);
+  assert.doesNotMatch(data.body, /كيف تريد التسعير/);
   assert.match(String(started.draft.title ?? ""), /كانون/);
   assert.equal(String(started.draft.unitPrice ?? ""), "200");
   assert.ok(started.draftStep && started.draftStep !== "published");
-  assert.ok(data.body.length > 0, "Jassim asks for what it cannot know");
   // The next answer continues the same draft (the browser returns it).
   const next = sellOf(await preview("مستعملة بحالة ممتازة مع الشاحن", { draft: started.draft, draftStep: started.draftStep }));
   assert.ok(next?.draft, "the draft continues");
@@ -121,6 +125,29 @@ await test("GF-D2 the browser's copy is re-validated: images, phone and «server
   const junk = await request("/ai/preview", "POST", { message: "مستعملة", marketId: "JO", sellDraft: { draft: { title: 5 }, draftStep: "price" } }, guest);
   assert.equal(junk.status, 200);
   assert.equal(sellOf(junk.data)?.draft?.title, undefined);
+});
+
+await test("GF-G1 a visitor's delivery, job and plans asks get their own answer and the sign-up card, not a product search", async () => {
+  for (const [message, pattern] of [
+    ["أبي توصيل غرض من عمان للزرقاء", /التوصيل/],
+    ["ابغى مندوب يوصل طلب لبيت اهلي", /التوصيل/],
+    ["أبحث عن وظيفة محاسب في عمان", /وظيفة/],
+    ["نحتاج موظف مبيعات", /وظيفة/],
+  ] as const) {
+    const data = await preview(message);
+    assert.deepEqual([data.blocks?.[0]?.payload?.surface, data.blocks?.[0]?.payload?.authMode], ["AUTH", "REGISTER"], message);
+    assert.match(data.body, pattern, message);
+    assert.equal(data.requiresAuth, true, message);
+  }
+  const plans = await preview("شو الباقات والأسعار عندكم؟");
+  assert.deepEqual([plans.blocks?.[0]?.payload?.surface, plans.blocks?.[0]?.payload?.authMode], ["AUTH", "REGISTER"]);
+  assert.match(plans.body, /المجانية|مجاني/);
+  assert.doesNotMatch(plans.body, /يُنفَّذ باسمك/);
+  // Not every «توصيل» or «وظيفة» is an ask: a product search and a how-to stay what they were.
+  for (const message of ["ابي ايفون 13 مع توصيل", "كيف اكتب سيرة ذاتية لوظيفة", "ساعدني في عمل خطة"]) {
+    const data = await preview(message);
+    assert.notEqual(data.blocks?.[0]?.payload?.authMode === "REGISTER" && /التوصيل يُطلب|البحث عن وظيفة/.test(data.body), true, message);
+  }
 });
 
 await test("GF-P1 a visitor who asks to subscribe gets the sign-up card, not a search or an empty answer", async () => {

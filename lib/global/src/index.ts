@@ -54,7 +54,11 @@ export function formatMoney(minor: number, currency: string, locale = UI_LOCALE)
   return new Intl.NumberFormat(locale, { style: 'currency', currency, currencyDisplay: 'code', numberingSystem: 'latn', minimumFractionDigits: scale, maximumFractionDigits: scale }).format(Number(amount));
 }
 /** Never throws: a code Intl rejects (empty, not three letters) shows as itself. */
+/** Where the browser's Arabic name is wrong: Lebanon's currency is the lira, not the pound. */
+const ARABIC_CURRENCY_NAMES: Record<string, string> = { LBP: 'ليرة لبنانية' };
+
 export function currencyName(currency: string, locale = UI_LOCALE) {
+  if (locale.startsWith('ar') && ARABIC_CURRENCY_NAMES[currency]) return ARABIC_CURRENCY_NAMES[currency]!;
   try {
     return new Intl.DisplayNames([locale], { type: 'currency' }).of(currency) ?? currency;
   } catch {

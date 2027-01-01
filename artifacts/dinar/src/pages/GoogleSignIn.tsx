@@ -42,7 +42,8 @@ function loadGoogleIdentity(): Promise<GoogleAccounts> {
   if (existing) return Promise.resolve(existing);
   scriptPromise ??= new Promise((resolve, reject) => {
     const script = document.createElement("script");
-    script.src = "https://accounts.google.com/gsi/client";
+    // hl=ar: Google's own first paint of the button is Arabic too, not English before its frame loads.
+    script.src = "https://accounts.google.com/gsi/client?hl=ar";
     script.async = true;
     script.onload = () => {
       const accounts = (window as unknown as { google?: { accounts?: GoogleAccounts } }).google?.accounts;
@@ -129,7 +130,7 @@ export function GoogleSignIn({ onSignedIn }: { onSignedIn: () => Promise<void> |
   if (!pending)
     return (
       <div className="google-sign-in grid w-full justify-items-center gap-2" data-testid="google-sign-in">
-        <div ref={button} className="google-sign-in-button" aria-label="المتابعة بحساب Google" />
+        <div ref={button} className="google-sign-in-button min-h-[44px]" aria-label="المتابعة بحساب Google" />
         {unavailable && <p className="text-xs text-muted-foreground">تعذر تحميل زر Google الآن. يمكنك المتابعة برقم الهاتف.</p>}
         {error && <InlineAlert tone="danger">{error}</InlineAlert>}
       </div>
