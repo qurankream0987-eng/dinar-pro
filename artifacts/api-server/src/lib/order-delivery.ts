@@ -12,8 +12,9 @@
  */
 import { areaIn } from "../ai/places";
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
-import { aiResultSets, connectTools, conversations, db, dealPaymentAgreements, driverProfiles, markets, offers, orderDeliveries, orders, transactionLocations, users, type DeliveryPlace } from "@workspace/db";
+import { and, desc, eq, inArray, lt, notInArray, or, sql } from "drizzle-orm";
+import { aiResultSets, connectTools, conversations, db, dealPaymentAgreements, driverProfiles, markets, offers, orderDeliveries, orders, partnerRegistryEntries, transactionLocations, users, type DeliveryPlace, type PartnerPrice } from "@workspace/db";
+import { OTHER_AREAS, partnerRegistryEnabled } from "../connect/partner-registry";
 import { callConnectTool, confirmToolCall } from "../connect/api-connector";
 import { SLOT_LABELS, slotOf, type ConnectCapabilityProfile } from "../connect/capability-profile";
 import { openConnectProfiles } from "../connect/intent-router";
@@ -49,7 +50,7 @@ let testNetwork: ConnectNetwork | undefined;
 export const setOrderDeliveryNetworkForTests = (network: ConnectNetwork | undefined) => { testNetwork = network; };
 const connect = () => (testNetwork ? { network: testNetwork, live: true } : {});
 
-export type CarrierOption = { id: string; kind: "DRIVER" | "LINK" | "SYSTEM"; name: string; note: string | null; fee: string | null; asks: CarrierAsk[]; quotes?: boolean };
+export type CarrierOption = { id: string; kind: "DRIVER" | "LINK" | "SYSTEM"; name: string; note: string | null; fee: string | null; asks: CarrierAsk[]; quotes?: boolean; table?: boolean };
 /** One thing a company needs that the order does not hold; the person writes it in the card. */
 export type CarrierAsk = { key: string; label: string; type: "text" | "number"; choices: string[] | null };
 
@@ -276,7 +277,38 @@ export async function carrierOptions(input: { actorId: string; orderId: string; 
     companyOptions(profiles, trip, input.actorId, input.market, dropoff),
     driverOptions(trip, past.filter((row) => ["DECLINED", "EXPIRED"].includes(row.status)).map((row) => row.driverId ?? "")),
   ]);
-  return { payer: trip.role, collect: trip.collect, ...suggestCarrier([...companies.filter((option) => option.kind === "SYSTEM"), ...companies.filter((option) => option.kind === "LINK"), ...drivers]) };
+  const priced = await withTablePrices([...companies.filter((option) => option.kind === "SYSTEM"), ...companies.filter((option) => option.kind === "LINK"), ...drivers], trip.order, dropoff);
+  return { payer: trip.role, collect: trip.collect, ...suggestCarrier(priced) };
+}
+
+// ─── A company's own price table (owner decision 2027-01-01, DINAR_DELIVERY_COMPANY_PRICES) ──────────────────
+
+/**
+ * A driver who works for a company does not set a price: the company's system quotes it, or the price table the
+ * company wrote when it joined («أسعار التوصيل: عمان 2، باقي المناطق 3») gives it for the buyer's area. The same
+ * price is shown to whoever asks before they confirm, and then to the other party and the carrier.
+ */
+export const companyPricesOn = (env: NodeJS.ProcessEnv = process.env) => partnerRegistryEnabled(env) && env.DINAR_DELIVERY_COMPANY_PRICES?.trim().toLowerCase() === "true";
+/** Pure: the table's price for the place: its area first, then its city, then «every other area». */
+export function tablePriceOf(prices: readonly PartnerPrice[] | undefined, place: Pick<DeliveryPlace, "city" | "area"> | null): string | null {
+  if (!prices?.length || !place) return null;
+  const named = prices.filter((row) => row.area !== OTHER_AREAS);
+  return (named.find((row) => sameCourierCity(row.area, place.area)) ?? named.find((row) => sameCourierCity(row.area, place.city)) ?? prices.find((row) => row.area === OTHER_AREAS))?.amount ?? null;
+}
+async function withTablePrices(options: CarrierOption[], order: Order, place: Pick<DeliveryPlace, "city" | "area"> | null): Promise<CarrierOption[]> {
+  if (!companyPricesOn() || !place || !options.length) return options;
+  const partnerIds = options.filter((option) => option.kind !== "DRIVER").map((option) => option.id.slice(2));
+  const driverIds = options.filter((option) => option.kind === "DRIVER").map((option) => option.id.slice(2));
+  const entries = await db.select({ partnerId: partnerRegistryEntries.partnerId, driverProfileId: partnerRegistryEntries.driverProfileId, policies: partnerRegistryEntries.policies }).from(partnerRegistryEntries)
+    .where(and(eq(partnerRegistryEntries.marketId, order.marketId), or(inArray(partnerRegistryEntries.partnerId, partnerIds.length ? partnerIds : [""]), inArray(partnerRegistryEntries.driverProfileId, driverIds.length ? driverIds : [""]))));
+  const tables = new Map(entries.map((entry) => [entry.partnerId ? `c:${entry.partnerId}` : `d:${entry.driverProfileId}`, entry.policies?.prices] as const));
+  return options.map((option) => {
+    // A company's own system quote for this very order comes first.
+    if (option.kind === "SYSTEM" && option.fee) return option;
+    const amount = tablePriceOf(tables.get(option.id), place);
+    const minor = amount ? fareMinorOf(amount, order.minorUnitScale) : null;
+    return minor ? { ...option, fee: `${fareText(minor, order)} من أسعار ${option.name}`.slice(0, 120), table: true, quotes: false } : option;
+  });
 }
 
 /** The company's price once the person has answered what it asks; nothing is ordered. */
@@ -325,7 +357,7 @@ export async function requestCarrier(input: { actorId: string; orderId: string; 
   if (chosen.kind === "DRIVER") {
     const [profile] = await db.select({ userId: driverProfiles.userId }).from(driverProfiles).where(eq(driverProfiles.id, target));
     // The fare of this order is the one the asker accepts, not the driver's usual note.
-    await insert({ driverId: profile!.userId, ...(deliveryFareOn() ? { feeNote: null } : {}) });
+    await insert({ driverId: profile!.userId, ...(deliveryFareOn() && !chosen.table ? { feeNote: null } : {}) });
     await noteDelivery({ id, orderId: trip.order.id, marketId: input.market.id }, { status: "REQUESTED", source: "REQUEST" });
     announceCarrierAsked(trip.order.id, { userId: profile!.userId });
     return;
@@ -653,7 +685,7 @@ export async function answerJob(input: { actorId: string; id: string; market: Ma
   }
   if (input.action === "QUOTE") return quoteFare(row, input.fare ?? "");
   // With a price per order the asker's yes to the fare is what accepts the delivery.
-  if (input.action === "ACCEPT" && deliveryFareOn()) throw fail(409, "اكتب أجرتك لهذا الطلب، ويبدأ التوصيل حين يقبلها من طلبه.", "FARE_FIRST");
+  if (input.action === "ACCEPT" && deliveryFareOn() && !row.feeNote) throw fail(409, "اكتب أجرتك لهذا الطلب، ويبدأ التوصيل حين يقبلها من طلبه.", "FARE_FIRST");
   await move(row, input.action === "ACCEPT" ? "ACCEPTED" : input.action === "DECLINE" ? "DECLINED" : "ON_THE_WAY", input.actorId);
   await readDeliveryRequest(input.actorId, row.orderId);
 }
@@ -720,6 +752,7 @@ function fareOf(row: Row, order: Order, actorId: string) {
 async function quoteFare(row: Row, written: string) {
   if (!deliveryFareOn() || row.kind !== "DRIVER") throw fail(404, "عرض الأجرة غير متاح.", "FARE_OFF");
   if (row.status !== "REQUESTED" || row.fareState === "ACCEPTED") throw fail(409, "تغيّرت حالة التوصيل. حدّث البطاقة.", "DELIVERY_CHANGED");
+  if (row.feeNote) throw fail(409, "أجرة هذا الطلب من جدول أسعارك، فاقبله أو اعتذر.", "FARE_FROM_TABLE");
   const [order] = await db.select().from(orders).where(eq(orders.id, row.orderId));
   const minor = fareMinorOf(written, order!.minorUnitScale);
   if (!minor) throw fail(422, `اكتب الأجرة رقمًا بعملة الطلب (${order!.currencyCode}).`, "FARE_INVALID");

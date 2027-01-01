@@ -18,7 +18,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
-import { businessProfiles, connectIntegrations, connectPartners, db, driverProfiles, partnerRegistryEntries, users } from "@workspace/db";
+import { businessProfiles, connectIntegrations, connectPartners, db, driverProfiles, partnerRegistryEntries, users, type PartnerPrice } from "@workspace/db";
 import { connectCapabilityProfile, type ConnectCapabilityProfile } from "./capability-profile";
 import { connectError } from "./provider-registry";
 import { connectAudit } from "./partners";
@@ -386,7 +386,29 @@ async function lockedEntry(tx: any, actorId: string, subject: Subject) {
   return { entry: entry as EntryRow, own };
 }
 
-export type RegistryPatch = { serviceKinds?: ServiceKind[]; orderTypes?: OrderType[]; areas?: string[]; policies?: EntryRow["policies"] };
+export type RegistryPatch = { serviceKinds?: ServiceKind[]; orderTypes?: OrderType[]; areas?: string[]; policies?: EntryRow["policies"]; prices?: PartnerPrice[] };
+/** The "every other area" key of a price table. */
+export const OTHER_AREAS = "*";
+const AMOUNT = /^\d{1,6}(?:\.\d{1,3})?$/;
+const western = (text: string) => text.replace(/[٠-٩]/gu, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit))).replace(/[٫,]/u, ".");
+/**
+ * Pure: a written price table, «عمان 2، الزرقاء 3.5، باقي المناطق 4», as rows. Null when any part is not «area
+ * amount», so nothing half-read is saved.
+ */
+export function pricesOf(text: string): PartnerPrice[] | null {
+  const parts = text.split(/[،;؛\n]|,(?!\d)/u).map((part) => part.trim()).filter(Boolean);
+  if (!parts.length || parts.length > 20) return null;
+  const rows: PartnerPrice[] = [];
+  for (const part of parts) {
+    const found = /^(.{2,40}?)\s*[:：-]?\s*([\d٠-٩]{1,6}(?:[.,٫][\d٠-٩]{1,3})?)\s*(?:دينار|د\.?ا|jod|JOD|دنانير)?$/u.exec(part);
+    if (!found) return null;
+    const area = found[1]!.trim();
+    const amount = western(found[2]!);
+    if (!AMOUNT.test(amount) || Number(amount) <= 0) return null;
+    rows.push({ area: /^(?:باقي|بقية|كل|أي|اي|غير\s+ذلك|الباقي)(?:\s+(?:ال)?مناطق)?$|^(?:ال)?مناطق\s+(?:ال)?أخرى$|^(?:ال)?مناطق\s+(?:ال)?اخرى$/u.test(area) ? OTHER_AREAS : area, amount });
+  }
+  return [...new Map(rows.map((row) => [row.area, row])).values()];
+}
 const clean = (text: unknown, max: number) => (typeof text === "string" ? text.replace(/[\u0000-\u001f\u007f]/gu, " ").replace(/\s+/gu, " ").trim().slice(0, max) : undefined);
 
 /**
@@ -406,7 +428,7 @@ export async function updateRegistryFacts(actorId: string, subject: Subject, pat
       ...(kinds ? { serviceKinds: [...new Set([...kinds, ...(keepRide ? ["RIDE"] : [])])].slice(0, 10) } : {}),
       ...(patch.orderTypes ? { orderTypes: [...new Set(known(ORDER_TYPES, patch.orderTypes))].slice(0, 12) } : {}),
       ...(patch.areas ? { areas: [...new Set(patch.areas.map((area) => clean(area, 40)!).filter((area) => area && area.length >= 2))].slice(0, 20) } : {}),
-      ...(policies ? { policies: { ...(entry.policies ?? {}), ...policies } } : {}),
+      ...(policies || patch.prices ? { policies: { ...(entry.policies ?? {}), ...(policies ?? {}), ...(patch.prices ? { prices: patch.prices.slice(0, 20) } : {}) } } : {}),
     };
     if (!Object.keys(set).length) throw connectError(400, "NOTHING_TO_CHANGE", "لا شيء لتغييره");
     await tx.update(partnerRegistryEntries).set({ ...set, revision: entry.revision + 1, updatedAt: new Date() }).where(eq(partnerRegistryEntries.id, entry.id));
