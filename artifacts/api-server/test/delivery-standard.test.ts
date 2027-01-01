@@ -587,6 +587,67 @@ await test("DS-14 the merchant's deliveries at once: grouped by the buyer's area
   }
 });
 
+await test("DS-15 another driver after a breakdown with the goods' custody on record, and a pickup order waits for the seller's «جاهز»", async () => {
+  Object.assign(process.env, { DINAR_DELIVERY_PROBLEMS: "true", DINAR_MERCHANT_HANDOFF: "true" });
+  try {
+    const id = await live("DELIVERY");
+    assert.equal((await post(`/direct-orders/${id}/carrier`, { option: `d:${second}` }, seller!)).status, 201);
+    const job = (await get("/delivery-jobs", other!)).data.jobs.filter((row: any) => row.status === "REQUESTED").at(-1);
+    assert.equal(job.canBreakdown, true);
+    assert.equal((await post(`/delivery-jobs/${job.id}`, { action: "ACCEPT" }, other!)).status, 200);
+    assert.equal((await post(`/delivery-jobs/${job.id}`, { action: "ON_THE_WAY" }, other!)).status, 200);
+    assert.equal((await post(`/delivery-jobs/${job.id}`, { action: "PROBLEM", problem: "VEHICLE_BREAKDOWN" }, other!)).status, 200);
+    assert.equal((await get(`/direct-orders/${id}`, seller!)).data.carrier.current.problem.kind, "VEHICLE_BREAKDOWN");
+    const freed = await post(`/direct-orders/${id}/carrier/problem`, { decision: "REASSIGN" }, seller!);
+    assert.deepEqual([freed.status, freed.data.carrier.current, freed.data.carrier.canRequest], [200, null, true], freed.raw);
+    assert.deepEqual([(await logOf(id)).at(-1)!.status, (await logOf(id)).at(-1)!.reason], ["FAILED", "CARRIER_UNABLE"]);
+    assert.equal((await post(`/direct-orders/${id}/carrier`, { option: `d:${first}` }, seller!)).status, 201);
+    const next = (await get("/delivery-jobs", driver!)).data.jobs.filter((row: any) => row.status === "REQUESTED").at(-1);
+    assert.equal(next.pickup.details, null, "where to collect shows only after accepting");
+    assert.equal((await post(`/delivery-jobs/${next.id}`, { action: "ACCEPT" }, driver!)).status, 200);
+    const taken = (await get("/delivery-jobs", driver!)).data.jobs.find((row: any) => row.id === next.id);
+    assert.match(String(taken.pickup.details), /استلمه من .*تعطلت مركبته/u, "collect from the first driver, not the seller");
+    assert.match(String((await get(`/direct-orders/${id}`, buyer!)).data.carrier.current.custody), /^يستلم /u);
+    assert.equal((await post(`/delivery-jobs/${next.id}`, { action: "ON_THE_WAY" }, driver!)).status, 200);
+    assert.match(String((await get(`/direct-orders/${id}`, seller!)).data.carrier.current.custody), /^استلم /u);
+    const rows = await db.select().from(orderDeliveries).where(eq(orderDeliveries.orderId, id));
+    assert.match(String(rows.find((row) => row.id === job.id)!.receipt.jassimCustody), /^HANDED\|/u, "the first driver's row records the hand-over");
+    Object.assign(process.env, { DINAR_DELIVERY_CHAT: "true", DINAR_CHAT_FULL_CONTROL: "true" });
+    const conversation = async (who: { cookie: string }) => { const made = (await request("/ai/conversations", "POST", {}, who.cookie)).data; return (made.id ?? made.conversation?.id) as string; };
+    const say = async (who: { cookie: string }, conv: string, message: string) => {
+      const response = await fetch(`${base}/ai/conversations/${conv}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie: who.cookie }, body: JSON.stringify({ message, clientMessageId: randomUUID() }) });
+      const raw = await response.text();
+      const done = raw.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => { try { return JSON.parse(line.slice(5)); } catch { return {}; } }).find((event: any) => event.type === "complete");
+      assert.ok(done, `${message}: ${raw.slice(0, 300)}`);
+      return ((done.assistantMessage?.blocks ?? []).map((block: any) => block.payload?.control).find(Boolean) ?? {}) as { title?: string; lines?: string[] };
+    };
+    const spoken = await live("DELIVERY");
+    assert.equal((await post(`/direct-orders/${spoken}/carrier`, { option: `d:${second}` }, seller!)).status, 201);
+    const ride = (await get("/delivery-jobs", other!)).data.jobs.filter((row: any) => row.status === "REQUESTED").at(-1);
+    assert.equal((await post(`/delivery-jobs/${ride.id}`, { action: "ACCEPT" }, other!)).status, 200);
+    const driverChat = await conversation(other!);
+    const card = await say(other!, driverChat, `تعطلت سيارتي #${spoken.slice(0, 8)}`);
+    assert.match(JSON.stringify(card), /تعطلت مركبتك/u, JSON.stringify(card));
+    await say(other!, driverChat, "نعم");
+    assert.equal((await get(`/direct-orders/${spoken}`, seller!)).data.carrier.current.problem.kind, "VEHICLE_BREAKDOWN");
+    const sellerChat = await conversation(seller!);
+    const ask = await say(seller!, sellerChat, `ابعتلي سائق بديل #${spoken.slice(0, 8)}`);
+    assert.match(JSON.stringify(ask), /سائق بديل|موصّلًا بديلًا/u, JSON.stringify(ask));
+    await say(seller!, sellerChat, "نعم");
+    assert.deepEqual([(await get(`/direct-orders/${spoken}`, seller!)).data.carrier.current, (await logOf(spoken)).at(-1)!.reason], [null, "CARRIER_UNABLE"], "said by typing or voice, same as the card");
+    const pickup = await live("PICKUP");
+    const waiting = (await get(`/direct-orders/${pickup}`, buyer!)).data.carrier;
+    assert.deepEqual([waiting.canRequest, typeof waiting.waitingReady], [false, "string"], "asked only once the seller said it is ready");
+    await orderAnnouncementsSettled();
+    const before = getRecentNotifyLogsForTests().length;
+    assert.equal((await post(`/direct-orders/${pickup}/steps`, { step: "READY" }, seller!)).status, 200);
+    assert.deepEqual((await told(before)).filter(([event]) => event === "delivery.ready"), [["delivery.ready", buyer!.id]], "the buyer hears it is ready");
+    assert.equal((await get(`/direct-orders/${pickup}`, buyer!)).data.carrier.canRequest, true);
+  } finally {
+    Object.assign(process.env, { DINAR_DELIVERY_PROBLEMS: "false", DINAR_MERCHANT_HANDOFF: "false", DINAR_DELIVERY_CHAT: "false", DINAR_CHAT_FULL_CONTROL: "false" });
+  }
+});
+
 setOrderDeliveryNetworkForTests(undefined);
 server.close();
 await pool.end();

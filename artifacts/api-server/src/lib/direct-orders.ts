@@ -24,7 +24,7 @@ import { listingOptionsOf, offeredGroups } from "./product-options";
 import { directPurchaseAllowed, priceRepresentationOf } from "@workspace/api-zod/listing-pricing";
 import { savedPlace } from "./my-place";
 import { acceptedAgreementsByListing } from "./negotiations";
-import { carrierView } from "./order-delivery";
+import { carrierView, orderReadyForCarrier } from "./order-delivery";
 import { autoAcceptOn, savedOrderDetails } from "./order-preferences";
 import { recordSalesEvent, salesAgentAcceptsOrders } from "./sales-agent";
 import type { marketFor } from "./markets";
@@ -216,6 +216,7 @@ export async function directOrderStep(input: { actorId: string; orderId: string;
   await partyOrder(input.actorId, input.orderId, input.market);
   if (input.step === "READY" || input.step === "OUT") {
     await db.transaction((tx) => transitionDelivery({ actorId: input.actorId, orderId: input.orderId, to: input.step === "READY" ? "READY_FOR_PICKUP" : "OUT_FOR_DELIVERY", market: input.market }, tx));
+    if (input.step === "READY") await orderReadyForCarrier(input.orderId);
     return;
   }
   const type = input.step === "PAID" ? "REPORT_PAID" : input.step === "RECEIVED" ? "CONFIRM_RECEIPT" : "REPORT_NOT_RECEIVED";

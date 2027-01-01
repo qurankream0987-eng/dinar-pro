@@ -56,6 +56,7 @@ export type NotifyEventKey =
   | "delivery.fare_offered"
   | "delivery.problem"
   | "delivery.at_pickup"
+  | "delivery.ready"
   | "delivery.fare_accepted"
   | "delivery.picked_up"
   | "delivery.delayed"
@@ -447,6 +448,17 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     entityField: "orderId",
     title: () => "السائق وصل ليستلم الطلب",
     body: () => "جهّز الطلب وسلّمه له",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "delivery.ready": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "طلبك جاهز",
+    body: () => "جهّزه البائع. اطلب من ينقله بضغطة",
     link: (d) => orderSurfaceLink(d.orderId),
   },
   "delivery.problem": {

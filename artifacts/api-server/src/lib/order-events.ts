@@ -89,7 +89,7 @@ export function announceCarrierAnswer(orderId: string, requesterId: string, answ
 }
 
 /** The driver's price, to the party who asked; and that party's yes, back to the driver. */
-export function announceFare(orderId: string, recipientId: string, event: "delivery.fare_offered" | "delivery.fare_accepted" | "delivery.problem" | "delivery.at_pickup" | "delivery.arriving", deps?: NotifyDeps): void {
+export function announceFare(orderId: string, recipientId: string, event: "delivery.fare_offered" | "delivery.fare_accepted" | "delivery.problem" | "delivery.at_pickup" | "delivery.arriving" | "delivery.ready", deps?: NotifyDeps): void {
   if (!orderNotificationsOn(deps?.env)) return;
   background(() => notifyCarrierEvent(event, recipientId, orderId, deps));
 }

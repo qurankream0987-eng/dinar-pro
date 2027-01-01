@@ -662,7 +662,7 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
       else if (step === "FARE_YES" || step === "FARE_NO") await answerFare({ ...input, accept: step === "FARE_YES", ...(step === "FARE_YES" ? { fare: Number(values.fare) } : {}) });
       else if (step === "OWN_START" || step === "OWN_WAY") await deliverOwn({ ...input, step: step === "OWN_START" ? "START" : "ON_THE_WAY" });
       else if (step === "CANCEL") await cancelCarrier(input);
-      else if (step === "PROBLEM_RETRY" || step === "PROBLEM_RETURN") await answerProblem({ ...input, decision: step === "PROBLEM_RETRY" ? "RETRY" : "RETURN" });
+      else if (step === "PROBLEM_RETRY" || step === "PROBLEM_RETURN" || step === "PROBLEM_REASSIGN") await answerProblem({ ...input, decision: step === "PROBLEM_RETRY" ? "RETRY" : step === "PROBLEM_RETURN" ? "RETURN" : "REASSIGN" });
       else {
         const row = await latestDeliveryOf(orderId);
         if (!row || row.driverId !== actorId) throw fail(409, "تغيّرت حالة التوصيل");
