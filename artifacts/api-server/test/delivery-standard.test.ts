@@ -472,6 +472,46 @@ await test("DS-11 the driver at the door: both parties hear it at once, the sell
   assert.equal((await post(`/direct-orders/${off}/carrier/problem`, { decision: "RETRY" }, seller!)).status, 404, "off: no problem step");
 });
 
+await test("DS-12 the driver's finer steps: a refusal with its reason, arrived to collect, a photo when collecting, arrived at the buyer", async () => {
+  const { photoRequired } = await import("../src/lib/order-delivery");
+  const { deliveryIntentOf } = await import("../src/ai/delivery-control-turn");
+  const { normalizeControlText } = await import("../src/ai/product-control-turn");
+  assert.deepEqual([photoRequired({ data: { listingTitle: "هاتف مستعمل نظيف" } }), photoRequired({ data: { listingTitle: "كرتونة تفاح" } })], [true, false]);
+  assert.deepEqual([deliveryIntentOf(normalizeControlText("اعتذر عن التوصيل المكان بعيد"))?.reason, deliveryIntentOf(normalizeControlText("وصلت للاستلام"))?.kind, deliveryIntentOf(normalizeControlText("أنا عند الباب"))?.kind], ["FAR", "AT_PICKUP", "AT_DROPOFF"]);
+  process.env.DINAR_DRIVER_STEPS = "true";
+  try {
+    const id = await live("DELIVERY");
+    assert.equal((await post(`/direct-orders/${id}/carrier`, { option: `d:${second}` }, seller!)).status, 201);
+    const refused = (await get("/delivery-jobs", other!)).data.jobs.filter((row: any) => row.status === "REQUESTED").at(-1);
+    assert.equal((await post(`/delivery-jobs/${refused.id}`, { action: "DECLINE", reason: "FAR" }, other!)).status, 200);
+    assert.equal((await get(`/direct-orders/${id}`, seller!)).data.carrier.missed.reason, "المكان بعيد عنه", "the reason reaches whoever asked");
+    assert.equal((await carriers(id, seller!)).some((row) => row.id === `d:${second}`), false, "the same driver is not asked again for this order");
+    assert.equal((await post(`/direct-orders/${id}/carrier`, { option: `d:${first}` }, seller!)).status, 201);
+    const job = (await get("/delivery-jobs", driver!)).data.jobs.filter((row: any) => row.status === "REQUESTED").at(-1);
+    assert.equal((await post(`/delivery-jobs/${job.id}`, { action: "ACCEPT" }, driver!)).status, 200);
+    assert.equal((await post(`/delivery-jobs/${job.id}`, { action: "AT_DROPOFF" }, driver!)).status, 409, "not at the buyer before setting off");
+    await orderAnnouncementsSettled();
+    const logged = getRecentNotifyLogsForTests().length;
+    assert.equal((await post(`/delivery-jobs/${job.id}`, { action: "AT_PICKUP" }, driver!)).status, 200);
+    assert.deepEqual(await told(logged), [["delivery.at_pickup", seller!.id]], "the seller hears the driver is there");
+    assert.equal((await post(`/delivery-jobs/${job.id}`, { action: "ON_THE_WAY", photo: UPLOADED_PHOTO }, driver!)).status, 200);
+    const after = (await get("/delivery-jobs", driver!)).data.jobs.find((row: any) => row.id === job.id);
+    assert.deepEqual([Boolean(after.steps.atPickup), after.steps.photo], [true, true]);
+    const logged2 = getRecentNotifyLogsForTests().length;
+    assert.equal((await post(`/delivery-jobs/${job.id}`, { action: "AT_DROPOFF" }, driver!)).status, 200);
+    assert.deepEqual((await told(logged2)).filter(([event]) => event === "delivery.arriving"), [["delivery.arriving", buyer!.id]]);
+    const forBuyer = (await get(`/direct-orders/${id}`, buyer!)).data.carrier.current;
+    assert.deepEqual([Boolean(forBuyer.steps.atPickup), Boolean(forBuyer.steps.atDropoff), forBuyer.steps.photo], [true, true, true], "both parties see the same marks");
+  } finally {
+    process.env.DINAR_DRIVER_STEPS = "false";
+  }
+  const off = await live("DELIVERY");
+  assert.equal((await post(`/direct-orders/${off}/carrier`, { option: `d:${second}` }, seller!)).status, 201);
+  const plain = (await get("/delivery-jobs", other!)).data.jobs.filter((row: any) => row.status === "REQUESTED").at(-1);
+  assert.equal((await post(`/delivery-jobs/${plain.id}`, { action: "AT_PICKUP" }, other!)).status, 404, "off: no arrival steps");
+  assert.equal("steps" in plain, false);
+});
+
 setOrderDeliveryNetworkForTests(undefined);
 server.close();
 await pool.end();

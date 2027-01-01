@@ -10,7 +10,7 @@ import { logger } from "../lib/logger";
 import { forgetOrderDetails, saveOrderDetails, setAutoAccept } from "../lib/order-preferences";
 import { marketFor } from "../lib/markets";
 import { DIRECT_STEPS, afterAcceptance, afterStandingAcceptance, arrangeDelivery, assertDirectOrders, buyerPhoneOf, cliqAliasOf, directKey, directOrderCard, directOrderForm, directOrderStep, needsAddress, orderOfCard, orderableListing, ordersAwaitingSeller, sellerCliq, shareCliq, standingAcceptance } from "../lib/direct-orders";
-import { DRIVER_ACTIONS, PROBLEM_KINDS, answerFare, answerJob, answerProblem, cancelCarrier, deliverOwn, carrierOptions, carrierQuote, driverJobs, requestCarrier } from "../lib/order-delivery";
+import { DECLINE_REASONS, DRIVER_ACTIONS, PROBLEM_KINDS, answerFare, answerJob, answerProblem, cancelCarrier, deliverOwn, carrierOptions, carrierQuote, driverJobs, requestCarrier } from "../lib/order-delivery";
 import { placeDirectOrder, runOrderAction } from "./marketplace";
 
 const router = Router();
@@ -203,7 +203,7 @@ router.get("/delivery-jobs", open, requireAuth, async (req, res) => {
 });
 
 router.post("/delivery-jobs/:id", open, requireAuth, async (req, res) => {
-  const body = z.object({ action: z.enum(DRIVER_ACTIONS), code: z.string().regex(/^\d{4}$/).optional(), fare: z.string().trim().min(1).max(20).optional(), problem: z.enum(PROBLEM_KINDS).optional() }).strict().parse(req.body);
+  const body = z.object({ action: z.enum(DRIVER_ACTIONS), code: z.string().regex(/^\d{4}$/).optional(), fare: z.string().trim().min(1).max(20).optional(), problem: z.enum(PROBLEM_KINDS).optional(), reason: z.enum(DECLINE_REASONS).optional(), photo: z.string().min(10).max(300).optional() }).strict().parse(req.body);
   const market = await marketFor(req);
   await answerJob({ actorId: req.actor!.id, id: String(req.params.id).slice(0, 80), market, ...body });
   res.json(await driverJobs(req.actor!.id, market.id));

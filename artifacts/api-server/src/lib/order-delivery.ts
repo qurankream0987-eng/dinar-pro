@@ -14,7 +14,8 @@ import { areaIn } from "../ai/places";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, lt, notInArray, or, sql } from "drizzle-orm";
 import { aiResultSets, connectTools, conversations, db, dealPaymentAgreements, driverProfiles, markets, offers, orderDeliveries, orders, partnerRegistryEntries, transactionLocations, users, type DeliveryPlace, type PartnerPrice } from "@workspace/db";
-import { OTHER_AREAS, partnerRegistryEnabled } from "../connect/partner-registry";
+import { OTHER_AREAS, orderTypesOf, partnerRegistryEnabled } from "../connect/partner-registry";
+import { validateListingPhotoPathsForOwner } from "./listing-photos";
 import { callConnectTool, confirmToolCall } from "../connect/api-connector";
 import { SLOT_LABELS, slotOf, type ConnectCapabilityProfile } from "../connect/capability-profile";
 import { openConnectProfiles } from "../connect/intent-router";
@@ -604,9 +605,9 @@ export async function carrierView(input: { actorId: string; order: Order; market
     place: named && !(saved?.details && saved.area === named.area && saved.city === named.city) ? { ...named, details: "" }
       : saved?.city && saved.area && saved.details ? { city: saved.city, area: saved.area, details: saved.details } : null,
     /** Why the last one did not work out, so the person knows to choose again. */
-    missed: !current && row && ["DECLINED", "EXPIRED"].includes(row.status) && trip ? { name: row.carrierName, status: row.status, ...(row.status === "DECLINED" && row.fareState === "PROPOSED" && row.requestedBy === input.actorId ? { fareDeclined: true } : {}) } : null,
+    missed: !current && row && ["DECLINED", "EXPIRED"].includes(row.status) && trip ? { name: row.carrierName, status: row.status, ...(driverStepsOn() && declineReasonOf(row) ? { reason: DECLINE_LABELS[declineReasonOf(row)!] } : {}), ...(row.status === "DECLINED" && row.fareState === "PROPOSED" && row.requestedBy === input.actorId ? { fareDeclined: true } : {}) } : null,
     current: current
-      ? { name: current.carrierName, kind: current.kind, status: current.status, fee: current.feeNote, payer: current.payer, tracking: trackingOf(current.receipt), phone, canCancel, tellsCompany, ...fareOf(current, input.order, input.actorId), ...(current.kind === "OWN" ? { own: true, canSetOff: current.status === "ACCEPTED" && current.driverId === input.actorId } : {}), ...problemFor(current, input.order, input.actorId), ...(deliveryCardOn() ? { standard: await standardView(current), payment: paymentOf(input.order, (await agreementsOf([input.order.id])).get(input.order.id)) } : {}) }
+      ? { name: current.carrierName, kind: current.kind, status: current.status, fee: current.feeNote, payer: current.payer, tracking: trackingOf(current.receipt), phone, canCancel, tellsCompany, ...fareOf(current, input.order, input.actorId), ...(current.kind === "OWN" ? { own: true, canSetOff: current.status === "ACCEPTED" && current.driverId === input.actorId } : {}), ...problemFor(current, input.order, input.actorId), ...(driverStepsOn() && current.kind === "DRIVER" ? { steps: stepsOf(current) } : {}), ...(deliveryCardOn() ? { standard: await standardView(current), payment: paymentOf(input.order, (await agreementsOf([input.order.id])).get(input.order.id)) } : {}) }
       : null,
     /** The seller may carry it themselves: no carrier is asked, and the buyer's code ends it as always. */
     ...(deliveryCardOn() && trip?.role === "SELLER" ? { selfDelivery: ownDeliveryOn() ? "أو وصّله بنفسك أو بموصّلي متجرك، ويتابع المشتري الخطوات نفسها حتى يعطيك رمز الاستلام." : "أو وصّله بنفسك أو بموصّلي متجرك: لا تطلب موصّلًا، وعند التسليم أدخل رمز المشتري." } : {}),
@@ -656,6 +657,7 @@ function jobView(row: Row, order: Order, agreementStatus?: string | null) {
     ...(deliveryCardOn() ? { payment: paymentOf(order, agreementStatus) } : {}),
     ...(deliveryFareOn() && row.kind === "DRIVER" ? { fare: fareView(row, order) } : {}),
     ...(deliveryProblemsOn() && row.kind === "DRIVER" ? { problem: problemOf(row) } : {}),
+    ...(driverStepsOn() && row.kind === "DRIVER" ? { steps: stepsOf(row), photoRequired: photoRequired(order) } : {}),
     answerBy: row.status === "REQUESTED" ? new Date(row.createdAt.getTime() + ANSWER_MS).toISOString() : null,
   };
 }
@@ -676,8 +678,8 @@ export async function driverJobs(driverId: string, marketId: string) {
   return { jobs: rows.map(({ row, order }) => ({ ...jobView(row, order, agreements.get(order.id)), ...(deliveryProblemsOn() && row.status === "REQUESTED" && carrying ? { carrying } : {}) })) };
 }
 
-export const DRIVER_ACTIONS = ["ACCEPT", "DECLINE", "ON_THE_WAY", "DELIVERED", "QUOTE", "PROBLEM"] as const;
-export async function answerJob(input: { actorId: string; id: string; market: Market; action: (typeof DRIVER_ACTIONS)[number]; code?: string; fare?: string; problem?: ProblemKind }) {
+export const DRIVER_ACTIONS = ["ACCEPT", "DECLINE", "ON_THE_WAY", "DELIVERED", "QUOTE", "PROBLEM", "AT_PICKUP", "AT_DROPOFF"] as const;
+export async function answerJob(input: { actorId: string; id: string; market: Market; action: (typeof DRIVER_ACTIONS)[number]; code?: string; fare?: string; problem?: ProblemKind; reason?: DeclineReason; photo?: string }) {
   const [row] = await db.select().from(orderDeliveries).where(and(eq(orderDeliveries.id, input.id), eq(orderDeliveries.driverId, input.actorId), eq(orderDeliveries.marketId, input.market.id)));
   if (!row) throw fail(404, "طلب التوصيل غير موجود", "DELIVERY_NOT_FOUND");
   if (input.action === "DELIVERED") return handOver(row, input.actorId, input.code ?? "");
@@ -689,6 +691,11 @@ export async function answerJob(input: { actorId: string; id: string; market: Ma
   }
   if (input.action === "QUOTE") return quoteFare(row, input.fare ?? "");
   if (input.action === "PROBLEM") return reportProblem(row, input.problem ?? "BUYER_UNAVAILABLE");
+  if (input.action === "AT_PICKUP" || input.action === "AT_DROPOFF") return arrived(row, input.action);
+  if (driverStepsOn() && row.kind === "DRIVER") {
+    if (input.action === "DECLINE" && input.reason) await markReceipt(row, { [DECLINE_KEY]: input.reason });
+    if (input.action === "ON_THE_WAY") await pickupProof(row, input.actorId, input.photo);
+  }
   // With a price per order the asker's yes to the fare is what accepts the delivery.
   if (input.action === "ACCEPT" && deliveryFareOn() && !row.feeNote) throw fail(409, "اكتب أجرتك لهذا الطلب، ويبدأ التوصيل حين يقبلها من طلبه.", "FARE_FIRST");
   await move(row, input.action === "ACCEPT" ? "ACCEPTED" : input.action === "DECLINE" ? "DECLINED" : "ON_THE_WAY", input.actorId);
@@ -891,6 +898,52 @@ export async function driverDayOf(driverId: string, market: Market) {
   const scale = rows[0]?.order.minorUnitScale ?? 3;
   const total = priced.reduce((sum, { row }) => sum + row.fareMinor!, 0);
   return { delivered: rows.length, priced: priced.length, total: priced.length ? `${(total / 10 ** scale).toFixed(scale)} ${rows[0]!.order.currencyCode}` : null, open: (await driverJobs(driverId, market.id)).jobs.length };
+}
+
+// ─── The driver's finer steps (item 7, DINAR_DRIVER_STEPS) ───────────────────────────────────────────────────────
+
+/**
+ * Arrived to collect, arrived at the buyer, a photo when collecting goods that need one, and a reason with a
+ * refusal. Each is a mark on the driver's own row with its time, said by the driver; no arrival time is predicted.
+ */
+export const driverStepsOn = (env: NodeJS.ProcessEnv = process.env) => deliveryStandardOn(env) && env.DINAR_DRIVER_STEPS?.trim().toLowerCase() === "true";
+export const DECLINE_REASONS = ["BUSY", "FAR", "PRICE", "VEHICLE", "OTHER"] as const;
+export type DeclineReason = (typeof DECLINE_REASONS)[number];
+const DECLINE_LABELS: Record<DeclineReason, string> = { BUSY: "مشغول الآن", FAR: "المكان بعيد عنه", PRICE: "الأجرة لا تناسبه", VEHICLE: "مركبته لا تناسب الطلب", OTHER: "لسبب آخر" };
+const DECLINE_KEY = "jassimDeclineReason";
+const AT_PICKUP_KEY = "jassimAtPickup";
+const AT_DROPOFF_KEY = "jassimAtDropoff";
+const PHOTO_KEY = "jassimPickupPhoto";
+/** Goods whose state is worth a picture when the driver takes them: phones and electronics, furniture, appliances. */
+const PHOTO_GOODS = /هاتف|هواتف|جوال|موبايل|تلفون|ايفون|iphone|galaxy|سامسونج|لابتوب|laptop|حاسوب|كمبيوتر|تابلت|ايباد|ipad|شاشه|تلفزيون|كاميرا|بلايستيشن|اثاث|عفش|كنب|طاول|خزان|سرير|غساله|ثلاجه|فرن|مكيف|ميكرويف|الكترون/iu;
+const foldTitle = (text: string) => text.replace(/[أإآ]/gu, "ا").replace(/ة/gu, "ه").replace(/ى/gu, "ي").replace(/[\u064B-\u0652\u0640]/gu, "");
+export const photoRequired = (order: Pick<Order, "data">) => PHOTO_GOODS.test(foldTitle(titleOf(order.data))) || orderTypesOf(titleOf(order.data)).some((type) => ["ELECTRONICS", "USED_PHONE", "FURNITURE", "APPLIANCES"].includes(type));
+const declineReasonOf = (row: Pick<Row, "receipt">) => ((DECLINE_REASONS as readonly string[]).includes(String(row.receipt?.[DECLINE_KEY] ?? "")) ? (row.receipt![DECLINE_KEY] as DeclineReason) : null);
+export function stepsOf(row: Pick<Row, "receipt">) {
+  const at = (key: string) => (typeof row.receipt?.[key] === "string" ? String(row.receipt[key]) : null);
+  return { atPickup: at(AT_PICKUP_KEY), atDropoff: at(AT_DROPOFF_KEY), photo: Boolean(row.receipt?.[PHOTO_KEY]) };
+}
+async function markReceipt(row: Row, marks: Record<string, string>) {
+  await db.update(orderDeliveries).set({ receipt: sql`${orderDeliveries.receipt} || ${JSON.stringify(marks)}::jsonb`, updatedAt: new Date() }).where(eq(orderDeliveries.id, row.id));
+}
+async function arrived(row: Row, step: "AT_PICKUP" | "AT_DROPOFF") {
+  if (!driverStepsOn() || row.kind !== "DRIVER") throw fail(404, "غير متاح.", "STEPS_OFF");
+  if (row.status !== (step === "AT_PICKUP" ? "ACCEPTED" : "ON_THE_WAY")) throw fail(409, step === "AT_PICKUP" ? "سجّل وصولك للاستلام بعد قبول التوصيل وقبل الانطلاق." : "سجّل وصولك للمشتري بعد انطلاقك بالطلب.", "DELIVERY_CHANGED");
+  const key = step === "AT_PICKUP" ? AT_PICKUP_KEY : AT_DROPOFF_KEY;
+  if (row.receipt?.[key]) return;
+  await markReceipt(row, { [key]: new Date().toISOString() });
+  const [order] = await db.select({ buyerId: orders.buyerId, sellerId: orders.sellerId }).from(orders).where(eq(orders.id, row.orderId));
+  announceFare(row.orderId, step === "AT_PICKUP" ? order!.sellerId : order!.buyerId, step === "AT_PICKUP" ? "delivery.at_pickup" : "delivery.arriving");
+}
+/** A photo of what was taken, required for the kinds of goods above; it must be one the driver uploaded. */
+async function pickupProof(row: Row, driverId: string, photo: string | undefined) {
+  const [order] = await db.select().from(orders).where(eq(orders.id, row.orderId));
+  if (!photo) {
+    if (photoRequired(order!)) throw fail(409, "صوّر الطلب عند استلامه قبل الانطلاق: هذا النوع من البضاعة يحتاج صورة.", "PHOTO_REQUIRED");
+    return;
+  }
+  await validateListingPhotoPathsForOwner([photo], driverId);
+  await markReceipt(row, { [PHOTO_KEY]: photo });
 }
 
 // ─── Delivery steps by typing, voice or call (DINAR_DELIVERY_CHAT, with DINAR_CHAT_FULL_CONTROL) ──────────────────

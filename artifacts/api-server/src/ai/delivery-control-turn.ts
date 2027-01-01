@@ -23,12 +23,12 @@ type Market = Awaited<ReturnType<typeof marketFor>>;
 type Turn = { tool: string; version: number; result: ToolResult };
 type Input = { conversationId: string; message: string; market: Market; actorId: string };
 
-export const DELIVERY_STEPS = ["REQUEST", "FARE_YES", "FARE_NO", "OWN_START", "OWN_WAY", "CANCEL", "PROBLEM_RETRY", "PROBLEM_RETURN", "DRIVER_ACCEPT", "DRIVER_DECLINE", "DRIVER_QUOTE", "DRIVER_WAY", "DRIVER_DONE", "DRIVER_PROBLEM"] as const;
+export const DELIVERY_STEPS = ["REQUEST", "FARE_YES", "FARE_NO", "OWN_START", "OWN_WAY", "CANCEL", "PROBLEM_RETRY", "PROBLEM_RETURN", "DRIVER_ACCEPT", "DRIVER_DECLINE", "DRIVER_QUOTE", "DRIVER_WAY", "DRIVER_DONE", "DRIVER_PROBLEM", "DRIVER_AT_PICKUP", "DRIVER_AT_DROPOFF"] as const;
 export type DeliveryStep = (typeof DELIVERY_STEPS)[number];
 
 const LABEL: Record<DeliveryStep, string> = {
   REQUEST: "طلب التوصيل", FARE_YES: "قبول أجرة السائق", FARE_NO: "رفض أجرة السائق", OWN_START: "توصيله بنفسك", OWN_WAY: "خروجك للتوصيل", CANCEL: "إلغاء التوصيل", PROBLEM_RETRY: "طلب محاولة ثانية", PROBLEM_RETURN: "إرجاع الطلب إليك",
-  DRIVER_ACCEPT: "قبول التوصيل", DRIVER_DECLINE: "الاعتذار عن التوصيل", DRIVER_QUOTE: "عرض أجرتك", DRIVER_WAY: "خروجك بالطلب", DRIVER_DONE: "تسجيل التسليم", DRIVER_PROBLEM: "إبلاغ الطرفين بالمشكلة",
+  DRIVER_ACCEPT: "قبول التوصيل", DRIVER_DECLINE: "الاعتذار عن التوصيل", DRIVER_QUOTE: "عرض أجرتك", DRIVER_WAY: "خروجك بالطلب", DRIVER_DONE: "تسجيل التسليم", DRIVER_PROBLEM: "إبلاغ الطرفين بالمشكلة", DRIVER_AT_PICKUP: "وصولك للاستلام", DRIVER_AT_DROPOFF: "وصولك للمشتري",
 };
 export const DELIVERY_STEP_EFFECT: Record<DeliveryStep, string> = {
   REQUEST: "يصل الطلب للموصّل ويرى المناطق فقط حتى يقبل. تُدفع الأجرة له مباشرة خارج جاسم.",
@@ -44,12 +44,14 @@ export const DELIVERY_STEP_EFFECT: Record<DeliveryStep, string> = {
   DRIVER_QUOTE: "تصل أجرتك لمن طلب التوصيل، ويبدأ حين يقبلها.",
   DRIVER_WAY: "يصل للطرفين أن الطلب معك في الطريق.",
   DRIVER_DONE: "يُسجَّل التسليم بالرمز الذي أعطاك إياه المشتري. الرمز الخاطئ يُحسب محاولة من خمس.",
+  DRIVER_AT_PICKUP: "يصل للبائع أنك عنده لتستلم الطلب.",
+  DRIVER_AT_DROPOFF: "يصل للمشتري أنك عند العنوان ليجهّز رمز التسليم.",
   DRIVER_PROBLEM: "يصل للمشتري والبائع فورًا، وينتظر قرار البائع. لا تسلّم الطلب لغير المشتري ولا تعده قبل قراره.",
 };
 
 // ─── Words (normalized by normalizeControlText: folded letters, ة→ه, no punctuation) ───────────────────────────
 
-type Intent = { kind: "REQUEST" | "FARE_YES" | "FARE_NO" | "OWN_START" | "WAY" | "CANCEL" | "DRIVER_ACCEPT" | "DRIVER_DECLINE" | "QUOTE" | "DONE" | "PROBLEM" | "RETRY" | "RETURN" | "EARNINGS"; ref?: string; amount?: string; code?: string; problem?: "BUYER_UNAVAILABLE" | "ADDRESS_UNREACHABLE" };
+type Intent = { kind: "REQUEST" | "FARE_YES" | "FARE_NO" | "OWN_START" | "WAY" | "CANCEL" | "DRIVER_ACCEPT" | "DRIVER_DECLINE" | "QUOTE" | "DONE" | "PROBLEM" | "RETRY" | "RETURN" | "EARNINGS" | "AT_PICKUP" | "AT_DROPOFF"; ref?: string; amount?: string; code?: string; problem?: "BUYER_UNAVAILABLE" | "ADDRESS_UNREACHABLE"; reason?: string };
 const REF = String.raw`(?:\s+(?:لل)?(?:طلب\s+)?(?:رقم\s+)?#?([0-9a-f]{8}))?`;
 const CARRIER = String.raw`(?:ال)?(?:سائق|سواق|موصل|مندوب|كابتن)`;
 const PATTERNS: [Intent["kind"], RegExp][] = [
@@ -60,7 +62,9 @@ const PATTERNS: [Intent["kind"], RegExp][] = [
   ["WAY", new RegExp(String.raw`^(?:خرجت|طلعت)(?:\s+(?:لل|بال)?(?:توصيل|طلب))?${REF}$|^(?:(?:استلمته|استلمت\s+(?:ال)?طلب)\s+)?(?:و\s*)?(?:انا\s+)?(?:في|ف|ع|علي)\s*(?:ال)?طريق${REF}$`, "u")],
   ["CANCEL", new RegExp(String.raw`^(?:الغ|الغي|الغاء|كنسل)\s+(?:ال)?توصيل${REF}$`, "u")],
   ["DRIVER_ACCEPT", new RegExp(String.raw`^(?:اقبل|قبلت|موافق\s+علي)\s+(?:ال)?توصيل(?:\s+(?:ال)?جديد)?${REF}$`, "u")],
-  ["DRIVER_DECLINE", new RegExp(String.raw`^(?:اعتذر|بعتذر|ارفض)\s+(?:عن\s+)?(?:ال)?توصيل${REF}$`, "u")],
+  ["DRIVER_DECLINE", new RegExp(String.raw`^(?:اعتذر|بعتذر|ارفض)\s+(?:عن\s+)?(?:ال)?توصيل(?:\s+(?:لان(?:ي|ه)?\s+|بسبب\s+)?(?:مشغول|بعيد|المكان\s+بعيد|الاجره\s+قليله|الاجره\s+ما\s+تناسبني|السعر\s+قليل|مركبتي\s+ما\s+تناسب|ما\s+تناسب\s+مركبتي))?${REF}$`, "u")],
+  ["AT_PICKUP", new RegExp(String.raw`^(?:انا\s+)?وصلت\s+(?:لل?استلام|عند\s+(?:ال)?بائع|لل?بائع|لل?محل|عند\s+(?:ال)?محل)${REF}$`, "u")],
+  ["AT_DROPOFF", new RegExp(String.raw`^(?:انا\s+)?(?:وصلت\s+(?:لل?مشتري|عند\s+(?:ال)?مشتري|لل?عنوان|لل?عميل)|عند\s+(?:ال)?باب)${REF}$`, "u")],
   ["RETRY", new RegExp(String.raw`^(?:خلي\s+${CARRIER}\s+)?(?:يحاول|حاول)\s+(?:مره|مرة)\s+(?:ثانيه|تانيه|اخري|ثانية)${REF}$`, "u")],
   ["RETURN", new RegExp(String.raw`^(?:رجع|ارجع|اعد|خلي\s+${CARRIER}\s+(?:يرجع|يعيد))(?:ه|ها)?(?:\s+(?:ال)?طلب)?(?:\s+(?:لي|الي|علي))?${REF}$`, "u")],
   ["EARNINGS", /^(?:دخلي|ربحي|كسبي|شو\s+دخلي|كم\s+(?:كسبت|دخلي|ربحت))(?:\s+(?:اليوم|النهارده|هاليوم))?$/u],
@@ -81,7 +85,10 @@ export function deliveryIntentOf(normalized: string, raw = normalized): Intent |
   if (done) return { kind: "DONE", code: done[1], ...(done[2] ? { ref: done[2] } : {}) };
   for (const [kind, pattern] of PATTERNS) {
     const match = pattern.exec(text);
-    if (match) return { kind, ...(match[1] ? { ref: match[1] } : {}) };
+    if (match) {
+      const reason = kind === "DRIVER_DECLINE" ? (/مشغول/u.test(text) ? "BUSY" : /بعيد/u.test(text) ? "FAR" : /اجره|سعر/u.test(text) ? "PRICE" : /مركبت/u.test(text) ? "VEHICLE" : undefined) : undefined;
+      return { kind, ...(match[1] ? { ref: match[1] } : {}), ...(reason ? { reason } : {}) };
+    }
   }
   return undefined;
 }
@@ -122,7 +129,11 @@ function fitOf(intent: Intent, target: ChatDeliveryTarget, currency: string): Fi
       if (job?.status !== "REQUESTED") return null;
       return { target, step: "DRIVER_ACCEPT", summary: `من ${job.pickup.area || job.pickup.city} إلى ${job.dropoff.area || job.dropoff.city}، الأجرة: ${job.fee ?? "تتفقان عليها"}.`, ...("fare" in job && !job.fee ? { blocked: "اكتب أجرتك لهذا الطلب أولًا، مثل «أجرتي 3»، ويبدأ حين يقبلها من طلبه." } : {}) };
     case "DRIVER_DECLINE":
-      return job?.status === "REQUESTED" ? { target, step: "DRIVER_DECLINE", summary: `من ${job.pickup.area || job.pickup.city} إلى ${job.dropoff.area || job.dropoff.city}.` } : null;
+      return job?.status === "REQUESTED" ? { target, step: "DRIVER_DECLINE", summary: `من ${job.pickup.area || job.pickup.city} إلى ${job.dropoff.area || job.dropoff.city}.`, ...(intent.reason ? { values: { reason: intent.reason } } : {}) } : null;
+    case "AT_PICKUP":
+      return job?.status === "ACCEPTED" && "steps" in job ? { target, step: "DRIVER_AT_PICKUP", summary: `عند ${job.pickup.area || job.pickup.city}.` } : null;
+    case "AT_DROPOFF":
+      return job?.status === "ON_THE_WAY" && "steps" in job ? { target, step: "DRIVER_AT_DROPOFF", summary: `عند ${job.dropoff.area || job.dropoff.city}.` } : null;
     case "QUOTE":
       return job?.status === "REQUESTED" && "fare" in job && !(job.fee && !job.fare) ? { target, step: "DRIVER_QUOTE", summary: `أجرتك لهذا الطلب: ${intent.amount} ${currency}.`, values: { amount: intent.amount! } } : null;
     case "PROBLEM":
@@ -227,6 +238,8 @@ const DONE_LINE: Record<DeliveryStep, string> = {
   DRIVER_QUOTE: "أرسلت أجرتك، ويبدأ التوصيل حين يقبلها.",
   DRIVER_WAY: "سجّلت أنك في الطريق.",
   DRIVER_DONE: "سجّلت التسليم.",
+  DRIVER_AT_PICKUP: "أبلغت البائع أنك عنده.",
+  DRIVER_AT_DROPOFF: "أبلغت المشتري أنك عند العنوان. خذ منه رمز التسليم.",
   DRIVER_PROBLEM: "أبلغت المشتري والبائع. انتظر قرار البائع، ولا تسلّم الطلب لغيره.",
   PROBLEM_RETRY: "طلبت من السائق المحاولة مرة ثانية.",
   PROBLEM_RETURN: "طلبت إرجاع الطلب إليك، وانتهى التوصيل بأنه لم يُسلَّم.",
