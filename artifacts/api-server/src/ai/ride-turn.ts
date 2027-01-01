@@ -45,16 +45,20 @@ const refused = (error: unknown, title: string) => {
 };
 const CONFIRM = [{ label: "تأكيد", message: "نعم" }, { label: "إلغاء", message: "إلغاء" }];
 
-async function review(input: Input, action: "RIDE_REQUEST" | "RIDE_STEP", target: string, values: Record<string, string>, title: string) {
+async function review(input: Input, action: "RIDE_REQUEST" | "RIDE_STEP", target: string, values: Record<string, string>, title: string, more: { lines?: string[]; options?: { label: string; message: string }[] } = {}) {
   const structuredInput = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { value, source: "DINAR_DERIVED" as const }]));
   const made = await createPendingAction({ conversationId: input.conversationId, actorId: input.actorId, market: input.market, proposal: { action, targetResource: target, structuredInput, missingFields: [], requiresConfirmation: true } });
-  return notice(title, [...made.lines, "لم يتغير شيء بعد."], "INFO", CONFIRM, { resultSetId: made.actionId, query: { kind: "ACTION_REVIEW" } });
+  return notice(title, [...made.lines, ...(more.lines ?? []), "لم يتغير شيء بعد."], "INFO", [...CONFIRM, ...(more.options ?? [])], { resultSetId: made.actionId, query: { kind: "ACTION_REVIEW" } });
 }
 
-/** Pure: the two places and seats of a trip request, as written. */
+/** «… وجيب لي أكل من المطعم»: a second task said with the trip. It is its own task, never part of the fare. */
+const ERRAND = /\s+و(?:جيب|اشتري|اطلب|ابعث|خذ|وصل)(?:\s*لي)?\s+(.{2,60})$/u;
+/** Pure: the two places and seats of a trip request, as written, and any second task said with it. */
 export function rideIntentOf(message: string) {
-  const match = REQUEST.exec(fold(message));
-  return match ? { from: match[1]!.trim(), to: match[2]!.trim(), seats: match[3] ? Number(match[3]) : 1, driver: match[4]?.trim() ?? null } : null;
+  const text = fold(message);
+  const errand = ERRAND.exec(text);
+  const match = REQUEST.exec(errand ? text.slice(0, errand.index) : text);
+  return match ? { from: match[1]!.trim(), to: match[2]!.trim(), seats: match[3] ? Number(match[3]) : 1, driver: match[4]?.trim() ?? null, errand: errand?.[1]?.trim() ?? null } : null;
 }
 
 export async function executeRideTurn(input: Input, env: NodeJS.ProcessEnv = process.env): Promise<Turn | null> {
@@ -75,7 +79,11 @@ export async function executeRideTurn(input: Input, env: NodeJS.ProcessEnv = pro
         pickup: JSON.stringify({ city: pickup.city, area: pickup.area }), dropoff: JSON.stringify({ city: dropoff.city, area: dropoff.area }),
         driver: chosen.id, seats: String(trip.seats),
         summary: [`من ${pickup.area} إلى ${dropoff.area}${trip.seats > 1 ? `، ${trip.seats} ركاب` : ""}`, `السائق: ${chosen.name}${chosen.note ? ` (${chosen.note})` : ""}`, ...(others.length ? [`متاح أيضًا: ${others.map((driver) => driver.name).join("، ")}. قل «… مع الاسم» لتختاره.`] : [])].join("\n"),
-      }, "مشوار مع سائق معتمد لنقل الركاب");
+      }, "مشوار مع سائق معتمد لنقل الركاب", trip.errand ? {
+        // Two tasks: the trip here, and the errand as its own search, so neither waits on the other.
+        lines: [`ومهمتك الثانية «${trip.errand}» منفصلة عن المشوار: أبحث لك عنها وتختار من يوصلها.`],
+        options: [{ label: `ابحث عن ${trip.errand}`.slice(0, 40), message: `ابحث عن ${trip.errand}` }],
+      } : {});
     } catch (error) { return refused(error, "لم أجهّز المشوار"); }
   }
   const mine = await myRide(input.actorId);
