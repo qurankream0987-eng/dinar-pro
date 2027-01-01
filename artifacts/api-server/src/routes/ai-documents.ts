@@ -12,6 +12,11 @@ import { aiPlanFor } from "../lib/business";
 import { catalogImportEnabled } from "../lib/catalog-import/flag";
 import { createCatalogImport } from "../lib/catalog-import/service";
 import { PDF_LIMITS } from "../lib/catalog-import/pdf-reader";
+import { randomUUID } from "node:crypto";
+import { aiUiBlocks, db } from "@workspace/db";
+import { ProductControlPayload } from "@workspace/api-zod/conversation-runtime";
+import { cvAttachEnabled, cvReplyText, readCv, saysCv, SHOW_CV_CONTACT } from "../lib/cv-reading";
+import { ensureOwnProfile, updateOwnProfile } from "../lib/employment";
 import { documentReplyText, pdfReadEnabled, pdfReadLimit, readDocument, storeDocument, wantsCatalogImport } from "../lib/pdf-read/document";
 
 const router: IRouter = Router();
@@ -63,6 +68,22 @@ router.post(
       return;
     }
     const document = await readDocument(bytes, fileName, res.locals.pdfReadLimit);
+    // cv-reading.ts: a CV the person sends fills their own job profile (private unless they show it).
+    if (cvAttachEnabled() && saysCv(note, fileName)) {
+      const reading = readCv(document.pages.map((page) => page.text).join("\n"));
+      const profile = reading.read.length ? await updateOwnProfile(req.actor!.id, market, reading.changes) : await ensureOwnProfile(req.actor!.id, market);
+      const written = await storeDocument({ conversationId, ownerId: req.actor!.id, marketId: market.id, document, reply: cvReplyText(reading, profile.visibility === "DISCOVERABLE") });
+      // One button, only when the CV holds a phone or an email: its press alone shows them on the card.
+      const reply = written.find((message) => message.role === "ASSISTANT");
+      if (reply && (reading.phone || reading.email)) {
+        const control = ProductControlPayload.parse({ view: "CONTROL_NOTICE", tone: "INFO", title: "بطاقتك الوظيفية جاهزة", lines: ["رقمك وبريدك ما بيظهروا لأحد إلا إذا ضغطت الزر."], options: [{ label: SHOW_CV_CONTACT, message: SHOW_CV_CONTACT }] });
+        const block = { type: "SURFACE" as const, version: 1 as const, payload: { resultSetId: randomUUID(), surface: "CONTROL_NOTICE", control } };
+        await db.insert(aiUiBlocks).values({ id: randomUUID(), conversationId, messageId: reply.id, blockType: "SURFACE", version: 1, ordinal: 0, payload: block.payload as Record<string, unknown> });
+        (reply as { blocks: unknown[] }).blocks = [block];
+      }
+      res.status(201).json({ mode: "CV", pageCount: document.pageCount, messages: written });
+      return;
+    }
     const written = await storeDocument({ conversationId, ownerId: req.actor!.id, marketId: market.id, document, reply: documentReplyText(document, catalogImportEnabled()) });
     res.status(201).json({ mode: "DOCUMENT", pageCount: document.pageCount, messages: written });
   },

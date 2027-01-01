@@ -239,6 +239,8 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   { tag: "0146_fixed_driver", sha256: "976396626b9d18f33b6bd7dfbb793b1fdab031fafb65b13cd717378b645b18e5" },
   // 0147 (2027-01-01, Jassim Ride inside Connect): one new table; additive.
   { tag: "0147_ride_requests", sha256: "74a4ce567fc581f0ed5357cd666eb3ef1b5ca9a74626d55590c0705fd9ef15c7" },
+  // 0148 (2027-01-01, CV contact): one nullable column with a shape check; additive.
+  { tag: "0148_candidate_contact_email", sha256: "804bc67f8df466c0d17e065ba318a6fa69392d6097492887e4cd068fde8c153a" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;
