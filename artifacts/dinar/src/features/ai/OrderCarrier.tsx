@@ -145,7 +145,7 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
       ) : options.isError ? (
         <InlineAlert tone="danger">{friendlyError(options.error)}</InlineAlert>
       ) : !all.length ? (
-        <p className="text-sm text-muted-foreground" data-testid="order-carrier-none">لا يوجد موصّل متاح في هذه المنطقة الآن.</p>
+        <p className="text-sm text-muted-foreground" data-testid="order-carrier-none">لا يوجد موصّل متاح في هذه المنطقة الآن.{carrier.selfDelivery && <> <span data-testid="order-carrier-self">{carrier.selfDelivery}</span></>}</p>
       ) : !choosing && best ? (
         <section aria-label="موصّل يقترحه جاسم" className="space-y-3 rounded-xl border border-border p-3" data-testid="order-carrier-suggested">
           <p className="text-sm leading-6">
