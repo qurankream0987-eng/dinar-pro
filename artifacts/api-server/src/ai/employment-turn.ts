@@ -9,6 +9,7 @@
  */
 import { countAr } from "../lib/arabic-count";
 import { warm, warmWordingEnabled } from "../lib/warm-wording";
+import { jobFallback, jobFallbackEnabled } from "../lib/job-fallback";
 import { cvAttachEnabled, readCv, SHOW_CV_CONTACT } from "../lib/cv-reading";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
@@ -687,13 +688,17 @@ async function renderJobResults(actorId: string, market: Market, state: JobSearc
     ...state.workplaceModes.map((mode) => WORKPLACE_LABELS[mode]),
     ...state.employmentTypes.map((type) => EMPLOYMENT_LABELS[type]),
   ];
+  // job-fallback.ts: an empty search asks for the CV, or names businesses in the same field.
+  const fallback = !rows.length && jobFallbackEnabled()
+    ? await jobFallback(market, { terms: state.terms, title: profile?.professionalTitle || undefined, hasProfile: Boolean(profile?.professionalTitle || profile?.skills?.length) })
+    : null;
   return {
     surface: "JOB_SEARCH_RESULTS",
-    prompt: warmWordingEnabled()
+    prompt: (warmWordingEnabled()
       ? rows.length ? warm.jobsFound(rows.length) : warm.jobsEmpty
       : rows.length
         ? `وجدت ${countAr(rows.length, { one: "وظيفة واحدة", two: "وظيفتين", few: "وظائف", many: "وظيفة" })} في جاسم حسب طلبك.`
-        : "لم أجد وظائف منشورة في جاسم تطابق طلبك حاليًا. جرّب إزالة أحد الشروط.",
+        : "لم أجد وظائف منشورة في جاسم تطابق طلبك حاليًا. جرّب إزالة أحد الشروط.") + (fallback?.line ?? ""),
     query: { kind: "EMPLOYMENT", ownerId: actorId, view: "JOB_SEARCH", jobSearch: state, ...(parentResultSetId ? { parentResultSetId } : {}) },
     resourceIds: rows.map((row) => row.id),
     employment: { jobs: jobsView, filters },
