@@ -30,7 +30,7 @@ import { METHOD_LABELS, deliveryOptions, selectDeliveryMethod, type DeliveryMeth
 import { checkoutForActor, orderClosingStepForActor, runOrderAction } from "../routes/marketplace";
 import { STEP_EFFECT, STEP_RULES, type OrderStep } from "./order-control-turn";
 import { afterAcceptance } from "../lib/direct-orders";
-import { answerFare, answerJob, answerProblem, cancelCarrier, deliverOwn, latestDeliveryOf, requestCarrier, type DeclineReason, type ProblemKind } from "../lib/order-delivery";
+import { answerFare, answerJob, answerProblem, cancelCarrier, deliverOwn, latestDeliveryOf, requestCarrier, runDispatch, type DeclineReason, type ProblemKind } from "../lib/order-delivery";
 import { DELIVERY_STEPS, DELIVERY_STEP_EFFECT, type DeliveryStep } from "./delivery-control-turn";
 import { setOrderContactConsent } from "../lib/order-contact-consent";
 import { confirmCourierFare, proposeCourierFare } from "../lib/courier-economics";
@@ -510,6 +510,14 @@ async function readDeliveryForStep(actorId: string, key: string, tx: any = db): 
     inquiryTitle: String(order.data?.listingTitle ?? ""),
   };
 }
+const DISPATCH_KEY = /^dispatch:([0-9a-f-]{36}):([A-Z]{2})$/;
+async function readDispatch(actorId: string, key: string, tx: any = db): Promise<ServerSnapshot | undefined> {
+  const match = DISPATCH_KEY.exec(key);
+  if (!match || match[1] !== actorId) return undefined;
+  const [actor] = await tx.select({ status: users.status }).from(users).where(eq(users.id, actorId));
+  if (!actor) return undefined;
+  return { actorStatus: actor.status, actorMarketId: match[2]!, resourceMarketId: match[2]!, resourceStatus: "OPEN", ownerId: actorId, unitPriceMinor: null, available: null, version: "PLAN" };
+}
 const DRIVER_STEP_ACTION = { DRIVER_ACCEPT: "ACCEPT", DRIVER_DECLINE: "DECLINE", DRIVER_QUOTE: "QUOTE", DRIVER_WAY: "ON_THE_WAY", DRIVER_DONE: "DELIVERED", DRIVER_PROBLEM: "PROBLEM", DRIVER_AT_PICKUP: "AT_PICKUP", DRIVER_AT_DROPOFF: "AT_DROPOFF" } as const;
 
 /** Only these names can ever be reviewed or executed; each delegates to an existing authority. */
@@ -661,6 +669,25 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
         await answerJob({ actorId, id: row.id, market, action: DRIVER_STEP_ACTION[step], ...(step === "DRIVER_QUOTE" ? { fare: String(values.amount) } : {}), ...(step === "DRIVER_DONE" ? { code: String(values.code) } : {}), ...(step === "DRIVER_PROBLEM" ? { problem: String(values.problem) as ProblemKind } : {}), ...(step === "DRIVER_DECLINE" && values.reason ? { reason: String(values.reason) as DeclineReason } : {}) });
       }
       return { orderId, step };
+    },
+  },
+  /** The merchant's deliveries at once (DINAR_MERCHANT_DISPATCH): each planned order becomes a request, after «نعم». */
+  DELIVERY_DISPATCH: {
+    required: ["targetResource", "plan", "summary"],
+    requiresConfirmation: true,
+    read: readDispatch,
+    allowed: (_snapshot, _actorId, input) => {
+      try {
+        const plan = JSON.parse(String(input.plan));
+        return Array.isArray(plan) && plan.length && plan.length <= 30 ? undefined : "لا توجد طلبات لتوزيعها";
+      } catch {
+        return "خطة غير صالحة";
+      }
+    },
+    reviewLines: (_snapshot, input) => [...String(input.summary).split("\n").slice(0, 5), "يصل كل طلب لموصّله ليقبله أو يعتذر، كما من بطاقة الطلب. تُدفع الأجرة لكل موصّل مباشرة."],
+    execute: async ({ actorId, market, values }) => {
+      const plan = (JSON.parse(String(values.plan)) as { orderId: string; option: string }[]).filter((entry) => typeof entry?.orderId === "string" && /^[cd]:[A-Za-z0-9-]{8,80}$/u.test(String(entry.option)));
+      return runDispatch(actorId, market, plan);
     },
   },
   /** NEXT G2: one buyer–seller message, sent verbatim only after its author confirms it. */

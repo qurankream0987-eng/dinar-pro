@@ -15,7 +15,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { ProductControlPayload } from "@workspace/api-zod/conversation-runtime";
 import { aiResultSets, db } from "@workspace/db";
 import type { marketFor } from "../lib/markets";
-import { carrierOptions, chatDeliveryTargets, deliveryChatOn, deliveryProblemsOn, driverDayOf, type ChatDeliveryTarget } from "../lib/order-delivery";
+import { carrierOptions, chatDeliveryTargets, deliveryChatOn, deliveryProblemsOn, dispatchPlan, driverDayOf, merchantDay, merchantDispatchOn, type ChatDeliveryTarget } from "../lib/order-delivery";
 import { confirmPendingAction, createPendingAction } from "./action-foundation";
 import type { ToolResult } from "./tool-registry";
 import { driverWorkOn, setDriverWork, type DriverWorkPatch } from "../lib/driver";
@@ -221,7 +221,55 @@ async function driverWorkTurn(input: Input, intent: WorkIntent): Promise<Turn | 
   }
 }
 
+// ─── The merchant's deliveries at once (item 8, DINAR_MERCHANT_DISPATCH) ─────────────────────────────────────────
+
+const DISPATCH = /^(?:وزع|وزعلي|وزع\s+لي|ابعث|ارسل|اطلب)\s+(?:كل\s+)?(?:طلباتي|الطلبات|طلبات\s+اليوم)(?:\s+(?:علي|على|ل)\s*(?:ال)?(?:سائقين|موصلين|سواقين|توصيل))?$|^(?:ابعتلي|ابعثلي|اطلب)\s+(?:سائقين|موصلين)\s+(?:ل|لكل\s+)?(?:طلباتي|الطلبات)$/u;
+const DAY = /^(?:ملخص|وضع|حاله)\s+(?:ال)?توصيل(?:\s+(?:اليوم|طلباتي))?$|^(?:وين|شو\s+صار\s+ب|ما\s+حال)\s*(?:ال)?(?:طلبات|طلباتي)(?:\s+اليوم)?$|^(?:ال)?طلبات\s+(?:ال)?متاخره$/u;
+const minutes = (iso: string) => Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 60_000));
+const WAIT_WORD: Record<string, string> = { REQUESTED: "بلا رد منذ", ACCEPTED: "قبله ولم ينطلق منذ", ON_THE_WAY: "في الطريق منذ" };
+
+async function merchantTurn(input: Input, text: string): Promise<Turn | null> {
+  const plain = text.replace(/^(?:جاسم|يا\s+جاسم)\s+/u, "");
+  if (DAY.test(plain)) {
+    const day = await merchantDay(input.actorId, input.market);
+    const total = day.waiting + day.accepted + day.onTheWay + day.delivered + day.needCarrier;
+    if (!total) return null;
+    return notice("توصيل طلباتك اليوم", [
+      `بانتظار رد الموصّل: ${day.waiting}، قُبلت: ${day.accepted}، في الطريق: ${day.onTheWay}، سُلّمت: ${day.delivered}.`,
+      ...(day.needCarrier ? [`تحتاج موصّلًا: ${day.needCarrier}.`] : []),
+      ...(day.problems ? [`مشكلة عند الباب تنتظر قرارك: ${day.problems}.`] : []),
+      ...day.late.slice(0, 3).map((row) => `«${row.title}» مع ${row.carrier}: ${WAIT_WORD[row.status]} ${minutes(row.since)} دقيقة.`),
+    ], day.late.length || day.problems ? "UNAVAILABLE" : "INFO", day.needCarrier ? [{ label: "وزّع طلباتي", message: "وزع طلباتي" }] : undefined);
+  }
+  if (!DISPATCH.test(plain)) return null;
+  const { groups, left } = await dispatchPlan(input.actorId, input.market);
+  if (!groups.length) return notice("لا طلبات تنتظر موصّلًا", [left.length ? `${left.length} ${left.length === 1 ? "طلب" : "طلبات"} بلا موصّل متاح لمنطقته الآن.` : "كل طلباتك لها توصيل أو لا تحتاجه. لم يتغير شيء."], "INFO");
+  const plan = groups.flatMap((group) => group.orders.map((order) => ({ orderId: order.orderId, option: group.carrier.id })));
+  const summary = groups.map((group) => `${group.area}: ${group.orders.length} ${group.orders.length === 1 ? "طلب" : "طلبات"} ← ${group.carrier.name}${group.carrier.fee ? ` (${group.carrier.fee})` : ""}`).join("\n");
+  try {
+    const review = await createPendingAction({
+      conversationId: input.conversationId, actorId: input.actorId, market: input.market,
+      proposal: {
+        action: "DELIVERY_DISPATCH", targetResource: `dispatch:${input.actorId}:${input.market.id}`,
+        structuredInput: { plan: { value: JSON.stringify(plan), source: "DINAR_DERIVED" }, summary: { value: summary, source: "DINAR_DERIVED" } },
+        missingFields: [], requiresConfirmation: true,
+      },
+    });
+    return notice(`توزيع ${plan.length} ${plan.length === 1 ? "طلب" : "طلبات"} على ${groups.length} ${groups.length === 1 ? "موصّل" : "موصّلين"}`,
+      [...review.lines, ...(left.length ? [`بلا موصّل متاح: ${left.map((row) => `«${row.title}»`).join("، ").slice(0, 120)}.`] : []), "لم يتغير شيء بعد."], "INFO",
+      [{ label: "تأكيد", message: "نعم" }, { label: "إلغاء", message: "إلغاء" }], { resultSetId: review.actionId, query: { kind: "ACTION_REVIEW" } });
+  } catch (error) {
+    const status = (error as { status?: number }).status;
+    if (status && status < 500 && error instanceof Error) return notice("تعذر تجهيز التوزيع", [`${error.message}. لم يتغير شيء.`], "REFUSED");
+    throw error;
+  }
+}
+
 export async function executeDeliveryControlTurn(input: Input, text: string, env: NodeJS.ProcessEnv = process.env): Promise<Turn | null> {
+  if (merchantDispatchOn(env)) {
+    const merchant = await merchantTurn(input, text);
+    if (merchant) return merchant;
+  }
   if (driverWorkOn(env)) {
     const work = driverWorkIntentOf(input.message);
     if (work) return driverWorkTurn(input, work);
@@ -317,8 +365,18 @@ const DONE_LINE: Record<DeliveryStep, string> = {
 export async function decideDeliveryStep(input: Input, decision: "CONFIRM" | "CANCEL"): Promise<Turn | null> {
   const [latest] = await db.select().from(aiResultSets).where(and(eq(aiResultSets.conversationId, input.conversationId))).orderBy(desc(aiResultSets.createdAt)).limit(1);
   const query = latest?.query as { kind?: string; ownerId?: string; action?: string; status?: string; structuredInput?: Record<string, { value: unknown }> } | undefined;
-  if (!latest || query?.kind !== "ACTION" || query.ownerId !== input.actorId || query.action !== "DELIVERY_STEP") return null;
+  if (!latest || query?.kind !== "ACTION" || query.ownerId !== input.actorId || (query.action !== "DELIVERY_STEP" && query.action !== "DELIVERY_DISPATCH")) return null;
   if (query.status !== "PENDING") return notice("تمت معالجة هذه الخطوة من قبل", ["لم يتغير شيء."]);
+  if (query.action === "DELIVERY_DISPATCH") {
+    const outcome = await confirmPendingAction({ actionId: latest.id, actorId: input.actorId, market: input.market, decision });
+    if (outcome.status === "CANCELLED") return notice("أُلغي التوزيع", ["لم يتغير شيء."]);
+    if (outcome.status !== "CONFIRMED") return notice("لم يتم التوزيع", ["message" in outcome ? String(outcome.message) : "راجع طلباتك من جديد.", "لم يتغير شيء."], "REFUSED");
+    const result = (outcome as { result?: { sent?: string[]; failed?: { why: string }[] } }).result ?? {};
+    return notice(`أُرسل ${result.sent?.length ?? 0} ${(result.sent?.length ?? 0) === 1 ? "طلب" : "طلبات"} للموصّلين`, [
+      "يقبل كل موصّل طلبه أو يعتذر، وتتابع كل طلب في بطاقته.",
+      ...(result.failed?.length ? [`لم يُرسل ${result.failed.length}: ${result.failed[0]!.why}`] : []),
+    ], "INFO", [{ label: "ملخص التوصيل", message: "ملخص التوصيل اليوم" }]);
+  }
   const step = String(query.structuredInput?.step?.value ?? "") as DeliveryStep;
   const label = LABEL[step] ?? "الخطوة";
   const outcome = await confirmPendingAction({ actionId: latest.id, actorId: input.actorId, market: input.market, decision });

@@ -955,6 +955,74 @@ async function pickupProof(row: Row, driverId: string, photo: string | undefined
   await markReceipt(row, { [PHOTO_KEY]: photo });
 }
 
+// ─── The merchant's deliveries at once (item 8, DINAR_MERCHANT_DISPATCH) ─────────────────────────────────────────
+
+/**
+ * A store with many orders asks once: Jassim groups the orders that still need a carrier by the buyer's area and
+ * proposes one carrier per group, chosen by code from each order's own list. Nothing is assigned: each order is a
+ * request the carrier accepts or declines, as from the card. The day's summary counts steps by their own times only.
+ */
+export const merchantDispatchOn = (env: NodeJS.ProcessEnv = process.env) => deliveryStandardOn(env) && env.DINAR_MERCHANT_DISPATCH?.trim().toLowerCase() === "true";
+export type DispatchGroup = { area: string; orders: { orderId: string; title: string }[]; carrier: { id: string; name: string; fee: string | null } };
+export async function dispatchPlan(sellerId: string, market: Market): Promise<{ groups: DispatchGroup[]; left: { orderId: string; title: string; why: string }[] }> {
+  const mine = await db.select().from(orders)
+    .where(and(eq(orders.sellerId, sellerId), eq(orders.marketId, market.id), inArray(orders.status, ["ACCEPTED", "IN_PROGRESS"]), sql`${orders.data} ? 'direct'`))
+    .orderBy(orders.createdAt).limit(30);
+  const needing: { order: Order; area: string; options: CarrierOption[]; suggested: string | null }[] = [];
+  const left: { orderId: string; title: string; why: string }[] = [];
+  for (const order of mine) {
+    await expireStale(order.id);
+    const trip = await tripOf(order, sellerId, market);
+    if (!trip?.dropoff) continue;
+    const [latest] = await deliveriesOf(order.id);
+    if (latest && [...OPEN_DELIVERY, "DELIVERED"].includes(latest.status)) continue;
+    const list = await carrierOptions({ actorId: sellerId, orderId: order.id, market }).catch(() => null);
+    const usable = (list?.options ?? []).filter((option) => !option.asks.length);
+    if (!usable.length) { left.push({ orderId: order.id, title: trip.title, why: "لا موصّل متاح لمنطقته الآن" }); continue; }
+    needing.push({ order, area: trip.dropoff.area || trip.dropoff.city, options: usable, suggested: list!.suggested?.id ?? null });
+  }
+  const groups: DispatchGroup[] = [];
+  for (const entry of needing) {
+    const group = groups.find((candidate) => sameCourierCity(candidate.area, entry.area) && entry.options.some((option) => option.id === candidate.carrier.id));
+    if (group) { group.orders.push({ orderId: entry.order.id, title: titleOf(entry.order.data) }); continue; }
+    // One carrier for the area: the one Jassim suggests for the first order, if it can take it.
+    const chosen = entry.options.find((option) => option.id === entry.suggested) ?? entry.options[0]!;
+    groups.push({ area: entry.area, orders: [{ orderId: entry.order.id, title: titleOf(entry.order.data) }], carrier: { id: chosen.id, name: chosen.name, fee: chosen.fee } });
+  }
+  return { groups, left };
+}
+/** Sends each planned request as the card would; what fails is said, never hidden. */
+export async function runDispatch(sellerId: string, market: Market, plan: { orderId: string; option: string }[]) {
+  const sent: string[] = [];
+  const failed: { orderId: string; why: string }[] = [];
+  for (const { orderId, option } of plan.slice(0, 30)) {
+    try {
+      await requestCarrier({ actorId: sellerId, orderId, market, option });
+      sent.push(orderId);
+    } catch (error) {
+      failed.push({ orderId, why: error instanceof Error ? error.message : "تعذر" });
+    }
+  }
+  return { sent, failed };
+}
+/** Late by Jassim's own clock since the last step, never by a predicted arrival time. */
+const LATE_MS = { REQUESTED: 20 * 60_000, ACCEPTED: 60 * 60_000, ON_THE_WAY: 120 * 60_000 } as const;
+export async function merchantDay(sellerId: string, market: Market) {
+  const since = new Date(Date.now() - 24 * 3_600_000);
+  const rows = await db.select({ row: orderDeliveries, order: orders }).from(orderDeliveries).innerJoin(orders, eq(orders.id, orderDeliveries.orderId))
+    .where(and(eq(orders.sellerId, sellerId), eq(orderDeliveries.marketId, market.id), sql`(${orderDeliveries.status} IN ('REQUESTED','ACCEPTED','ON_THE_WAY') OR ${orderDeliveries.updatedAt} > ${since})`))
+    .orderBy(desc(orderDeliveries.createdAt)).limit(100);
+  const latest = new Map<string, (typeof rows)[number]>();
+  for (const entry of rows) if (!latest.has(entry.order.id)) latest.set(entry.order.id, entry);
+  const now = Date.now();
+  const count = (status: string) => [...latest.values()].filter(({ row }) => row.status === status).length;
+  const late = [...latest.values()].filter(({ row }) => row.status in LATE_MS && now - row.updatedAt.getTime() > LATE_MS[row.status as keyof typeof LATE_MS])
+    .map(({ row, order }) => ({ orderId: order.id, title: titleOf(order.data), carrier: row.carrierName, status: row.status, since: row.updatedAt.toISOString() }));
+  const problems = [...latest.values()].filter(({ row }) => problemOf(row)).length;
+  const { groups, left } = await dispatchPlan(sellerId, market);
+  return { waiting: count("REQUESTED"), accepted: count("ACCEPTED"), onTheWay: count("ON_THE_WAY"), delivered: count("DELIVERED"), problems, late, needCarrier: groups.reduce((sum, group) => sum + group.orders.length, 0) + left.length };
+}
+
 // ─── Delivery steps by typing, voice or call (DINAR_DELIVERY_CHAT, with DINAR_CHAT_FULL_CONTROL) ──────────────────
 
 /** The conversation's delivery steps: the same authorities as the card's buttons, found by code, never by a model. */
