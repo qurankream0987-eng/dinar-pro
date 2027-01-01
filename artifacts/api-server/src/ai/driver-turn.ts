@@ -381,6 +381,18 @@ const failureNotice = (error: unknown, view: DriverSurface) => {
  * to its own onboarding question, and delivery commands from a driver with active work.
  * Everything else passes on unchanged.
  */
+/**
+ * A delivery step a driver says while holding active work («استلمت الطلب», «في الطريق», «تم التسليم»…).
+ * The buyer's own «استلمت …» card must not claim it when the same person is also a buyer with an open
+ * order: the driver's step is the one they are doing now (review 2027-01-01, F4-15).
+ */
+export async function driverStepWaiting(actorId: string | undefined, marketId: string, message: string): Promise<boolean> {
+  if (!actorId) return false;
+  const text = normalizeDriverText(message);
+  if (![OUT, DELIVERED, PICKED_UP, ARRIVED, AT_PICKUP].some((pattern) => pattern.test(text))) return false;
+  return (await activeDriverAssignments(actorId, marketId)).length > 0;
+}
+
 export async function executeDriverTurn(input: { conversationId: string; message: string; market: Market; actorId?: string }): Promise<Turn | null> {
   if (!input.actorId) return null;
   const ctx: Context = { conversationId: input.conversationId, market: input.market, actorId: input.actorId };
