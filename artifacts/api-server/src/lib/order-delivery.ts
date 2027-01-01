@@ -30,8 +30,8 @@ import { CANCEL_MARK, OPEN_DELIVERY, carrierCancelSyncOn, closeDeliveryLink, mar
 import { resolveMarket } from "./markets";
 import { readDeliveryRequest } from "./notify-store";
 import { driverProfileFor, driverWorkBlock, VEHICLE_LABELS, type VehicleType } from "./driver";
-import { noteDelivery } from "./delivery-events";
-import { canAdvance, carrierWordOf, deliveryStandardOn, failureReasonOf, fromOrderDelivery, rowStatusOf, type DeliveryStatus } from "./delivery-standard";
+import { deliveryTimelines, noteDelivery } from "./delivery-events";
+import { canAdvance, carrierWordOf, DELIVERY_SOURCE_LABELS, DELIVERY_STATUS_LABELS, deliveryStandardOn, FAILURE_REASON_LABELS, failureReasonOf, fromOrderDelivery, rowStatusOf, standardStatusOf, trackingSteps, type DeliveryStatus } from "./delivery-standard";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
 type Row = typeof orderDeliveries.$inferSelect;
@@ -572,20 +572,53 @@ export async function carrierView(input: { actorId: string; order: Order; market
     /** Why the last one did not work out, so the person knows to choose again. */
     missed: !current && row && ["DECLINED", "EXPIRED"].includes(row.status) && trip ? { name: row.carrierName, status: row.status } : null,
     current: current
-      ? { name: current.carrierName, kind: current.kind, status: current.status, fee: current.feeNote, payer: current.payer, tracking: trackingOf(current.receipt), phone, canCancel, tellsCompany }
+      ? { name: current.carrierName, kind: current.kind, status: current.status, fee: current.feeNote, payer: current.payer, tracking: trackingOf(current.receipt), phone, canCancel, tellsCompany, ...(deliveryCardOn() ? { standard: await standardView(current), payment: paymentOf(input.order, (await agreementsOf([input.order.id])).get(input.order.id)) } : {}) }
       : null,
+    /** The seller may carry it themselves: no carrier is asked, and the buyer's code ends it as always. */
+    ...(deliveryCardOn() && trip?.role === "SELLER" ? { selfDelivery: "أو وصّله بنفسك أو بموصّلي متجرك: لا تطلب موصّلًا، وعند التسليم أدخل رمز المشتري." } : {}),
   };
 }
 
 // ─── The independent driver, in their own Jassim ───────────────────────────────
 
-function jobView(row: Row, order: Order) {
+/**
+ * What the carrier and both parties see about the product's money, the same words for all three: already
+ * paid to the seller, to be collected in cash at the door (and how much), or a transfer the seller has not
+ * confirmed yet. Jassim holds none of it; the seller's own confirmation is what makes it paid.
+ */
+export type DeliveryPayment = { state: "PAID" | "COLLECT" | "TRANSFER_UNCONFIRMED"; label: string; collect: string | null };
+export function paymentOf(order: Pick<Order, "data" | "subtotalMinor" | "minorUnitScale" | "currencyCode">, agreementStatus: string | null | undefined): DeliveryPayment {
+  const amount = `${(order.subtotalMinor / 10 ** order.minorUnitScale).toFixed(order.minorUnitScale)} ${order.currencyCode}`;
+  if (agreementStatus === "SELLER_CONFIRMED_RECEIPT" || agreementStatus === "COMPLETED") return { state: "PAID", label: "ثمن الطلب مدفوع للبائع، لا تستلم من المشتري شيئًا", collect: null };
+  if ((order.data as any)?.direct?.method === "CASH_IN_PERSON") return { state: "COLLECT", label: `الدفع عند الاستلام: يستلم الموصّل ${amount} من المشتري ويسلّمها للبائع`, collect: amount };
+  return { state: "TRANSFER_UNCONFIRMED", label: "الدفع بتحويل لم يؤكد البائع استلامه بعد، لا تستلم من المشتري شيئًا", collect: null };
+}
+const agreementsOf = async (orderIds: readonly string[]) => new Map(orderIds.length ? (await db.select({ orderId: dealPaymentAgreements.orderId, status: dealPaymentAgreements.status }).from(dealPaymentAgreements).where(inArray(dealPaymentAgreements.orderId, [...orderIds]))).map((row) => [row.orderId, row.status] as const) : []);
+
+/** The tracking card's part from the delivery standard: one status, its steps and who said each step. */
+async function standardView(row: Row) {
+  if (!deliveryCardOn()) return null;
+  const timeline = (await deliveryTimelines([row.id])).get(row.id) ?? [];
+  const status = standardStatusOf(row.status, timeline);
+  const last = timeline.at(-1);
+  return {
+    status, label: DELIVERY_STATUS_LABELS[status], steps: trackingSteps(status),
+    timeline: timeline.map((event) => ({ status: event.status, label: DELIVERY_STATUS_LABELS[event.status], by: DELIVERY_SOURCE_LABELS[event.source], at: event.at, reason: event.reason ? FAILURE_REASON_LABELS[event.reason] : null })),
+    updatedAt: last?.at ?? row.updatedAt.toISOString(),
+  };
+}
+/** The one tracking card and the payment words, on the owner's word only (needs the standard too). */
+export const deliveryCardOn = (env: NodeJS.ProcessEnv = process.env) => deliveryStandardOn(env) && env.DINAR_DELIVERY_CARD?.trim().toLowerCase() === "true";
+
+function jobView(row: Row, order: Order, agreementStatus?: string | null) {
   const taken = ["ACCEPTED", "ON_THE_WAY"].includes(row.status);
   const place = (value: DeliveryPlace) => ({ city: value.city, area: value.area, details: taken ? value.details ?? null : null, phone: taken && value.phone ? publicPhoneOf(value.phone, row.marketId) ?? null : null });
   return {
     id: row.id, status: row.status, title: titleOf(order.data), quantity: order.quantity,
     pickup: place(row.pickup), dropoff: place(row.dropoff), fee: row.feeNote, payer: row.payer,
-    collect: (order.data as any).direct?.method === "CASH_IN_PERSON" ? `${(order.subtotalMinor / 10 ** order.minorUnitScale).toFixed(order.minorUnitScale)} ${order.currencyCode}` : null,
+    // Only what is still owed: once the seller confirmed the money, the driver collects nothing.
+    collect: paymentOf(order, agreementStatus).collect,
+    ...(deliveryCardOn() ? { payment: paymentOf(order, agreementStatus) } : {}),
     answerBy: row.status === "REQUESTED" ? new Date(row.createdAt.getTime() + ANSWER_MS).toISOString() : null,
   };
 }
@@ -600,7 +633,8 @@ export async function driverJobs(driverId: string, marketId: string) {
   const rows = await db.select({ row: orderDeliveries, order: orders }).from(orderDeliveries).innerJoin(orders, eq(orders.id, orderDeliveries.orderId))
     .where(and(eq(orderDeliveries.driverId, driverId), eq(orderDeliveries.marketId, marketId), notInArray(orders.status, NOTHING_TO_CARRY), sql`(${orderDeliveries.status} IN ('ACCEPTED','ON_THE_WAY') OR (${orderDeliveries.status} = 'REQUESTED' AND ${orderDeliveries.createdAt} > now() - interval '30 minutes'))`))
     .orderBy(sql`(${orderDeliveries.status} = 'REQUESTED') desc, ${orderDeliveries.createdAt}`).limit(20);
-  return { jobs: rows.map(({ row, order }) => jobView(row, order)) };
+  const agreements = await agreementsOf(rows.map(({ order }) => order.id));
+  return { jobs: rows.map(({ row, order }) => jobView(row, order, agreements.get(order.id))) };
 }
 
 export const DRIVER_ACTIONS = ["ACCEPT", "DECLINE", "ON_THE_WAY", "DELIVERED"] as const;
@@ -657,7 +691,7 @@ async function handOver(row: Row, driverId: string | null, code: string) {
 
 export async function deliveryOfLink(requestId: string) {
   const [found] = await db.select({ row: orderDeliveries, order: orders }).from(orderDeliveries).innerJoin(orders, eq(orders.id, orderDeliveries.orderId)).where(eq(orderDeliveries.manualRequestId, requestId));
-  return found ? { row: found.row, view: jobView(found.row, found.order) } : null;
+  return found ? { row: found.row, view: jobView(found.row, found.order, (await agreementsOf([found.order.id])).get(found.order.id)) } : null;
 }
 export async function linkAnswered(row: Row, status: string, code?: string) {
   if (status === "DELIVERED") return handOver(row, null, code ?? "");

@@ -18,6 +18,7 @@ delete process.env.BDINAR_COMMERCE_MODE;
 process.env.DINAR_DIRECT_ORDERS = "true";
 process.env.DINAR_DELIVERY_STANDARD = "true";
 process.env.DINAR_DELIVERY_WEBHOOK_STATUS = "true";
+process.env.DINAR_DELIVERY_CARD = "true";
 process.env.DINAR_MY_PLACE = "true";
 process.env.DINAR_CONNECT_ENABLED = "true";
 process.env.DINAR_CONNECT_LIVE_CALLS = "true";
@@ -95,6 +96,7 @@ await db.insert(driverProfiles).values([
 ]);
 const std = await import("../src/lib/delivery-standard");
 const { deliveryTimelines } = await import("../src/lib/delivery-events");
+const { paymentOf } = await import("../src/lib/order-delivery");
 const logOf = async (orderId: string) => (await db.select().from(deliveryEvents).where(eq(deliveryEvents.orderId, orderId))).sort((a, b) => a.observedAt.getTime() - b.observedAt.getTime() || a.createdAt.getTime() - b.createdAt.getTime());
 
 await test("DS-01 pure: one vocabulary, forward only, every old word read, unknown words change nothing", () => {
@@ -223,6 +225,36 @@ await test("DS-05 a company's signed webhook moves its own delivery forward once
     assert.equal((await db.select().from(orderDeliveries).where(eq(orderDeliveries.orderId, next)))[0]!.status, "REQUESTED", "off: recorded for the owner only, as before");
   } finally {
     process.env.DINAR_DELIVERY_WEBHOOK_STATUS = "true";
+  }
+});
+
+await test("DS-06 one tracking card: the same steps and payment words for the seller, the buyer and the driver", async () => {
+  const cash = await live("DELIVERY");
+  const before = await get(`/direct-orders/${cash}`, seller!);
+  assert.match(before.data.carrier.selfDelivery, /وصّله بنفسك/u, "the seller may carry it themselves");
+  assert.equal((await post(`/direct-orders/${cash}/carrier`, { option: `d:${second}` }, seller!)).status, 201);
+  const job = (await get("/delivery-jobs", other!)).data.jobs[0];
+  assert.deepEqual([job.payment.state, job.payment.collect, job.collect], ["COLLECT", "10.000 JOD", "10.000 JOD"]);
+  assert.equal((await post(`/delivery-jobs/${job.id}`, { action: "ACCEPT" }, other!)).status, 200);
+  const [forSeller, forBuyer] = [(await get(`/direct-orders/${cash}`, seller!)).data.carrier.current, (await get(`/direct-orders/${cash}`, buyer!)).data.carrier.current];
+  assert.deepEqual(forSeller.standard.steps, forBuyer.standard.steps, "both parties see the same steps");
+  assert.deepEqual(forSeller.standard.steps.map((step: any) => step.state), ["done", "current", "ahead", "ahead", "ahead"]);
+  assert.equal(forBuyer.standard.timeline.at(-1).by, "السائق");
+  assert.equal(forSeller.payment.label, forBuyer.payment.label);
+  assert.equal(forSeller.fee, forBuyer.fee, "the same fee for both");
+  assert.equal(forSeller.fee, (await get("/delivery-jobs", other!)).data.jobs[0].fee, "and for the driver");
+  const transfer = await live("DELIVERY", "CLIQ");
+  assert.equal((await post(`/direct-orders/${transfer}/carrier`, { option: `d:${first}` }, seller!)).status, 201);
+  const pending = (await get("/delivery-jobs", driver!)).data.jobs.find((row: any) => row.payment.state !== "COLLECT");
+  assert.deepEqual([pending.payment.state, pending.collect], ["TRANSFER_UNCONFIRMED", null], "an unconfirmed transfer is not cash to collect");
+  const order = { data: { direct: { method: "CASH_IN_PERSON" } }, subtotalMinor: 10_000, minorUnitScale: 3, currencyCode: "JOD" };
+  assert.deepEqual([paymentOf(order, "SELLER_CONFIRMED_RECEIPT").state, paymentOf(order, "SELLER_CONFIRMED_RECEIPT").collect], ["PAID", null], "once the seller has the money, the driver collects nothing");
+  process.env.DINAR_DELIVERY_CARD = "false";
+  try {
+    const plain = (await get(`/direct-orders/${cash}`, seller!)).data.carrier;
+    assert.deepEqual([plain.current.standard, plain.current.payment, plain.selfDelivery], [undefined, undefined, undefined], "off: the card is as before");
+  } finally {
+    process.env.DINAR_DELIVERY_CARD = "true";
   }
 });
 
