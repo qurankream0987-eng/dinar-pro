@@ -13,7 +13,7 @@
 import { areaIn } from "../ai/places";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, lt, notInArray, or, sql } from "drizzle-orm";
-import { aiResultSets, connectTools, conversations, db, dealPaymentAgreements, driverProfiles, markets, offers, orderDeliveries, orderFulfillments, orders, partnerRegistryEntries, transactionLocations, users, type DeliveryPlace, type PartnerPrice } from "@workspace/db";
+import { aiResultSets, connectTools, conversations, db, accountOrderPreferences, dealPaymentAgreements, driverProfiles, markets, offers, orderDeliveries, orderFulfillments, orders, partnerRegistryEntries, transactionLocations, users, type DeliveryPlace, type PartnerPrice } from "@workspace/db";
 import { OTHER_AREAS, orderTypesOf, partnerRegistryEnabled } from "../connect/partner-registry";
 import { validateListingPhotoPathsForOwner } from "./listing-photos";
 import { callConnectTool, confirmToolCall } from "../connect/api-connector";
@@ -288,7 +288,7 @@ export async function carrierOptions(input: { actorId: string; orderId: string; 
     driverOptions(trip, past.filter((row) => ["DECLINED", "EXPIRED"].includes(row.status)).map((row) => row.driverId ?? ""), dropoff),
   ]);
   const priced = await withTablePrices([...companies.filter((option) => option.kind === "SYSTEM"), ...companies.filter((option) => option.kind === "LINK"), ...drivers], trip.order, dropoff);
-  return { payer: trip.role, collect: trip.collect, ...suggestCarrier(priced) };
+  return { payer: trip.role, collect: trip.collect, ...(await withFixedDriver(suggestCarrier(priced), input.actorId, trip.order.sellerId)) };
 }
 
 // ─── A company's own price table (owner decision 2027-01-01, DINAR_DELIVERY_COMPANY_PRICES) ──────────────────
@@ -1027,6 +1027,70 @@ export async function merchantDay(sellerId: string, market: Market) {
   const problems = [...latest.values()].filter(({ row }) => problemOf(row)).length;
   const { groups, left } = await dispatchPlan(sellerId, market);
   return { waiting: count("REQUESTED"), accepted: count("ACCEPTED"), onTheWay: count("ON_THE_WAY"), delivered: count("DELIVERED"), problems, late, needCarrier: groups.reduce((sum, group) => sum + group.orders.length, 0) + left.length };
+}
+
+// ─── A store's fixed driver for set hours (item 8, DINAR_FIXED_DRIVER) ────────────────────────────────────────────
+
+/**
+ * The seller names a driver who already delivered for them, and the hours. In those hours that driver is the one
+ * Jassim suggests first, in the card and in «وزّع طلباتي»; outside them nothing changes. The driver still accepts
+ * each order; Jassim arranges no contract and no pay between them.
+ */
+export const fixedDriverOn = (env: NodeJS.ProcessEnv = process.env) => deliveryStandardOn(env) && env.DINAR_FIXED_DRIVER?.trim().toLowerCase() === "true";
+const minuteNow = (timeZone = "Asia/Amman", now = new Date()) => {
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now);
+  return Number(parts.find((part) => part.type === "hour")!.value) * 60 + Number(parts.find((part) => part.type === "minute")!.value);
+};
+/** Pure: whether a minute of the day is inside the hours; hours past midnight wrap. */
+export const withinHours = (minute: number, from: number, to: number) => (from < to ? minute >= from && minute < to : minute >= from || minute < to);
+const clock = (minute: number) => {
+  const hour = Math.floor(minute / 60), rest = minute % 60;
+  const twelve = hour % 12 || 12;
+  return `${twelve}${rest ? `:${String(rest).padStart(2, "0")}` : ""} ${hour < 12 ? "صباحًا" : "مساءً"}`;
+};
+export const hoursLabel = (from: number, to: number) => `من ${clock(from)} إلى ${clock(to)}`;
+async function fixedOf(sellerId: string) {
+  const [row] = await db.select({ driverId: accountOrderPreferences.fixedDriverId, from: accountOrderPreferences.fixedFrom, to: accountOrderPreferences.fixedTo }).from(accountOrderPreferences).where(eq(accountOrderPreferences.userId, sellerId));
+  return row?.driverId && row.from !== null && row.to !== null ? { driverId: row.driverId, from: row.from, to: row.to } : null;
+}
+/** Drivers who delivered or carried an order of this seller before: the only ones they can name. */
+async function driversOfSeller(sellerId: string, market: Market) {
+  const rows = await db.selectDistinct({ id: driverProfiles.id, name: users.displayName }).from(orderDeliveries)
+    .innerJoin(orders, eq(orders.id, orderDeliveries.orderId))
+    .innerJoin(driverProfiles, eq(driverProfiles.userId, orderDeliveries.driverId))
+    .innerJoin(users, eq(users.id, driverProfiles.userId))
+    .where(and(eq(orders.sellerId, sellerId), eq(orderDeliveries.marketId, market.id), eq(orderDeliveries.kind, "DRIVER"), inArray(orderDeliveries.status, ["ACCEPTED", "ON_THE_WAY", "DELIVERED"]), eq(driverProfiles.marketId, market.id)));
+  return rows;
+}
+export async function setFixedDriver(input: { sellerId: string; market: Market; name: string; from: number; to: number }) {
+  if (!fixedDriverOn()) throw fail(404, "غير متاح.", "NOT_AVAILABLE");
+  if (input.from === input.to || [input.from, input.to].some((minute) => !Number.isInteger(minute) || minute < 0 || minute > 1439)) throw fail(400, "اكتب ساعات صحيحة، مثل: من 4 إلى 10 مساءً.", "HOURS_INVALID");
+  const wanted = foldTitle(input.name.trim());
+  const known = await driversOfSeller(input.sellerId, input.market);
+  const matches = known.filter((profile) => foldTitle(profile.name).includes(wanted) && wanted.length >= 2);
+  if (!matches.length) throw fail(404, known.length ? `لم أجد «${input.name}» بين من وصّلوا لك. من وصّلوا لك: ${known.slice(0, 5).map((profile) => profile.name).join("، ")}.` : "اختر سائقًا وصّل لك طلبًا من قبل.", "DRIVER_NOT_KNOWN");
+  if (matches.length > 1) throw fail(409, `أكثر من سائق بهذا الاسم: ${matches.slice(0, 5).map((profile) => profile.name).join("، ")}. اكتب الاسم كاملًا.`, "DRIVER_AMBIGUOUS");
+  const set = { fixedDriverId: matches[0]!.id, fixedFrom: input.from, fixedTo: input.to, updatedAt: new Date() };
+  await db.insert(accountOrderPreferences).values({ userId: input.sellerId, ...set }).onConflictDoUpdate({ target: accountOrderPreferences.userId, set });
+  return { name: matches[0]!.name, hours: hoursLabel(input.from, input.to) };
+}
+export async function clearFixedDriver(sellerId: string) {
+  await db.update(accountOrderPreferences).set({ fixedDriverId: null, fixedFrom: null, fixedTo: null, updatedAt: new Date() }).where(eq(accountOrderPreferences.userId, sellerId));
+}
+export async function fixedDriverView(sellerId: string, market: Market) {
+  const fixed = fixedDriverOn() ? await fixedOf(sellerId) : null;
+  if (!fixed) return null;
+  const [profile] = await db.select({ name: users.displayName }).from(driverProfiles).innerJoin(users, eq(users.id, driverProfiles.userId)).where(eq(driverProfiles.id, fixed.driverId));
+  return profile ? { name: profile.name, hours: hoursLabel(fixed.from, fixed.to), now: withinHours(minuteNow(), fixed.from, fixed.to) } : null;
+}
+/** In the fixed hours, the seller's own driver goes first when they can take the order. */
+async function withFixedDriver<T extends { options: CarrierOption[]; suggested: { id: string; reason: string } | null }>(picked: T, actorId: string, sellerId: string): Promise<T> {
+  if (!fixedDriverOn() || actorId !== sellerId) return picked;
+  const fixed = await fixedOf(sellerId);
+  if (!fixed || !withinHours(minuteNow(), fixed.from, fixed.to)) return picked;
+  const own = picked.options.find((option) => option.id === `d:${fixed.driverId}` && !option.asks.length);
+  if (!own) return picked;
+  return { ...picked, options: [own, ...picked.options.filter((option) => option !== own)], suggested: { id: own.id, reason: `سائقك الثابت ${hoursLabel(fixed.from, fixed.to)}` } };
 }
 
 // ─── Another driver after a breakdown, with the goods' custody on record (item 8, DINAR_MERCHANT_HANDOFF) ─────────

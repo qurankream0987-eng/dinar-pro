@@ -15,7 +15,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { ProductControlPayload } from "@workspace/api-zod/conversation-runtime";
 import { aiResultSets, db } from "@workspace/db";
 import type { marketFor } from "../lib/markets";
-import { carrierOptions, chatDeliveryTargets, deliveryChatOn, deliveryProblemsOn, dispatchPlan, driverDayOf, merchantDay, merchantDispatchOn, type ChatDeliveryTarget } from "../lib/order-delivery";
+import { carrierOptions, chatDeliveryTargets, deliveryChatOn, deliveryProblemsOn, dispatchPlan, clearFixedDriver, driverDayOf, fixedDriverOn, fixedDriverView, merchantDay, merchantDispatchOn, setFixedDriver, type ChatDeliveryTarget } from "../lib/order-delivery";
 import { confirmPendingAction, createPendingAction } from "./action-foundation";
 import type { ToolResult } from "./tool-registry";
 import { driverWorkOn, setDriverWork, type DriverWorkPatch } from "../lib/driver";
@@ -272,7 +272,53 @@ async function merchantTurn(input: Input, text: string): Promise<Turn | null> {
   }
 }
 
+// ─── A store's fixed driver by typing or voice («سائقي الثابت سامر من 4 إلى 10 مساءً») ──────────────────────────
+const EVENING = /^(?:مساء|مساءا|العصر|بالليل|الليل|ليلا|بعد\s+الظهر|الظهر)$/u;
+const MORNING = /^(?:صباحا|صباح|الصبح|الصباح|بالصبح)$/u;
+const FIXED_SET = /^سائقي\s+الثابت\s+(.+?)\s+من\s+(?:الساعه\s+)?(\d{1,2})(?::(\d{2}))?(?:\s+(صباحا|صباح|الصبح|الصباح|بالصبح|مساء|مساءا|العصر|بالليل|الليل|ليلا|الظهر))?\s+(?:الي|حتي|لل|ل)\s*(?:الساعه\s+)?(\d{1,2})(?::(\d{2}))?(?:\s+(صباحا|صباح|الصبح|الصباح|بالصبح|مساء|مساءا|العصر|بالليل|الليل|ليلا|الظهر))?$/u;
+const FIXED_CLEAR = /^(?:الغ|الغي|احذف|اوقف|شيل)\s+(?:ال)?سائق(?:ي)?\s+الثابت$/u;
+const FIXED_SHOW = /^(?:(?:مين|من)\s+)?سائقي\s+الثابت\s*[؟?]?$/u;
+const digits = (text: string) => text.replace(/[٠-٩]/gu, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)));
+/** Pure: the hours a seller said, as minutes of the day; an evening word after the end also moves the start. */
+export function fixedHoursOf(text: string): { name: string; from: number; to: number } | null {
+  const match = FIXED_SET.exec(digits(fold(text)).replace(/[.،]+$/u, ""));
+  if (!match) return null;
+  const [, name, h1, m1, p1, h2, m2, p2] = match;
+  // «2 بالليل» is two after midnight; «10 بالليل» is ten in the evening.
+  const at = (hour: number, word?: string) => (word && /ليل/u.test(word) && hour < 5 ? hour : word && EVENING.test(word) && hour < 12 ? hour + 12 : word && MORNING.test(word) && hour === 12 ? 0 : hour);
+  let to = at(Number(h2), p2);
+  let from = at(Number(h1), p1);
+  if (!p1 && p2 && EVENING.test(p2) && from < 12 && from + 12 < to) from += 12;
+  if (from > 23 || to > 23) return null;
+  return { name: name!.trim(), from: from * 60 + Number(m1 ?? 0), to: to * 60 + Number(m2 ?? 0) };
+}
+async function fixedDriverTurn(input: Input, raw: string): Promise<Turn | null> {
+  const text = fold(raw).replace(/[؟?.،]+$/u, "");
+  if (FIXED_CLEAR.test(text)) {
+    await clearFixedDriver(input.actorId);
+    return notice("ألغيت السائق الثابت", ["يعود اقتراح الموصّل كما كان: الأنسب لكل طلب."]);
+  }
+  if (FIXED_SHOW.test(text)) {
+    const view = await fixedDriverView(input.actorId, input.market);
+    return notice(view ? `سائقك الثابت: ${view.name}` : "لا سائق ثابت لمتجرك", view ? [`${view.hours}. ${view.now ? "هو المقترح الأول الآن." : "خارج ساعاته الآن، فيُقترح الأنسب لكل طلب."}`] : ["قل مثلًا: «سائقي الثابت سامر من 4 إلى 10 مساءً»، من سائق وصّل لك من قبل."]);
+  }
+  const wanted = fixedHoursOf(raw);
+  if (!wanted) return null;
+  try {
+    const saved = await setFixedDriver({ sellerId: input.actorId, market: input.market, ...wanted });
+    return notice(`${saved.name} سائقك الثابت ${saved.hours}`, ["في هذه الساعات أقترحه أولًا لطلباتك، وفي «وزّع طلباتي». يقبل كل طلب بنفسه كالعادة.", "لإلغائه قل: «ألغِ السائق الثابت»."], "INFO");
+  } catch (error) {
+    const status = (error as { status?: number }).status;
+    if (status && status < 500 && error instanceof Error) return notice("لم أحفظ السائق الثابت", [error.message], "REFUSED");
+    throw error;
+  }
+}
+
 export async function executeDeliveryControlTurn(input: Input, text: string, env: NodeJS.ProcessEnv = process.env): Promise<Turn | null> {
+  if (fixedDriverOn(env)) {
+    const fixed = await fixedDriverTurn(input, input.message ?? text);
+    if (fixed) return fixed;
+  }
   if (merchantDispatchOn(env)) {
     const merchant = await merchantTurn(input, text);
     if (merchant) return merchant;

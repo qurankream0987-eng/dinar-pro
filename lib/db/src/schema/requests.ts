@@ -3,7 +3,7 @@
  * Additive only: four new tables, no change to an existing row.
  */
 import { sql } from "drizzle-orm";
-import { pgTable, text, integer, boolean, timestamp, date, uniqueIndex, index, check, primaryKey, doublePrecision, bigint, jsonb } from "drizzle-orm/pg-core";
+import { pgTable, text, integer, boolean, timestamp, date, uniqueIndex, index, check, primaryKey, doublePrecision, bigint, jsonb, smallint } from "drizzle-orm/pg-core";
 import { markets, offers, users } from "./index";
 
 /**
@@ -272,9 +272,16 @@ export const accountOrderPreferences = pgTable(
     buyerSavedAt: timestamp("buyer_saved_at", { withTimezone: true }),
     autoAccept: boolean("auto_accept").default(false).notNull(),
     autoAcceptAt: timestamp("auto_accept_at", { withTimezone: true }),
+    /** 0146: a store's fixed driver (driver_profiles.id) and hours, minutes of the market day; suggested first then. */
+    fixedDriverId: text("fixed_driver_id"),
+    fixedFrom: smallint("fixed_from"),
+    fixedTo: smallint("fixed_to"),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (t) => [check("account_order_preferences_method_valid", sql`${t.paymentMethod} IS NULL OR ${t.paymentMethod} IN ('CASH_IN_PERSON','CLIQ')`)],
+  (t) => [
+    check("account_order_preferences_method_valid", sql`${t.paymentMethod} IS NULL OR ${t.paymentMethod} IN ('CASH_IN_PERSON','CLIQ')`),
+    check("account_order_preferences_fixed_hours_valid", sql`${t.fixedDriverId} IS NULL OR (${t.fixedFrom} BETWEEN 0 AND 1439 AND ${t.fixedTo} BETWEEN 0 AND 1439 AND ${t.fixedFrom} <> ${t.fixedTo})`),
+  ],
 );
 
 /** «جاسم ادفع» (0133): the provider's reference to the one card an account saved; never a card number. Without a payment method the saving was not finished. */
