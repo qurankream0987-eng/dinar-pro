@@ -648,6 +648,41 @@ await test("DS-15 another driver after a breakdown with the goods' custody on re
   }
 });
 
+await test("DS-16 a store's fixed driver for set hours, by typing or voice: suggested first in those hours only", async () => {
+  const { fixedHoursOf } = await import("../src/ai/delivery-control-turn");
+  assert.deepEqual(fixedHoursOf("سائقي الثابت سامر من 4 إلى 10 مساءً"), { name: "سامر", from: 16 * 60, to: 22 * 60 });
+  assert.deepEqual(fixedHoursOf("سائقي الثابت أبو علي من 9 صباحاً إلى 5 مساءً"), { name: "ابو علي", from: 9 * 60, to: 17 * 60 });
+  assert.deepEqual(fixedHoursOf("سائقي الثابت سامر من 8 مساء الى 2 بالليل"), { name: "سامر", from: 20 * 60, to: 2 * 60 }, "past midnight");
+  assert.equal(fixedHoursOf("سائقي الثابت سامر"), null);
+  Object.assign(process.env, { DINAR_FIXED_DRIVER: "true", DINAR_CHAT_FULL_CONTROL: "true" });
+  try {
+    const conversation = async (who: { cookie: string }) => { const made = (await request("/ai/conversations", "POST", {}, who.cookie)).data; return (made.id ?? made.conversation?.id) as string; };
+    const say = async (who: { cookie: string }, conv: string, message: string) => {
+      const response = await fetch(`${base}/ai/conversations/${conv}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie: who.cookie }, body: JSON.stringify({ message, clientMessageId: randomUUID() }) });
+      const raw = await response.text();
+      const done = raw.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => { try { return JSON.parse(line.slice(5)); } catch { return {}; } }).find((event: any) => event.type === "complete");
+      assert.ok(done, `${message}: ${raw.slice(0, 300)}`);
+      return ((done.assistantMessage?.blocks ?? []).map((block: any) => block.payload?.control).find(Boolean) ?? {}) as { title?: string; lines?: string[] };
+    };
+    const [{ name }] = await db.select({ name: users.displayName }).from(users).where(eq(users.id, other!.id));
+    const chat = await conversation(seller!);
+    const unknown = await say(seller!, chat, "سائقي الثابت شخص غريب من 0 إلى 23:59");
+    assert.match(String(unknown.title), /لم أحفظ/u, "only a driver who delivered for the seller");
+    const saved = await say(seller!, chat, `سائقي الثابت ${name} من 0 إلى 23:59`);
+    assert.match(String(saved.title), /سائقك الثابت/u, JSON.stringify(saved));
+    const id = await live("DELIVERY");
+    const inHours = (await get(`/direct-orders/${id}/carriers`, seller!)).data;
+    assert.deepEqual([inHours.suggested?.id, inHours.options[0].id], [`d:${second}`, `d:${second}`], "in the hours the fixed driver goes first");
+    assert.match(String(inHours.suggested.reason), /سائقك الثابت/u);
+    const shown = await say(seller!, chat, "مين سائقي الثابت؟");
+    assert.match(String(shown.title), new RegExp(name!), JSON.stringify(shown));
+    await say(seller!, chat, "ألغِ السائق الثابت");
+    assert.notEqual(String((await get(`/direct-orders/${id}/carriers`, seller!)).data.suggested?.reason ?? ""), String(inHours.suggested.reason), "cancelled: back to the best for the order");
+  } finally {
+    Object.assign(process.env, { DINAR_FIXED_DRIVER: "false", DINAR_CHAT_FULL_CONTROL: "false" });
+  }
+});
+
 setOrderDeliveryNetworkForTests(undefined);
 server.close();
 await pool.end();
