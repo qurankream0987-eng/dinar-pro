@@ -38,6 +38,7 @@ import { executeRegisteredTool, type ToolResult } from "./tool-registry";
 import { executePrivacyTurn } from "./privacy-turn";
 import { executeSettingsControlTurn } from "./settings-control-turn";
 import { decideOrderStep, executeOrderControlTurn } from "./order-control-turn";
+import { decideDeliveryStep, executeDeliveryControlTurn } from "./delivery-control-turn";
 import { executeConnectStatusTurn } from "./connect-status-turn";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -433,9 +434,12 @@ export async function executeProductControlTurn(input: Input): Promise<Turn | nu
 
   if (CONFIRM.test(text) || CANCEL.test(text)) {
     const decision = CONFIRM.test(text) ? "CONFIRM" : "CANCEL";
-    return (await decide(actor, decision)) ?? (await decideOrderStep(actor, decision));
+    return (await decide(actor, decision)) ?? (await decideOrderStep(actor, decision)) ?? (await decideDeliveryStep(actor, decision));
   }
 
+  // Delivery steps by typing or voice, before the older courier fare words (DINAR_DELIVERY_CHAT).
+  const deliveryStep = await executeDeliveryControlTurn(actor, text);
+  if (deliveryStep) return deliveryStep;
   // Order steps by typing: accept, decline, cancel, received, handover code (DINAR_CHAT_FULL_CONTROL).
   const orderStep = await executeOrderControlTurn(actor, text);
   if (orderStep) return orderStep;
