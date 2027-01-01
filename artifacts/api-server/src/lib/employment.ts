@@ -471,6 +471,8 @@ export const ProfileChanges = z
     employmentTypePreferences: z.array(z.enum(EMPLOYMENT_TYPES)).max(4).optional(),
     addPortfolioLink: z.string().trim().max(300).optional(),
     contactPhone: z.string().trim().max(30).nullable().optional(),
+    /** Only the email the person chose to show on their job card (never the login email). */
+    contactEmail: z.string().trim().max(120).regex(/^[^@\s]+@[^@\s]+\.[^@\s]+$/u).nullable().optional(),
     visibility: z.enum(["PRIVATE", "DISCOVERABLE"]).optional(),
   })
   .strict();
@@ -560,6 +562,7 @@ export async function updateOwnProfile(
         : current.portfolioLinks,
       contactPhone,
       contactMode: contactPhone ? "PROFILE_CONTACT" : "NO_DIRECT_CONTACT",
+      contactEmail: changes.contactEmail === undefined ? current.contactEmail : changes.contactEmail?.toLowerCase() ?? null,
       visibility: changes.visibility ?? current.visibility,
     };
     if (next.visibility === "DISCOVERABLE") {
@@ -1058,6 +1061,8 @@ export function candidateCardView(row: ProfileRow, options: { allowContact?: boo
     portfolioLinks: row.portfolioLinks,
     // Only a phone the candidate deliberately added to this profile; never the login phone.
     contactPhone: allowContact && row.contactMode === "PROFILE_CONTACT" ? row.contactPhone : null,
+    // Only an email the candidate chose to show on this card; never the login email.
+    contactEmail: allowContact ? row.contactEmail ?? null : null,
   };
 }
 

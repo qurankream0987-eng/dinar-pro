@@ -1037,6 +1037,13 @@
       "when": 1798813200000,
       "tag": "0147_ride_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 148,
+      "version": "7",
+      "when": 1798816800000,
+      "tag": "0148_candidate_contact_email",
+      "breakpoints": true
     }
   ]
 }

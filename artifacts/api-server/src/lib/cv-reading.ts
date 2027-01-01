@@ -3,9 +3,10 @@
  *
  * The PDF is read with the existing reader (lib/pdf-read, no model). Code picks the job-related facts only:
  * the professional title, years of experience, skills, city and a short summary. They go into the person's
- * own job profile, which stays private until they choose to show it. Nothing personal beyond that is kept in the
- * profile: no phone, email, birth date, ID number, nationality or family status is read into it. A phone in
- * the CV is only mentioned to the person, who adds it themselves if they want employers to call.
+ * own job profile, which stays private until they choose to show it. No birth date, ID number, nationality or
+ * family status is read into it. The CV's phone and email are read but not saved: the reply asks once, with the
+ * button «اعرض رقمي وبريدي على بطاقتي», and only that press puts them on the card for employers (owner,
+ * 2027-01-01: «نعم عدّل»). They can be removed again with a word.
  *
  * DINAR_CV_ATTACH (off by default); it rides on the PDF reader (DINAR_PDF_READ).
  */
@@ -33,7 +34,17 @@ const EMAIL = /[\w.+-]+@[\w-]+\.[\w.]+/u;
 
 const clean = (line: string) => line.replace(/^[\s•·▪●○◦*\-–—]+/u, "").replace(/\s+/gu, " ").trim();
 
-export type CvReading = { changes: ProfileChanges; read: string[]; hasPhone: boolean };
+export type CvReading = { changes: ProfileChanges; read: string[]; hasPhone: boolean; phone?: string; email?: string };
+
+/** The words of the one button, and the message its press sends. */
+export const SHOW_CV_CONTACT = "اعرض رقمي وبريدي على بطاقتي";
+const phoneOf = (text: string): string | undefined => {
+  for (const match of text.matchAll(/\+?\d[\d\s-]{7,16}\d/gu)) {
+    const digits = match[0].replace(/[^\d+]/gu, "");
+    if (/^\+?\d{8,15}$/u.test(digits) && !/^(?:19|20)\d{2}(?:19|20)\d{2}$/u.test(digits)) return digits;
+  }
+  return undefined;
+};
 
 /** Pure: the job-related facts of a CV's text. */
 export function readCv(text: string): CvReading {
@@ -71,7 +82,10 @@ export function readCv(text: string): CvReading {
     changes.city ? `المدينة: ${changes.city}` : null,
     changes.summary ? "نبذة قصيرة" : null,
   ].filter((line): line is string => Boolean(line));
-  return { changes, read, hasPhone: lines.some((line) => PHONE.test(line)) };
+  const joined = lines.join("\n");
+  const phone = phoneOf(joined);
+  const email = joined.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/u)?.[0]?.toLowerCase().slice(0, 120);
+  return { changes, read, hasPhone: Boolean(phone), ...(phone ? { phone } : {}), ...(email ? { email } : {}) };
 }
 
 /** The reply after a CV was read into the profile. */
@@ -81,6 +95,7 @@ export function cvReplyText(reading: CvReading, discoverable: boolean): string {
   const privacy = discoverable
     ? "ملفك ظاهر لأصحاب العمل داخل جاسم."
     : "ملفك خاص وما بيشوفه أصحاب العمل إلا إذا اخترت تظهره.";
-  const phone = reading.hasPhone ? " في رقم بالسيرة وما حطيته بالملف، فإذا بدك أصحاب العمل يتصلوا فيك أضفه أنت لملفك." : "";
+  const found = [reading.phone ? `رقمك ${reading.phone}` : null, reading.email ? `بريدك ${reading.email}` : null].filter(Boolean).join(" و");
+  const phone = found ? ` لقيت بالسيرة ${found}، وما حطيتهم على بطاقتك. إذا بدك أصحاب العمل يتواصلوا معك، اضغط «${SHOW_CV_CONTACT}» وبتظهر بطاقتك لهم ومعها ${reading.phone && reading.email ? "الاثنين" : reading.phone ? "رقمك" : "بريدك"}.` : "";
   return `قرأت سيرتك وحطيت بملفك الوظيفي: ${reading.read.join("، ")}. ${privacy}${phone} قول «سيرتي» لتشوف ملفك وتعدّل عليه أو تظهره، أو «ابحث لي عن وظيفة» وبدوّرلك على اللي بيناسبك.`;
 }
