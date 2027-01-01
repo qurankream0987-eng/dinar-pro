@@ -683,6 +683,33 @@ await test("DS-16 a store's fixed driver for set hours, by typing or voice: sugg
   }
 });
 
+await test("DS-17 bulk price comparison across suppliers: tier price at the quantity, totals, stock and minimum, by typing or voice", async () => {
+  const { quoteAt, rankQuotes } = await import("../src/lib/bulk-compare");
+  const { bulkIntentOf } = await import("../src/ai/bulk-compare-turn");
+  assert.deepEqual([bulkIntentOf("قارن أسعار الجملة لـ 50 كرسي"), bulkIntentOf("أرخص مورد لـ ١٠٠ كوب"), bulkIntentOf("كم سعر 30 طاولة جملة؟"), bulkIntentOf("كم سعر الكرسي")],
+    [{ quantity: 50, query: "كرسي" }, { quantity: 100, query: "كوب" }, { quantity: 30, query: "طاوله" }, null]);
+  const row = { title: "كرسي", area: "خلدا", city: "عمان", currency: "JOD", inventoryMode: "UNLIMITED" as const, availableQuantity: null, reservedQuantity: 0, fulfilmentType: "DELIVERY" as const };
+  const tiered = quoteAt({ ...row, id: "a", sellerName: "متجر أ", unitPrice: "25.000", offerSummary: { wholesaleTiers: [{ minQuantity: 10, unitPrice: "22.000", unitPriceMinor: 22000 }, { minQuantity: 50, unitPrice: "20.000", unitPriceMinor: 20000 }], minOrderQuantity: 5, temporaryOffer: null, expired: false } as any }, 50)!;
+  assert.deepEqual([tiered.unit, tiered.total, tiered.tier, tiered.minimum], ["20.000", "1000.000", true, 5], "the seller's own tier for 50");
+  const few = quoteAt({ ...row, id: "b", sellerName: "متجر ب", unitPrice: "18.000", inventoryMode: "LIMITED", availableQuantity: 20, reservedQuantity: 2, offerSummary: undefined }, 50)!;
+  assert.equal(few.short, 18, "stock does not cover 50");
+  const plain = quoteAt({ ...row, id: "c", sellerName: "متجر ج", unitPrice: "21.000", offerSummary: undefined }, 50)!;
+  const ranked = rankQuotes([few, plain, tiered], new Map([["a", "s1"], ["b", "s2"], ["c", "s3"]]), 50);
+  assert.deepEqual(ranked.map((quote) => quote.listingId), ["a", "c", "b"], "who can supply it first, then the cheapest total");
+  process.env.DINAR_BULK_COMPARE = "true";
+  try {
+    const made = (await request("/ai/conversations", "POST", {}, buyer!.cookie)).data;
+    const response = await fetch(`${base}/ai/conversations/${made.id ?? made.conversation?.id}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie: buyer!.cookie }, body: JSON.stringify({ message: "قارن أسعار الجملة لـ 20 طرد", clientMessageId: randomUUID() }) });
+    const raw = await response.text();
+    const done = raw.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => { try { return JSON.parse(line.slice(5)); } catch { return {}; } }).find((event: any) => event.type === "complete");
+    const control = (done?.assistantMessage?.blocks ?? []).map((block: any) => block.payload?.control).find(Boolean);
+    assert.match(String(control?.title), /طرد/u, raw.slice(0, 400));
+    assert.match(String(control?.lines?.[0]), /للكل/u, JSON.stringify(control));
+  } finally {
+    process.env.DINAR_BULK_COMPARE = "false";
+  }
+});
+
 setOrderDeliveryNetworkForTests(undefined);
 server.close();
 await pool.end();
