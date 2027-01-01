@@ -30,7 +30,7 @@ import { METHOD_LABELS, deliveryOptions, selectDeliveryMethod, type DeliveryMeth
 import { checkoutForActor, orderClosingStepForActor, runOrderAction } from "../routes/marketplace";
 import { STEP_EFFECT, STEP_RULES, type OrderStep } from "./order-control-turn";
 import { afterAcceptance } from "../lib/direct-orders";
-import { answerFare, answerJob, answerProblem, cancelCarrier, deliverOwn, latestDeliveryOf, requestCarrier, type ProblemKind } from "../lib/order-delivery";
+import { answerFare, answerJob, answerProblem, cancelCarrier, deliverOwn, latestDeliveryOf, requestCarrier, type DeclineReason, type ProblemKind } from "../lib/order-delivery";
 import { DELIVERY_STEPS, DELIVERY_STEP_EFFECT, type DeliveryStep } from "./delivery-control-turn";
 import { setOrderContactConsent } from "../lib/order-contact-consent";
 import { confirmCourierFare, proposeCourierFare } from "../lib/courier-economics";
@@ -510,7 +510,7 @@ async function readDeliveryForStep(actorId: string, key: string, tx: any = db): 
     inquiryTitle: String(order.data?.listingTitle ?? ""),
   };
 }
-const DRIVER_STEP_ACTION = { DRIVER_ACCEPT: "ACCEPT", DRIVER_DECLINE: "DECLINE", DRIVER_QUOTE: "QUOTE", DRIVER_WAY: "ON_THE_WAY", DRIVER_DONE: "DELIVERED", DRIVER_PROBLEM: "PROBLEM" } as const;
+const DRIVER_STEP_ACTION = { DRIVER_ACCEPT: "ACCEPT", DRIVER_DECLINE: "DECLINE", DRIVER_QUOTE: "QUOTE", DRIVER_WAY: "ON_THE_WAY", DRIVER_DONE: "DELIVERED", DRIVER_PROBLEM: "PROBLEM", DRIVER_AT_PICKUP: "AT_PICKUP", DRIVER_AT_DROPOFF: "AT_DROPOFF" } as const;
 
 /** Only these names can ever be reviewed or executed; each delegates to an existing authority. */
 export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
@@ -658,7 +658,7 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
       else {
         const row = await latestDeliveryOf(orderId);
         if (!row || row.driverId !== actorId) throw fail(409, "تغيّرت حالة التوصيل");
-        await answerJob({ actorId, id: row.id, market, action: DRIVER_STEP_ACTION[step], ...(step === "DRIVER_QUOTE" ? { fare: String(values.amount) } : {}), ...(step === "DRIVER_DONE" ? { code: String(values.code) } : {}), ...(step === "DRIVER_PROBLEM" ? { problem: String(values.problem) as ProblemKind } : {}) });
+        await answerJob({ actorId, id: row.id, market, action: DRIVER_STEP_ACTION[step], ...(step === "DRIVER_QUOTE" ? { fare: String(values.amount) } : {}), ...(step === "DRIVER_DONE" ? { code: String(values.code) } : {}), ...(step === "DRIVER_PROBLEM" ? { problem: String(values.problem) as ProblemKind } : {}), ...(step === "DRIVER_DECLINE" && values.reason ? { reason: String(values.reason) as DeclineReason } : {}) });
       }
       return { orderId, step };
     },

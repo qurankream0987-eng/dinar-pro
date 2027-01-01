@@ -138,7 +138,7 @@ export async function notifyOrderStatus(
 }
 
 /** One delivery event for one person: the carrier who is asked, or the party who asked. Never throws. */
-export async function notifyCarrierEvent(event: "delivery.requested" | "delivery.assigned" | "delivery.declined" | "delivery.fare_offered" | "delivery.fare_accepted" | "delivery.problem", recipientId: string, orderId: string, deps?: NotifyDeps): Promise<RecipientNotifyResult[]> {
+export async function notifyCarrierEvent(event: "delivery.requested" | "delivery.assigned" | "delivery.declined" | "delivery.fare_offered" | "delivery.fare_accepted" | "delivery.problem" | "delivery.at_pickup" | "delivery.arriving", recipientId: string, orderId: string, deps?: NotifyDeps): Promise<RecipientNotifyResult[]> {
   return notify(event, [recipientId], { orderId }, await resolveDeps(deps));
 }
 
