@@ -31,7 +31,7 @@ import { savedOrderDetails } from "./order-preferences";
 import { CANCEL_MARK, OPEN_DELIVERY, carrierCancelSyncOn, closeDeliveryLink, markCancelled } from "./order-delivery-end";
 import { resolveMarket } from "./markets";
 import { readDeliveryRequest } from "./notify-store";
-import { driverProfileFor, driverWorkBlock, VEHICLE_LABELS, type VehicleType } from "./driver";
+import { driverProfileFor, driverWorkBlock, driverWorkOn, VEHICLE_LABELS, type VehicleType } from "./driver";
 import { deliveryTimelines, noteDelivery } from "./delivery-events";
 import { canAdvance, carrierWordOf, DELIVERY_SOURCE_LABELS, DELIVERY_STATUS_LABELS, deliveryStandardOn, FAILURE_REASON_LABELS, failureReasonOf, fromOrderDelivery, rowStatusOf, standardStatusOf, trackingSteps, type DeliveryStatus } from "./delivery-standard";
 
@@ -210,7 +210,7 @@ async function companyOptions(profiles: ConnectCapabilityProfile[], trip: Trip, 
   return options.filter((option): option is CarrierOption => option !== null);
 }
 
-async function driverOptions(trip: Trip, declined: string[]): Promise<CarrierOption[]> {
+async function driverOptions(trip: Trip, declined: string[], dropoff: Pick<DeliveryPlace, "city" | "area"> | null = trip.dropoff): Promise<CarrierOption[]> {
   const rows = await db
     .select({ profile: driverProfiles, name: users.displayName })
     .from(driverProfiles)
@@ -219,14 +219,23 @@ async function driverOptions(trip: Trip, declined: string[]): Promise<CarrierOpt
     .limit(200);
   const serves = (profile: typeof driverProfiles.$inferSelect, place: DeliveryPlace) =>
     (profile.serviceAreas ?? []).some((area) => sameCourierCity(area, place.area) || sameCourierCity(area, place.city));
+  const work = driverWorkOn();
+  const now = Date.now();
+  // Heading back to the buyer's area: a job on the way reaches them even from outside their own city.
+  const heading = (profile: typeof driverProfiles.$inferSelect) => Boolean(work && dropoff && profile.headingArea && profile.headingUntil && profile.headingUntil.getTime() > now && (sameCourierCity(profile.headingArea, dropoff.area) || sameCourierCity(profile.headingArea, dropoff.city)));
+  // Working only inside their own areas: the pickup must be in one of them.
+  const reaches = (profile: typeof driverProfiles.$inferSelect) => (work && profile.zoneOnly && profile.serviceAreas?.length ? serves(profile, trip.pickup) : sameCourierCity(profile.serviceCity, trip.pickup.city) || serves(profile, trip.pickup));
+  // The kinds of goods they carry, when both sides are known.
+  const kinds = work ? orderTypesOf(trip.title) : [];
+  const carries = (profile: typeof driverProfiles.$inferSelect) => !kinds.length || !(profile.shipmentTypes ?? []).length || kinds.some((kind) => (profile.shipmentTypes ?? []).includes(kind));
   return rows
-    .filter(({ profile }) => ![trip.order.buyerId, trip.order.sellerId, ...declined].includes(profile.userId) && (sameCourierCity(profile.serviceCity, trip.pickup.city) || serves(profile, trip.pickup)))
+    .filter(({ profile }) => ![trip.order.buyerId, trip.order.sellerId, ...declined].includes(profile.userId) && (reaches(profile) || heading(profile)) && carries(profile))
     // Those who named the pickup area first, then those who wrote their fee.
     .sort((a, b) => Number(serves(b.profile, trip.pickup)) - Number(serves(a.profile, trip.pickup)) || Number(Boolean(b.profile.deliveryPriceNote)) - Number(Boolean(a.profile.deliveryPriceNote)))
     .slice(0, MAX_DRIVERS)
     .map(({ profile, name }) => ({
       id: `d:${profile.id}`, kind: "DRIVER" as const, name: profile.companyName ?? name,
-      note: [profile.companyName ? "شركة توصيل" : profile.vehicleType ? VEHICLE_LABELS[profile.vehicleType as VehicleType] : null, profile.workingHoursNote].filter(Boolean).join(" · ") || null,
+      note: [profile.companyName ? "شركة توصيل" : profile.vehicleType ? VEHICLE_LABELS[profile.vehicleType as VehicleType] : null, profile.workingHoursNote, heading(profile) ? `في طريق عودته إلى ${profile.headingArea}` : null].filter(Boolean).join(" · ") || null,
       // With a price per order the written fee is only what the driver usually asks.
       fee: deliveryFareOn() ? (profile.deliveryPriceNote ? `يعرض أجرته لهذا الطلب، وعادةً: ${profile.deliveryPriceNote}` : "يعرض أجرته لهذا الطلب وتقبلها قبل أن يبدأ") : profile.deliveryPriceNote,
       asks: [],
@@ -276,7 +285,7 @@ export async function carrierOptions(input: { actorId: string; orderId: string; 
   const profiles = (await openConnectProfiles(input.market.id).catch((): ConnectCapabilityProfile[] => [])).filter((profile) => profile.kindHint.kind === "DELIVERY" && (!input.only || input.only === `c:${profile.partnerId}`) && !past.some((row) => row.partnerId === profile.partnerId && row.status !== "CANCELLED"));
   const [companies, drivers] = await Promise.all([
     companyOptions(profiles, trip, input.actorId, input.market, dropoff),
-    driverOptions(trip, past.filter((row) => ["DECLINED", "EXPIRED"].includes(row.status)).map((row) => row.driverId ?? "")),
+    driverOptions(trip, past.filter((row) => ["DECLINED", "EXPIRED"].includes(row.status)).map((row) => row.driverId ?? ""), dropoff),
   ]);
   const priced = await withTablePrices([...companies.filter((option) => option.kind === "SYSTEM"), ...companies.filter((option) => option.kind === "LINK"), ...drivers], trip.order, dropoff);
   return { payer: trip.role, collect: trip.collect, ...suggestCarrier(priced) };

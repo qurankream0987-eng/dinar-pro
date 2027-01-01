@@ -242,7 +242,9 @@ async function onboardingStep(ctx: Context, text: string, lead = "", companyName
   const missing = missingDriverFields(profile, ctx.market);
   if (missing.length) {
     const ask =
-      missing[0] === "vehicleType"
+      missing[0] === "documentsDeclaredAt"
+        ? "هل تملك رخصة قيادة سارية ورخصة مركبة وتأمينًا؟ إن كان نعم اكتب «أملك الرخصة والتأمين». تراجعها الإدارة قبل الاعتماد، ولا يحفظ جاسم أرقامها. ويمكنك إضافة «مناطق عملي: …» و«أوقات عملي: …» و«أنواع الشحنات: …»."
+        : missing[0] === "vehicleType"
         ? "ما نوع مركبتك؟ سيارة، دراجة نارية، أو دراجة هوائية."
         : `في أي مدينة ستعمل؟${known.length ? ` مثل: ${known.slice(0, 4).join("، ")}.` : ""}`;
     return turn(

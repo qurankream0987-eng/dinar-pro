@@ -1016,6 +1016,13 @@
       "when": 1798802400000,
       "tag": "0144_delivery_own",
       "breakpoints": true
+    },
+    {
+      "idx": 145,
+      "version": "7",
+      "when": 1798806000000,
+      "tag": "0145_driver_work",
+      "breakpoints": true
     }
   ]
 }
