@@ -12,6 +12,8 @@
  *        search offers none, a lived-in home offers none, and the flag off offers none.
  *  SN-05 CV attach: a CV sent in the chat fills the person's own job profile with job facts only; the profile
  *        stays private; the phone in the CV is not put in the profile; off, the file is an ordinary document.
+ *  SN-06 no job found: with no profile Jassim asks for the CV; with a field it names businesses in that field and
+ *        sends them nothing; off, the old empty line stays.
  */
 import "./listing-photo-shim";
 import { test } from "node:test";
@@ -226,6 +228,23 @@ test("SN-05 CV attach: a CV fills the person's own private job profile with job 
   } finally {
     delete process.env.DINAR_PDF_READ;
     delete process.env.DINAR_CV_ATTACH;
+  }
+});
+
+test("SN-06 no job found: ask for the CV, or name businesses in the field; nothing is sent", async () => {
+  const { fieldOf } = await import("../src/lib/job-fallback");
+  assert.equal(fieldOf(["محاسب"], "محاسب قانوني"), "محاسب محاسب قانوني");
+  const TOKEN = [...randomUUID().slice(0, 6)].map((char) => "قمزدلفنسعرطبكهوج"[parseInt(char, 16)] ?? "ق").join("");
+  const seeker = await register("باحث عن عمل");
+  Object.assign(process.env, { DINAR_JOB_FALLBACK: "true", DINAR_PDF_READ: "true", DINAR_CV_ATTACH: "true" });
+  try {
+    const none = await say(seeker, await conversation(seeker), `ابحث لي عن وظيفة ${TOKEN}`);
+    assert.match(none.text, /أرسل سيرتك الذاتية كملف PDF/u, none.text);
+    delete process.env.DINAR_JOB_FALLBACK;
+    const off = await say(seeker, await conversation(seeker), `ابحث لي عن وظيفة ${TOKEN}`);
+    assert.doesNotMatch(off.text, /سيرتك/u, "off: the old empty line");
+  } finally {
+    for (const key of ["DINAR_JOB_FALLBACK", "DINAR_PDF_READ", "DINAR_CV_ATTACH"]) delete process.env[key];
   }
 });
 
