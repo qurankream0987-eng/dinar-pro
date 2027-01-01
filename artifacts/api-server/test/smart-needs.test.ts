@@ -1,0 +1,118 @@
+/**
+ * Smart needs (owner, 2027-01-01): what Jassim understands and offers without the model. Disposable local
+ * PostgreSQL only; no provider, no network, no model.
+ *
+ *  SN-01 pure: a need said without naming a service is read by a table in code; a message that names its own
+ *        product, asks to sell, or says more than a need is left alone.
+ *  SN-02 chat: «شعري طويل» finds the barber with a warm line; with the flag off it is an ordinary search; a need
+ *        with nothing published offers the next step in words and writes nothing.
+ */
+import "./listing-photo-shim";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { db, markets, pool, serviceRequests } from "@workspace/db";
+import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
+
+requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
+delete process.env.BDINAR_COMMERCE_MODE;
+const { default: app } = await import("../src/app");
+const { implicitNeedOf } = await import("../src/ai/implicit-needs");
+app.locals.conversationModelGateway = {
+  async proposeToolCall() {
+    return { id: "c", name: "dinarConversationTurn", arguments: JSON.stringify({ responseKind: "CONVERSATIONAL_RESPONSE", confidence: 0.9, conversationalReply: "إجابة عامة." }) };
+  },
+};
+const server = app.listen(0, "127.0.0.1");
+await new Promise<void>((resolve) => server.once("listening", resolve));
+const base = `http://127.0.0.1:${(server.address() as any).port}/api`;
+let ip = 0;
+async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie), cookie);
+  const response = await fetch(base + path, {
+    method,
+    headers: { ...(method !== "GET" ? { "content-type": "application/json" } : {}), ...(cookie ? { cookie } : {}), ...(path.startsWith("/auth/") ? { "X-Forwarded-For": `198.51.${Math.floor(ip / 250)}.${(ip++ % 250) + 1}` } : {}) },
+    body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
+  });
+  const raw = await response.text();
+  let data: any;
+  try { data = JSON.parse(raw); } catch { data = undefined; }
+  return { status: response.status, data, raw, cookie: response.headers.get("set-cookie")?.split(";")[0] ?? "" };
+}
+const phoneBase = 55_300_000 + ((Date.now() + process.pid) % 90_000);
+let offset = 0;
+async function register(name: string) {
+  const phoneNumber = String(phoneBase + 3 * offset++);
+  const started = await request("/auth/phone-verification/challenges", "POST", { phoneCountryCode: "+965", phoneNumber });
+  const verified = await request("/auth/phone-verification/challenges/verify", "POST", { challengeId: started.data.challengeId, code: started.data.developmentCode });
+  const password = `Needs-${randomUUID().slice(0, 10)}!`;
+  const created = await request("/auth/register", "POST", { displayName: name, phoneCountryCode: "+965", phoneNumber, accountCountry: "KW", password, confirmPassword: password, acceptTerms: true, verificationToken: verified.data.verificationToken });
+  assert.equal(created.status, 201, created.raw);
+  assert.equal((await request("/account/market", "PATCH", { marketId: "JO" }, created.cookie)).status, 200);
+  return { id: created.data.user.id as string, cookie: created.cookie };
+}
+await db.update(markets).set({ isActive: true, status: "ACTIVE" }).where(eq(markets.id, "JO"));
+const [seller, buyer] = await Promise.all(["حلاق الحي", "باحث عن حلاق"].map(register));
+const conversation = async (who: { cookie: string }) => { const made = (await request("/ai/conversations", "POST", {}, who.cookie)).data; return (made.id ?? made.conversation?.id) as string; };
+/** The assistant's text and the listing ids it showed. */
+async function say(who: { cookie: string }, conv: string, message: string) {
+  const response = await fetch(`${base}/ai/conversations/${conv}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie: who.cookie }, body: JSON.stringify({ message, clientMessageId: randomUUID() }) });
+  const raw = await response.text();
+  const done = raw.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => { try { return JSON.parse(line.slice(5)); } catch { return {}; } }).find((event: any) => event.type === "complete");
+  assert.ok(done, `${message}: ${raw.slice(0, 300)}`);
+  const ids = (done.assistantMessage?.blocks ?? []).flatMap((block: any) => block.payload?.resourceIds ?? block.resourceIds ?? []);
+  return { text: String(done.assistantMessage?.body ?? ""), ids: ids as string[] };
+}
+
+test("SN-01 pure: a need said without naming a service is read by a table in code", () => {
+  assert.equal(implicitNeedOf("جاسم جعان شو في أكل")?.key, "HUNGRY");
+  assert.equal(implicitNeedOf("انا جوعان")?.key, "HUNGRY");
+  assert.equal(implicitNeedOf("شعري طويل")?.key, "HAIRCUT");
+  assert.equal(implicitNeedOf("هاتفي انكسر")?.key, "PHONE_REPAIR");
+  assert.equal(implicitNeedOf("جوالي خربان")?.key, "PHONE_REPAIR");
+  assert.equal(implicitNeedOf("سيارتي خربت")?.key, "CAR_REPAIR");
+  assert.equal(implicitNeedOf("المكيف ما بيبرد")?.key, "AC_REPAIR");
+  assert.equal(implicitNeedOf("في تسريب بالحمام")?.key, "PLUMBER");
+  assert.equal(implicitNeedOf("الكهربا قطعت")?.key, "ELECTRICIAN");
+  assert.equal(implicitNeedOf("بدي انقل عفشي")?.key, "MOVING");
+  assert.equal(implicitNeedOf("عطشان")?.key, "THIRSTY");
+  assert.equal(implicitNeedOf("هاتفي انكسر")?.search, "صيانة هواتف");
+  // A product named, a sale, an explicit search, or a long story: left as they are.
+  assert.equal(implicitNeedOf("ابحث عن حلاق"), null);
+  assert.equal(implicitNeedOf("ابيع هاتفي انكسر شاشته"), null);
+  assert.equal(implicitNeedOf("احتاج صيانة هواتف"), null);
+  assert.equal(implicitNeedOf("هاتفي انكسر امبارح وانا راجع من الشغل وبدي اعرف شو اعمل هلأ"), null);
+  assert.equal(implicitNeedOf("كرسي مكتب"), null);
+});
+
+test("SN-02 chat: a need finds the service with a warm line; off, or nothing published, changes nothing", async () => {
+  const TOKEN = randomUUID().slice(0, 4);
+  const made = await request("/listings", "POST", { title: `حلاق رجالي ${TOKEN}`, description: "حلاقة شعر ودقن في خلدا", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان", attributes: {}, unitPrice: "5.000", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "SERVICE", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, contactPhone: "+962790000321" }, seller!.cookie);
+  assert.equal(made.status, 201, made.raw);
+  const listingId = made.data.id as string;
+  process.env.DINAR_IMPLICIT_NEEDS = "true";
+  try {
+    const chat = await conversation(buyer!);
+    const hair = await say(buyer!, chat, "شعري طويل");
+    assert.match(hair.text, /حلاق/u);
+    assert.match(hair.text, /ممكن يناسبوك/u, "the line says what Jassim understood, warmly");
+    assert.ok(hair.ids.includes(listingId), `the barber is shown: ${JSON.stringify(hair)}`);
+    const before = (await db.select({ id: serviceRequests.id }).from(serviceRequests).where(eq(serviceRequests.requesterId, buyer!.id))).length;
+    const car = await say(buyer!, chat, "سيارتي خربت");
+    assert.match(car.text, /ميكانيكي/u);
+    assert.match(car.text, /بعد ما توافق/u, "the next step is only offered");
+    assert.equal((await db.select({ id: serviceRequests.id }).from(serviceRequests).where(eq(serviceRequests.requesterId, buyer!.id))).length, before, "nothing is written");
+    delete process.env.DINAR_IMPLICIT_NEEDS;
+    const off = await say(buyer!, await conversation(buyer!), "شعري طويل");
+    assert.doesNotMatch(off.text, /ممكن يناسبوك/u, "off: the old path answers");
+  } finally {
+    delete process.env.DINAR_IMPLICIT_NEEDS;
+  }
+});
+
+test.after(async () => {
+  server.close();
+  await pool.end();
+});
