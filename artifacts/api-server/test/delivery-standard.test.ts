@@ -555,6 +555,38 @@ await test("DS-13 how a driver works, in their own words: areas and only them, h
   }
 });
 
+await test("DS-14 the merchant's deliveries at once: grouped by the buyer's area, one carrier proposed per group, sent after «نعم», and the day told by its own times", async () => {
+  const conversation = async (who: { cookie: string }) => { const made = (await request("/ai/conversations", "POST", {}, who.cookie)).data; return (made.id ?? made.conversation?.id) as string; };
+  async function say(who: { cookie: string }, conv: string, message: string) {
+    const response = await fetch(`${base}/ai/conversations/${conv}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie: who.cookie }, body: JSON.stringify({ message, clientMessageId: randomUUID() }) });
+    const raw = await response.text();
+    const done = raw.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => { try { return JSON.parse(line.slice(5)); } catch { return {}; } }).find((event: any) => event.type === "complete");
+    assert.ok(done, `${message}: ${raw.slice(0, 300)}`);
+    return ((done.assistantMessage?.blocks ?? []).map((block: any) => block.payload?.control).find(Boolean) ?? {}) as { title?: string; lines?: string[] };
+  }
+  const fresh = [await live("DELIVERY"), await live("DELIVERY"), await live("DELIVERY")];
+  const chat = await conversation(seller!);
+  process.env.DINAR_MERCHANT_DISPATCH = "false";
+  assert.doesNotMatch(String((await say(seller!, chat, "وزع طلباتي")).title ?? ""), /^توزيع/u, "off: not a dispatch");
+  process.env.DINAR_MERCHANT_DISPATCH = "true";
+  try {
+    const review = await say(seller!, chat, "وزع طلباتي");
+    assert.match(String(review.title), /^توزيع \d+ طلبات على/u, JSON.stringify(review));
+    assert.ok(review.lines?.some((line) => /الجبيهة: \d+ طلبات ← /u.test(line)), "one carrier proposed for the area's orders");
+    for (const id of fresh) assert.equal((await db.select().from(orderDeliveries).where(eq(orderDeliveries.orderId, id))).length, 0, "nothing before «نعم»");
+    const done = await say(seller!, chat, "نعم");
+    assert.match(String(done.title), /^أُرسل \d+/u, JSON.stringify(done));
+    for (const id of fresh) assert.equal((await db.select().from(orderDeliveries).where(eq(orderDeliveries.orderId, id)))[0]?.status, "REQUESTED", "each order is a request the carrier answers");
+    await db.update(orderDeliveries).set({ updatedAt: new Date(Date.now() - 25 * 60_000) }).where(eq(orderDeliveries.orderId, fresh[0]!));
+    const day = await say(seller!, chat, "ملخص التوصيل اليوم");
+    assert.match(String(day.title), /توصيل طلباتك اليوم/u);
+    assert.ok(day.lines?.some((line) => /بانتظار رد الموصّل: \d+/u.test(line)));
+    assert.ok(day.lines?.some((line) => /بلا رد منذ 2\d دقيقة/u.test(line)), "late by Jassim's own clock: " + JSON.stringify(day.lines));
+  } finally {
+    process.env.DINAR_MERCHANT_DISPATCH = "false";
+  }
+});
+
 setOrderDeliveryNetworkForTests(undefined);
 server.close();
 await pool.end();
