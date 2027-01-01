@@ -3,6 +3,7 @@ import { recordListingView } from "../lib/listing-views";
 import { quickSellEnabled, sellerBrand } from "../ai/quick-sell";
 import { countAr } from "../lib/arabic-count";
 import { warm, warmWordingEnabled } from "../lib/warm-wording";
+import { fittingOfferLine } from "../lib/fitting-offers";
 import { unifiedConnectCards } from "../connect/conversation";
 import type { ListingEditExtractor } from "../ai/listing-edit-extraction";
 import { CountryLegalReadinessError } from "../lib/country-legal-readiness";
@@ -3516,7 +3517,10 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
             : searchState?.filters.length
               ? warmWordingEnabled() ? warm.searchEmptyFiltered : "لم أجد عروضًا منشورة مطابقة في سوقك الحالي. جرّب إزالة أحد الشروط، مثل السعر أو المدينة، أو اكتب «امسح الفلاتر»."
               : warmWordingEnabled() ? warm.searchEmpty : "لم أجد عروضًا منشورة مطابقة في سوقك الحالي. جرّب كلمات أخرى أو تصنيفًا أوسع."
-    ) + marketNote;
+    ) + marketNote + (toolResult.kind === "RESOURCE" && toolResult.listings.length === 1
+      // fitting-offers.ts: one extra offer only when the opened listing itself makes it fit.
+      ? await fittingOfferLine(market, toolResult.listings[0]!.id, req.actor!.id).then((line) => (line ? ` ${line}` : "")).catch(() => "")
+      : "");
     const organicCount = toolResult.listings.filter((listing) => !listing.isSponsored).length;
     const paidDemandCount = toolResult.listings.length - organicCount;
     const demandText =
