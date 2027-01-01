@@ -30,7 +30,7 @@ import { METHOD_LABELS, deliveryOptions, selectDeliveryMethod, type DeliveryMeth
 import { checkoutForActor, orderClosingStepForActor, runOrderAction } from "../routes/marketplace";
 import { STEP_EFFECT, STEP_RULES, type OrderStep } from "./order-control-turn";
 import { afterAcceptance } from "../lib/direct-orders";
-import { answerFare, answerJob, cancelCarrier, deliverOwn, latestDeliveryOf, requestCarrier } from "../lib/order-delivery";
+import { answerFare, answerJob, answerProblem, cancelCarrier, deliverOwn, latestDeliveryOf, requestCarrier, type ProblemKind } from "../lib/order-delivery";
 import { DELIVERY_STEPS, DELIVERY_STEP_EFFECT, type DeliveryStep } from "./delivery-control-turn";
 import { setOrderContactConsent } from "../lib/order-contact-consent";
 import { confirmCourierFare, proposeCourierFare } from "../lib/courier-economics";
@@ -510,7 +510,7 @@ async function readDeliveryForStep(actorId: string, key: string, tx: any = db): 
     inquiryTitle: String(order.data?.listingTitle ?? ""),
   };
 }
-const DRIVER_STEP_ACTION = { DRIVER_ACCEPT: "ACCEPT", DRIVER_DECLINE: "DECLINE", DRIVER_QUOTE: "QUOTE", DRIVER_WAY: "ON_THE_WAY", DRIVER_DONE: "DELIVERED" } as const;
+const DRIVER_STEP_ACTION = { DRIVER_ACCEPT: "ACCEPT", DRIVER_DECLINE: "DECLINE", DRIVER_QUOTE: "QUOTE", DRIVER_WAY: "ON_THE_WAY", DRIVER_DONE: "DELIVERED", DRIVER_PROBLEM: "PROBLEM" } as const;
 
 /** Only these names can ever be reviewed or executed; each delegates to an existing authority. */
 export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
@@ -654,10 +654,11 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
       else if (step === "FARE_YES" || step === "FARE_NO") await answerFare({ ...input, accept: step === "FARE_YES", ...(step === "FARE_YES" ? { fare: Number(values.fare) } : {}) });
       else if (step === "OWN_START" || step === "OWN_WAY") await deliverOwn({ ...input, step: step === "OWN_START" ? "START" : "ON_THE_WAY" });
       else if (step === "CANCEL") await cancelCarrier(input);
+      else if (step === "PROBLEM_RETRY" || step === "PROBLEM_RETURN") await answerProblem({ ...input, decision: step === "PROBLEM_RETRY" ? "RETRY" : "RETURN" });
       else {
         const row = await latestDeliveryOf(orderId);
         if (!row || row.driverId !== actorId) throw fail(409, "تغيّرت حالة التوصيل");
-        await answerJob({ actorId, id: row.id, market, action: DRIVER_STEP_ACTION[step], ...(step === "DRIVER_QUOTE" ? { fare: String(values.amount) } : {}), ...(step === "DRIVER_DONE" ? { code: String(values.code) } : {}) });
+        await answerJob({ actorId, id: row.id, market, action: DRIVER_STEP_ACTION[step], ...(step === "DRIVER_QUOTE" ? { fare: String(values.amount) } : {}), ...(step === "DRIVER_DONE" ? { code: String(values.code) } : {}), ...(step === "DRIVER_PROBLEM" ? { problem: String(values.problem) as ProblemKind } : {}) });
       }
       return { orderId, step };
     },

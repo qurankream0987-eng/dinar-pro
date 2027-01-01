@@ -422,6 +422,56 @@ await test("DS-10 every delivery step by words, the same path as the card: each 
   }
 });
 
+await test("DS-11 the driver at the door: both parties hear it at once, the seller decides, and the driver's day is told from agreed fares only", async () => {
+  const conversation = async (who: { cookie: string }) => { const made = (await request("/ai/conversations", "POST", {}, who.cookie)).data; return (made.id ?? made.conversation?.id) as string; };
+  async function say(who: { cookie: string }, conv: string, message: string) {
+    const response = await fetch(`${base}/ai/conversations/${conv}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie: who.cookie }, body: JSON.stringify({ message, clientMessageId: randomUUID() }) });
+    const raw = await response.text();
+    const done = raw.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => { try { return JSON.parse(line.slice(5)); } catch { return {}; } }).find((event: any) => event.type === "complete");
+    assert.ok(done, `${message}: ${raw.slice(0, 300)}`);
+    return ((done.assistantMessage?.blocks ?? []).map((block: any) => block.payload?.control).find(Boolean) ?? {}) as { title?: string; lines?: string[] };
+  }
+  Object.assign(process.env, { DINAR_DELIVERY_PROBLEMS: "true", DINAR_DELIVERY_CHAT: "true", DINAR_CHAT_FULL_CONTROL: "true" });
+  try {
+    const first = await live("DELIVERY");
+    assert.equal((await post(`/direct-orders/${first}/carrier`, { option: `d:${second}` }, seller!)).status, 201);
+    const fresh = (await get("/delivery-jobs", other!)).data.jobs.filter((row: any) => row.status === "REQUESTED").at(-1);
+    assert.ok(fresh.carrying >= 1, "a new request says the driver still carries another");
+    assert.equal((await post(`/delivery-jobs/${fresh.id}`, { action: "ACCEPT" }, other!)).status, 200);
+    await orderAnnouncementsSettled();
+    const logged = getRecentNotifyLogsForTests().length;
+    assert.equal((await post(`/delivery-jobs/${fresh.id}`, { action: "PROBLEM", problem: "BUYER_UNAVAILABLE" }, other!)).status, 200);
+    assert.deepEqual((await told(logged)).map(String).sort(), [["delivery.problem", buyer!.id], ["delivery.problem", seller!.id]].map(String).sort(), "both parties at once");
+    const [forSeller, forBuyer] = [(await get(`/direct-orders/${first}`, seller!)).data.carrier.current, (await get(`/direct-orders/${first}`, buyer!)).data.carrier.current];
+    assert.deepEqual([forSeller.problem.kind, forSeller.canAnswerProblem, forBuyer.canAnswerProblem], ["BUYER_UNAVAILABLE", true, false]);
+    assert.equal((await post(`/direct-orders/${first}/carrier/problem`, { decision: "RETURN" }, buyer!)).status, 403, "the seller decides");
+    assert.equal((await post(`/direct-orders/${first}/carrier/problem`, { decision: "RETRY" }, seller!)).data.carrier.current.problem, undefined, "try again: the driver keeps it");
+    assert.equal((await post(`/delivery-jobs/${fresh.id}`, { action: "ON_THE_WAY" }, other!)).status, 200);
+    assert.equal((await post(`/delivery-jobs/${fresh.id}`, { action: "DELIVERED", code: await codeOf(first) }, other!)).status, 200);
+    const next = await live("DELIVERY");
+    assert.equal((await post(`/direct-orders/${next}/carrier`, { option: `d:${second}` }, seller!)).status, 201);
+    const job = (await get("/delivery-jobs", other!)).data.jobs.filter((row: any) => row.status === "REQUESTED").at(-1);
+    assert.equal((await post(`/delivery-jobs/${job.id}`, { action: "ACCEPT" }, other!)).status, 200);
+    const driverChat = await conversation(other!);
+    const reported = await say(other!, driverChat, `المشتري مش موجود #${next.slice(0, 8)}`);
+    assert.match(String(reported.title), /إبلاغ الطرفين/u, JSON.stringify(reported));
+    await say(other!, driverChat, "نعم");
+    const sellerChat = await conversation(seller!);
+    assert.match(String((await say(seller!, sellerChat, "رجعه لي")).title), /إرجاع الطلب/u);
+    await say(seller!, sellerChat, "نعم");
+    assert.equal((await db.select().from(orderDeliveries).where(eq(orderDeliveries.orderId, next)))[0]!.status, "CANCELLED");
+    const last = (await logOf(next)).at(-1)!;
+    assert.deepEqual([last.status, last.source, last.reason], ["FAILED", "PARTY", "BUYER_UNAVAILABLE"]);
+    const day = await say(other!, driverChat, "دخلي اليوم");
+    assert.match(String(day.title), /توصيلاتك في آخر 24 ساعة/u);
+    assert.ok(day.lines?.some((line) => /سلّمت \d+/u.test(line)), JSON.stringify(day));
+  } finally {
+    Object.assign(process.env, { DINAR_DELIVERY_PROBLEMS: "false", DINAR_DELIVERY_CHAT: "false", DINAR_CHAT_FULL_CONTROL: "false" });
+  }
+  const off = await live("DELIVERY");
+  assert.equal((await post(`/direct-orders/${off}/carrier/problem`, { decision: "RETRY" }, seller!)).status, 404, "off: no problem step");
+});
+
 setOrderDeliveryNetworkForTests(undefined);
 server.close();
 await pool.end();
