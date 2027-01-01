@@ -2,6 +2,7 @@ import { withoutEndedTrialLinks } from "../lib/trial-accounts";
 import { recordListingView } from "../lib/listing-views";
 import { quickSellEnabled, sellerBrand } from "../ai/quick-sell";
 import { countAr } from "../lib/arabic-count";
+import { warm, warmWordingEnabled } from "../lib/warm-wording";
 import { unifiedConnectCards } from "../connect/conversation";
 import type { ListingEditExtractor } from "../ai/listing-edit-extraction";
 import { CountryLegalReadinessError } from "../lib/country-legal-readiness";
@@ -3507,12 +3508,14 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
             ? `وجدت ${toolResult.listings.filter((listing) => !listing.isSponsored).length - toolResult.query.complements.length} ${toolResult.listings.filter((listing) => !listing.isSponsored).length - toolResult.query.complements.length === 1 ? "عرضًا منشورًا يطابق" : "عروض منشورة تطابق"} طلبك. ${toolResult.query.complementNote}`
           : toolResult.listings.length
             // P2: the count is the organic results; the labelled ad unit is not one of them.
-            ? `وجدت ${countAr(toolResult.listings.filter((listing) => !listing.isSponsored).length, { one: "عرضًا منشورًا واحدًا يطابق", two: "عرضين منشورين يطابقان", few: "عروض منشورة تطابق", many: "عرضًا منشورًا تطابق" })} طلبك. راجع التفاصيل الحالية من بطاقات العرض.`
+            ? warmWordingEnabled()
+              ? warm.searchFound(toolResult.listings.filter((listing) => !listing.isSponsored).length)
+              : `وجدت ${countAr(toolResult.listings.filter((listing) => !listing.isSponsored).length, { one: "عرضًا منشورًا واحدًا يطابق", two: "عرضين منشورين يطابقان", few: "عروض منشورة تطابق", many: "عرضًا منشورًا تطابق" })} طلبك. راجع التفاصيل الحالية من بطاقات العرض.`
             : typeof toolResult.query.aboveBudget === "string"
               ? `لا يوجد ما يطابق طلبك ضمن هذا السعر. الأقرب ${toolResult.query.aboveBudget}، وهو فوق الحد الذي ذكرته.`
             : searchState?.filters.length
-              ? "لم أجد عروضًا منشورة مطابقة في سوقك الحالي. جرّب إزالة أحد الشروط، مثل السعر أو المدينة، أو اكتب «امسح الفلاتر»."
-              : "لم أجد عروضًا منشورة مطابقة في سوقك الحالي. جرّب كلمات أخرى أو تصنيفًا أوسع."
+              ? warmWordingEnabled() ? warm.searchEmptyFiltered : "لم أجد عروضًا منشورة مطابقة في سوقك الحالي. جرّب إزالة أحد الشروط، مثل السعر أو المدينة، أو اكتب «امسح الفلاتر»."
+              : warmWordingEnabled() ? warm.searchEmpty : "لم أجد عروضًا منشورة مطابقة في سوقك الحالي. جرّب كلمات أخرى أو تصنيفًا أوسع."
     ) + marketNote;
     const organicCount = toolResult.listings.filter((listing) => !listing.isSponsored).length;
     const paidDemandCount = toolResult.listings.length - organicCount;

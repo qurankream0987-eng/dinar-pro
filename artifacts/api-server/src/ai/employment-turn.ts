@@ -8,6 +8,7 @@
  * an explicit confirmation from the same actor must apply.
  */
 import { countAr } from "../lib/arabic-count";
+import { warm, warmWordingEnabled } from "../lib/warm-wording";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -685,9 +686,11 @@ async function renderJobResults(actorId: string, market: Market, state: JobSearc
   ];
   return {
     surface: "JOB_SEARCH_RESULTS",
-    prompt: rows.length
-      ? `وجدت ${countAr(rows.length, { one: "وظيفة واحدة", two: "وظيفتين", few: "وظائف", many: "وظيفة" })} في جاسم حسب طلبك.`
-      : "لم أجد وظائف منشورة في جاسم تطابق طلبك حاليًا. جرّب إزالة أحد الشروط.",
+    prompt: warmWordingEnabled()
+      ? rows.length ? warm.jobsFound(rows.length) : warm.jobsEmpty
+      : rows.length
+        ? `وجدت ${countAr(rows.length, { one: "وظيفة واحدة", two: "وظيفتين", few: "وظائف", many: "وظيفة" })} في جاسم حسب طلبك.`
+        : "لم أجد وظائف منشورة في جاسم تطابق طلبك حاليًا. جرّب إزالة أحد الشروط.",
     query: { kind: "EMPLOYMENT", ownerId: actorId, view: "JOB_SEARCH", jobSearch: state, ...(parentResultSetId ? { parentResultSetId } : {}) },
     resourceIds: rows.map((row) => row.id),
     employment: { jobs: jobsView, filters },
@@ -761,7 +764,7 @@ async function renderCandidates(actorId: string, market: Market, state: Candidat
     : "";
   return {
     surface: "CANDIDATE_SEARCH_RESULTS",
-    prompt: `${rows.length ? `وجدت ${rows.length} ملفات مهنية ظاهرة تطابق المعايير المهنية.` : "لم أجد ملفات مهنية ظاهرة تطابق هذه المعايير المهنية."}${ignored}`,
+    prompt: `${warmWordingEnabled() ? (rows.length ? warm.candidatesFound(rows.length) : warm.candidatesEmpty) : rows.length ? `وجدت ${rows.length} ملفات مهنية ظاهرة تطابق المعايير المهنية.` : "لم أجد ملفات مهنية ظاهرة تطابق هذه المعايير المهنية."}${ignored}`,
     query: { kind: "EMPLOYMENT", ownerId: actorId, view: "CANDIDATE_SEARCH", candidateSearch: state, ...(parentResultSetId ? { parentResultSetId } : {}) },
     resourceIds: rows.map((row) => row.id),
     employment: {
