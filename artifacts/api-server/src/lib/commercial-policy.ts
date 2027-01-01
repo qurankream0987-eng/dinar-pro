@@ -189,12 +189,24 @@ export async function getCommercialPolicy(marketId: string, tx: any = db, now = 
   return storedPolicy(row);
 }
 
+/**
+ * Versions stored before the rename still call the plans «دينار جو / دينار برو / دينار بزنس». The owner
+ * renamed them to «جاسم …» (2027-01-01): the stored name is read with the new brand, and the plan's id,
+ * price and payment product stay exactly as stored.
+ */
+function withJassimPlanNames<T extends { subscriptionPlans: { plans: Record<string, { nameAr: string } | undefined> } }>(policy: T): T {
+  const plans = Object.fromEntries(
+    Object.entries(policy.subscriptionPlans.plans).map(([code, plan]) => [code, plan && /^دينار\s/u.test(plan.nameAr) ? { ...plan, nameAr: plan.nameAr.replace(/^دينار\s/u, "جاسم ") } : plan]),
+  );
+  return { ...policy, subscriptionPlans: { ...policy.subscriptionPlans, plans } };
+}
+
 function storedPolicy(row: typeof commercialPolicies.$inferSelect): CommercialPolicy {
   // A stored version carries only the exchange rates it sets itself: the v0 rates are unconfirmed
   // sandbox references, and a charge locked at version N must name a rate version N really holds.
   // A version that sets none has none, so a foreign wallet is refused (NO_RATE) until rates are set.
   const merged = CommercialPolicySchema.safeParse({ ...withoutVersion(DEFAULT_COMMERCIAL_POLICY), birdExchangeRates: [], ...(row.policy as object) });
-  if (merged.success) return { ...merged.data, version: row.version };
+  if (merged.success) return { ...withJassimPlanNames(merged.data), version: row.version };
   // A stored version that fails validation falls back to the v0 prices, but never to the v0 sandbox
   // exchange rates: a foreign wallet is refused (NO_RATE) until a valid version sets its rate.
   return { ...DEFAULT_COMMERCIAL_POLICY, birdExchangeRates: [] };
