@@ -748,8 +748,8 @@ await test("DS-18 compound tasks: several pickup orders in one trip or each on i
 
 await test("DS-19 Jassim Ride inside Connect: a trip asked of a verified passenger driver, fare accepted before it starts, every step by typing or voice", async () => {
   const { rideIntentOf } = await import("../src/ai/ride-turn");
-  assert.deepEqual(rideIntentOf("وصلني من خلدا إلى الجبيهة"), { from: "خلدا", to: "الجبيهه", seats: 1, driver: null });
-  assert.deepEqual(rideIntentOf("بدي مشوار من الصويفية لعبدون 3 ركاب"), { from: "الصويفيه", to: "عبدون", seats: 3, driver: null });
+  assert.deepEqual(rideIntentOf("وصلني من خلدا إلى الجبيهة"), { from: "خلدا", to: "الجبيهه", seats: 1, driver: null, errand: null });
+  assert.deepEqual(rideIntentOf("بدي مشوار من الصويفية لعبدون 3 ركاب"), { from: "الصويفيه", to: "عبدون", seats: 3, driver: null, errand: null });
   Object.assign(process.env, { DINAR_JASSIM_RIDE: "true", DINAR_PARTNER_REGISTRY: "true", DINAR_CHAT_FULL_CONTROL: "true" });
   try {
     const conversation = async (who: { cookie: string }) => { const made = (await request("/ai/conversations", "POST", {}, who.cookie)).data; return (made.id ?? made.conversation?.id) as string; };
@@ -817,6 +817,24 @@ await test("DS-20 review fixes: words read right, a late decline refused, an own
     assert.equal((await logOf(id)).filter((step) => step.status === "DELIVERED").length, 1, "logged once however often the code arrives");
   } finally {
     process.env.DINAR_DELIVERY_OWN = "false";
+  }
+});
+
+await test("DS-21 a trip with an errand is two tasks: the trip reviewed, the errand its own search", async () => {
+  const { rideIntentOf } = await import("../src/ai/ride-turn");
+  assert.deepEqual(rideIntentOf("وصلني من خلدا إلى الجبيهة وجيب لي أكل من المطعم"), { from: "خلدا", to: "الجبيهه", seats: 1, driver: null, errand: "اكل من المطعم" });
+  Object.assign(process.env, { DINAR_JASSIM_RIDE: "true", DINAR_PARTNER_REGISTRY: "true", DINAR_CHAT_FULL_CONTROL: "true" });
+  try {
+    const made = (await request("/ai/conversations", "POST", {}, buyer!.cookie)).data;
+    const response = await fetch(`${base}/ai/conversations/${made.id ?? made.conversation?.id}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie: buyer!.cookie }, body: JSON.stringify({ message: "وصلني من خلدا إلى الجبيهة وجيب لي أكل من المطعم", clientMessageId: randomUUID() }) });
+    const raw = await response.text();
+    const done = raw.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => { try { return JSON.parse(line.slice(5)); } catch { return {}; } }).find((event: any) => event.type === "complete");
+    const control = (done?.assistantMessage?.blocks ?? []).map((block: any) => block.payload?.control).find(Boolean);
+    assert.match(JSON.stringify(control?.lines), /مهمتك الثانية/u, raw.slice(0, 400));
+    assert.ok(control.options.some((option: any) => /^ابحث عن /u.test(option.message)), "the errand is offered as its own search");
+    assert.equal((await db.select().from(rideRequests).where(and(eq(rideRequests.passengerId, buyer!.id), eq(rideRequests.status, "REQUESTED")))).length, 0, "nothing sent before «نعم»");
+  } finally {
+    Object.assign(process.env, { DINAR_JASSIM_RIDE: "false", DINAR_PARTNER_REGISTRY: "false", DINAR_CHAT_FULL_CONTROL: "false" });
   }
 });
 
