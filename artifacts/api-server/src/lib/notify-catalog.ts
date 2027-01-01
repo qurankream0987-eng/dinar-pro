@@ -57,6 +57,8 @@ export type NotifyEventKey =
   | "delivery.problem"
   | "delivery.at_pickup"
   | "delivery.ready"
+  | "ride.requested"
+  | "ride.update"
   | "delivery.fare_accepted"
   | "delivery.picked_up"
   | "delivery.delayed"
@@ -449,6 +451,26 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     title: () => "السائق وصل ليستلم الطلب",
     body: () => "جهّز الطلب وسلّمه له",
     link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "ride.requested": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    title: () => "طلب مشوار جديد",
+    body: () => "افتح جاسم لتقبله أو تعتذر خلال 10 دقائق",
+    link: () => PUSH_FALLBACK_LINK,
+  },
+  "ride.update": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    title: () => "تحديث المشوار",
+    body: () => "افتح جاسم لترى ما تغيّر في مشوارك",
+    link: () => PUSH_FALLBACK_LINK,
   },
   "delivery.ready": {
     category: "orders",

@@ -1757,6 +1757,13 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
       const carrier = await orderCarrierTurn({ market: context.market, actorId: context.actorId, message: context.message });
       if (carrier) return carrier as never;
     }
+    // Jassim Ride inside Connect (DINAR_JASSIM_RIDE): a trip asked of a verified passenger driver, before the
+    // older Connect routing reads «وصّلني من … إلى …» as a business request.
+    if (context.actorId) {
+      const { executeRideTurn } = await import("./ride-turn");
+      const ride = await executeRideTurn({ conversationId: context.conversationId, message: context.message, market: context.market as never, actorId: context.actorId });
+      if (ride) return ride as never;
+    }
     // Jassim Connect G2: a request a connected business can serve («وصّلني من … إلى …»، «احجز موعد»).
     {
       const { executeConnectIntentTurn } = await import("./connect-intent-turn");

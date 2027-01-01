@@ -4581,3 +4581,4 @@ export * from "./connect-trials";
 export * from "./connect-manual-requests";
 export * from "./sales-agent";
 export * from "./partner-registry";
+export * from "./ride-requests";

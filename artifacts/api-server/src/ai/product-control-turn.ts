@@ -12,6 +12,7 @@
  * The model may name a capability (PRODUCT_CAPABILITY_CATALOG); the server re-enters here
  * with that capability's canonical utterance, so a suggestion never executes anything itself.
  */
+import { decideRideStep } from "./ride-turn";
 import { executeBulkCompareTurn } from "./bulk-compare-turn";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
@@ -435,7 +436,7 @@ export async function executeProductControlTurn(input: Input): Promise<Turn | nu
 
   if (CONFIRM.test(text) || CANCEL.test(text)) {
     const decision = CONFIRM.test(text) ? "CONFIRM" : "CANCEL";
-    return (await decide(actor, decision)) ?? (await decideOrderStep(actor, decision)) ?? (await decideDeliveryStep(actor, decision));
+    return (await decide(actor, decision)) ?? (await decideOrderStep(actor, decision)) ?? (await decideDeliveryStep(actor, decision)) ?? (await decideRideStep(actor, decision));
   }
 
   // Bulk price comparison across suppliers (DINAR_BULK_COMPARE): search and arithmetic in code, no model.

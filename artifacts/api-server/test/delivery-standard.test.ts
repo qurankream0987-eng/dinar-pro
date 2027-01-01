@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
-import { connectIntegrations, db, deliveryEvents, driverProfiles, markets, orderDeliveries, orders, partnerRegistryEntries, pool, users } from "@workspace/db";
+import { connectIntegrations, db, deliveryEvents, driverProfiles, markets, orderDeliveries, orders, partnerRegistryEntries, pool, rideRequests, users } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 
@@ -743,6 +743,45 @@ await test("DS-18 compound tasks: several pickup orders in one trip or each on i
     assert.deepEqual(asked.map((row) => [row.status, row.driverId]).sort(), [["REQUESTED", asked[0]!.driverId], ["REQUESTED", asked[0]!.driverId]], "both orders asked of the same driver, each its own request");
   } finally {
     Object.assign(process.env, { DINAR_COMPOUND_TASKS: "false", DINAR_CHAT_FULL_CONTROL: "false" });
+  }
+});
+
+await test("DS-19 Jassim Ride inside Connect: a trip asked of a verified passenger driver, fare accepted before it starts, every step by typing or voice", async () => {
+  const { rideIntentOf } = await import("../src/ai/ride-turn");
+  assert.deepEqual(rideIntentOf("وصلني من خلدا إلى الجبيهة"), { from: "خلدا", to: "الجبيهه", seats: 1, driver: null });
+  assert.deepEqual(rideIntentOf("بدي مشوار من الصويفية لعبدون 3 ركاب"), { from: "الصويفيه", to: "عبدون", seats: 3, driver: null });
+  Object.assign(process.env, { DINAR_JASSIM_RIDE: "true", DINAR_PARTNER_REGISTRY: "true", DINAR_CHAT_FULL_CONTROL: "true" });
+  try {
+    const conversation = async (who: { cookie: string }) => { const made = (await request("/ai/conversations", "POST", {}, who.cookie)).data; return (made.id ?? made.conversation?.id) as string; };
+    const say = async (who: { cookie: string }, conv: string, message: string) => {
+      const response = await fetch(`${base}/ai/conversations/${conv}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie: who.cookie }, body: JSON.stringify({ message, clientMessageId: randomUUID() }) });
+      const raw = await response.text();
+      const done = raw.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => { try { return JSON.parse(line.slice(5)); } catch { return {}; } }).find((event: any) => event.type === "complete");
+      assert.ok(done, `${message}: ${raw.slice(0, 300)}`);
+      return ((done.assistantMessage?.blocks ?? []).map((block: any) => block.payload?.control).find(Boolean) ?? {}) as { title?: string; lines?: string[] };
+    };
+    const rider = await conversation(buyer!);
+    const none = await say(buyer!, rider, "وصلني من خلدا إلى الجبيهة");
+    assert.match(String(none.title), /لا سائق نقل ركاب/u, "nobody is verified for passengers yet");
+    await db.update(partnerRegistryEntries).set({ rideStatus: "VERIFIED", rideLicenceRef: "TEST-LIC", rideInsuranceRef: "TEST-INS", rideReviewedBy: seller!.id, rideReviewedAt: new Date() }).where(eq(partnerRegistryEntries.driverProfileId, second));
+    const card = await say(buyer!, rider, "وصلني من خلدا إلى الجبيهة");
+    assert.match(String(card.title), /سائق معتمد/u, JSON.stringify(card));
+    await say(buyer!, rider, "نعم");
+    const [ride] = await db.select().from(rideRequests).where(eq(rideRequests.passengerId, buyer!.id));
+    assert.deepEqual([ride!.status, ride!.driverProfileId, ride!.pickup.area, ride!.dropoff.area], ["REQUESTED", second, "خلدا", "الجبيهة"], "asked of the verified driver only");
+    const driverChat = await conversation(other!);
+    await say(other!, driverChat, "أقبل المشوار"); await say(other!, driverChat, "نعم");
+    assert.equal((await post(`/ride-jobs/${ride!.id}`, { action: "START" }, other!)).status, 409, "no start before the passenger accepts a fare");
+    await say(other!, driverChat, "أجرتي للمشوار 3"); await say(other!, driverChat, "نعم");
+    const shown = (await get("/rides/mine", buyer!)).data.ride;
+    assert.deepEqual([shown.status, shown.fare.amount, shown.fare.state, typeof shown.driver.name], ["ACCEPTED", "3.000 JOD", "PROPOSED", "string"]);
+    await say(buyer!, rider, "أقبل الأجرة"); await say(buyer!, rider, "نعم");
+    for (const words of ["وصلت للراكب", "بدأ المشوار", "انتهى المشوار"]) { await say(other!, driverChat, words); await say(other!, driverChat, "نعم"); }
+    const [done] = await db.select().from(rideRequests).where(eq(rideRequests.id, ride!.id));
+    assert.deepEqual([done!.status, done!.fareState, Object.keys(done!.marks).sort()], ["COMPLETED", "ACCEPTED", ["ACCEPTED", "ARRIVED", "COMPLETED", "STARTED"]]);
+    assert.equal((await get("/rides/mine", buyer!)).data.ride, null, "a finished trip is no longer open");
+  } finally {
+    Object.assign(process.env, { DINAR_JASSIM_RIDE: "false", DINAR_PARTNER_REGISTRY: "false", DINAR_CHAT_FULL_CONTROL: "false" });
   }
 });
 
