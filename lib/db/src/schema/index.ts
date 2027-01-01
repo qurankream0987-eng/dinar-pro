@@ -2191,6 +2191,12 @@ export const driverProfiles = pgTable(
     companyName: text("company_name"),
     /** 0135: the licence number the company declared; the admin checks it before approving. */
     companyLicence: text("company_licence"),
+    /** 0145: how they work (DINAR_DRIVER_WORK). No document number is kept, only when they declared holding them. */
+    shipmentTypes: jsonb("shipment_types").$type<string[]>().default([]).notNull(),
+    zoneOnly: boolean("zone_only").default(false).notNull(),
+    headingArea: text("heading_area"),
+    headingUntil: timestamp("heading_until", { withTimezone: true }),
+    documentsDeclaredAt: timestamp("documents_declared_at", { withTimezone: true }),
     reviewedBy: text("reviewed_by").references(() => users.id),
     version: integer("version").default(1).notNull(),
     ...dates(),

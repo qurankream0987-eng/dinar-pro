@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
-import { connectIntegrations, db, deliveryEvents, driverProfiles, markets, orderDeliveries, orders, partnerRegistryEntries, pool } from "@workspace/db";
+import { connectIntegrations, db, deliveryEvents, driverProfiles, markets, orderDeliveries, orders, partnerRegistryEntries, pool, users } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 
@@ -510,6 +510,49 @@ await test("DS-12 the driver's finer steps: a refusal with its reason, arrived t
   const plain = (await get("/delivery-jobs", other!)).data.jobs.filter((row: any) => row.status === "REQUESTED").at(-1);
   assert.equal((await post(`/delivery-jobs/${plain.id}`, { action: "AT_PICKUP" }, other!)).status, 404, "off: no arrival steps");
   assert.equal("steps" in plain, false);
+});
+
+await test("DS-13 how a driver works, in their own words: areas and only them, hours, goods, heading back, the licence statement before review", async () => {
+  const { driverWorkIntentOf } = await import("../src/ai/delivery-control-turn");
+  const { missingDriverFields } = await import("../src/lib/driver");
+  assert.deepEqual([driverWorkIntentOf("مناطق عملي: خلدا، وادي السير")?.kind, driverWorkIntentOf("أوقات عملي: من 4 إلى 10 مساءً")?.kind, driverWorkIntentOf("أنواع الشحنات: طعام، طرود")?.kind, driverWorkIntentOf("أشتغل فقط في مناطقي")?.kind, driverWorkIntentOf("راجع إلى الزرقاء")?.text, driverWorkIntentOf("أملك الرخصة والتأمين")?.kind, driverWorkIntentOf("كم سعر الكرسي")],
+    ["AREAS", "HOURS", "TYPES", "ZONE_ON", "الزرقاء", "DOCUMENTS", undefined]);
+  const conversation = async (who: { cookie: string }) => { const made = (await request("/ai/conversations", "POST", {}, who.cookie)).data; return (made.id ?? made.conversation?.id) as string; };
+  async function say(who: { cookie: string }, conv: string, message: string) {
+    const response = await fetch(`${base}/ai/conversations/${conv}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie: who.cookie }, body: JSON.stringify({ message, clientMessageId: randomUUID() }) });
+    const raw = await response.text();
+    const done = raw.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => { try { return JSON.parse(line.slice(5)); } catch { return {}; } }).find((event: any) => event.type === "complete");
+    assert.ok(done, `${message}: ${raw.slice(0, 300)}`);
+    return ((done.assistantMessage?.blocks ?? []).map((block: any) => block.payload?.control).find(Boolean) ?? {}) as { title?: string; lines?: string[] };
+  }
+  process.env.DINAR_DRIVER_WORK = "true";
+  try {
+    assert.deepEqual(missingDriverFields({ vehicleType: "CAR", serviceCity: "عمان", companyName: null, documentsDeclaredAt: null }, { id: "JO" }), ["documentsDeclaredAt"], "an individual states the licence and insurance before review");
+    assert.deepEqual(missingDriverFields({ vehicleType: null, serviceCity: "عمان", companyName: "شركة", documentsDeclaredAt: null }, { id: "JO" }), [], "a company gave its licence number");
+    const chat = await conversation(other!);
+    const saved = await say(other!, chat, "مناطق عملي: الجبيهة، صويلح");
+    assert.match(String(saved.title), /ملف عملك/u, JSON.stringify(saved));
+    await say(other!, chat, "أشتغل فقط في مناطقي");
+    await say(other!, chat, "أوقات عملي: من 4 إلى 10 مساءً");
+    const [row] = await db.select().from(driverProfiles).where(eq(driverProfiles.id, second));
+    assert.deepEqual([row!.serviceAreas, row!.zoneOnly, row!.workingHoursNote], [["الجبيهة", "صويلح"], true, "من 4 إلى 10 مساء"]);
+    const id = await live("DELIVERY");
+    assert.equal((await carriers(id, seller!)).some((option) => option.id === `d:${second}`), false, "zone only: the pickup in خلدا is not one of the driver's areas");
+    await say(other!, chat, "أقبل من كل المدينة");
+    assert.equal((await carriers(id, seller!)).some((option) => option.id === `d:${second}`), true, "the whole city again");
+    await db.update(driverProfiles).set({ serviceCity: "إربد", serviceAreas: [] }).where(eq(driverProfiles.id, second));
+    assert.equal((await carriers(id, seller!)).some((option) => option.id === `d:${second}`), false, "another city: not offered");
+    const heading = await say(other!, chat, "راجع إلى الجبيهة");
+    assert.ok(heading.lines?.some((line) => /طريق عودتك إلى الجبيهة/u.test(line)), JSON.stringify(heading));
+    const back = (await carriers(id, seller!)).find((option) => option.id === `d:${second}`);
+    assert.ok(back, "heading back to the buyer's area: offered from outside the city");
+    assert.match(String((back as any).note ?? ""), /في طريق عودته إلى الجبيهة/u);
+    await say(other!, chat, "الغ طريق العودة");
+    assert.equal((await carriers(id, seller!)).some((option) => option.id === `d:${second}`), false);
+  } finally {
+    process.env.DINAR_DRIVER_WORK = "false";
+    await db.update(driverProfiles).set({ serviceCity: "عمان", serviceAreas: [], zoneOnly: false, headingArea: null, headingUntil: null }).where(eq(driverProfiles.id, second));
+  }
 });
 
 setOrderDeliveryNetworkForTests(undefined);

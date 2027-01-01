@@ -18,6 +18,8 @@ import type { marketFor } from "../lib/markets";
 import { carrierOptions, chatDeliveryTargets, deliveryChatOn, deliveryProblemsOn, driverDayOf, type ChatDeliveryTarget } from "../lib/order-delivery";
 import { confirmPendingAction, createPendingAction } from "./action-foundation";
 import type { ToolResult } from "./tool-registry";
+import { driverWorkOn, setDriverWork, type DriverWorkPatch } from "../lib/driver";
+import { ORDER_TYPE_LABELS, orderTypesOf, type OrderType } from "../connect/partner-registry";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
 type Turn = { tool: string; version: number; result: ToolResult };
@@ -157,7 +159,73 @@ async function otherReviewWaiting(conversationId: string) {
   return query?.kind === "ACTION" && query.status === "PENDING" && query.action !== "DELIVERY_STEP" && Boolean(latest?.expiresAt && latest.expiresAt.getTime() > Date.now());
 }
 
+// ─── How the driver works, in their own words (item 7, DINAR_DRIVER_WORK) ─────────────────────────────────────────
+
+type WorkIntent = { kind: "AREAS" | "HOURS" | "TYPES" | "ZONE_ON" | "ZONE_OFF" | "HEADING" | "HEADING_OFF" | "DOCUMENTS"; text?: string };
+/** Pure: a driver's statement about how they work, read from the raw words. */
+export function driverWorkIntentOf(raw: string): WorkIntent | undefined {
+  // Matched on folded letters, taken from the person's own words (same length: only one-for-one letters fold here).
+  const plain = raw.replace(/[\u064B-\u0652\u0640]/gu, "").replace(/^(?:جاسم|يا\s+جاسم)\s+/u, "").replace(/[.!؟?]+$/u, "").trim();
+  const text = plain.replace(/[أإآ]/gu, "ا").replace(/ة/gu, "ه").replace(/ى/gu, "ي");
+  const after = (pattern: RegExp) => {
+    const found = new RegExp(pattern.source, "du").exec(text);
+    const span = found?.indices?.[1];
+    return span ? plain.slice(span[0], span[1]).trim() : undefined;
+  };
+  const areas = after(/^مناطق\s+عملي\s*[:：]?\s*(.{2,200})$/u);
+  if (areas) return { kind: "AREAS", text: areas };
+  const hours = after(/^(?:اوقات|ساعات)\s+عملي\s*[:：]?\s*(.{2,120})$/u);
+  if (hours) return { kind: "HOURS", text: hours };
+  const types = after(/^انواع\s+(?:ال)?(?:شحنات|طلبات)(?:\s+(?:التي\s+|اللي\s+)?(?:اوصلها|انقلها))?\s*[:：]?\s*(.{2,200})$/u);
+  if (types) return { kind: "TYPES", text: types };
+  if (/^(?:انا\s+)?(?:اشتغل|اعمل|اقبل)\s+فقط\s+(?:في|ب)\s*مناطقي$|^فقط\s+(?:في\s+)?مناطقي$/u.test(text)) return { kind: "ZONE_ON" };
+  if (/^(?:انا\s+)?(?:اقبل|اشتغل|اعمل)\s+(?:من\s+|في\s+)?كل\s+(?:ال)?مدينه$/u.test(text)) return { kind: "ZONE_OFF" };
+  if (/^(?:انا\s+)?(?:وصلت\s+(?:ال)?(?:بيت|دار)|الغ\s+طريق\s+(?:ال)?عوده|خلص\s+طريق\s+(?:ال)?عوده)$/u.test(text)) return { kind: "HEADING_OFF" };
+  const heading = after(/^(?:انا\s+)?(?:راجع|مروح|عائد|رايح|في\s+طريق\s+عودتي|بطريقي)\s+(?:ل|الى|الي|على|ع)\s*(.{2,40})$/u);
+  if (heading) return { kind: "HEADING", text: heading };
+  if (/^(?:انا\s+)?(?:املك|عندي|معي)\s+(?:ال)?رخص[ةه](?:\s+قياده)?(?:\s+ساريه)?\s+و\s*(?:ال)?تامين(?:\s+ساري)?$/u.test(text)) return { kind: "DOCUMENTS" };
+  return undefined;
+}
+const WORK_SAID: Record<WorkIntent["kind"], string> = {
+  AREAS: "حفظت مناطق عملك.", HOURS: "حفظت أوقات عملك، ويراها من يطلب التوصيل.", TYPES: "حفظت أنواع الشحنات التي توصلها.",
+  ZONE_ON: "لن تصلك إلا طلبات تُستلم من مناطقك.", ZONE_OFF: "تصلك طلبات مدينتك كلها ومناطقك.",
+  HEADING: "ستصلك لثلاث ساعات طلبات توصيل إلى هذه المنطقة ولو من خارج مدينتك.", HEADING_OFF: "أوقفت طلبات طريق العودة.",
+  DOCUMENTS: "سجّلت إقرارك بأنك تملك رخصة سارية وتأمينًا. تراجع الإدارة الوثائق قبل الاعتماد، ولا يحفظ جاسم أرقامها.",
+};
+async function driverWorkTurn(input: Input, intent: WorkIntent): Promise<Turn | null> {
+  let patch: DriverWorkPatch;
+  if (intent.kind === "AREAS") patch = { serviceAreas: intent.text!.split(/[،,\n]+|\s+و\s*(?=\S)/u).map((area) => area.trim()).filter(Boolean) };
+  else if (intent.kind === "HOURS") patch = { workingHoursNote: intent.text! };
+  else if (intent.kind === "TYPES") {
+    const kinds = orderTypesOf(intent.text!).filter((kind) => kind !== "PASSENGERS");
+    if (!kinds.length) return notice("لم أتعرف على أنواع الشحنات", ["اكتبها مثل: «أنواع الشحنات: طعام، طرود، أثاث». لم يتغير شيء."], "INFO");
+    patch = { shipmentTypes: kinds };
+  } else if (intent.kind === "ZONE_ON" || intent.kind === "ZONE_OFF") patch = { zoneOnly: intent.kind === "ZONE_ON" };
+  else if (intent.kind === "HEADING") patch = { heading: { area: intent.text!, until: new Date(Date.now() + 3 * 3_600_000) } };
+  else if (intent.kind === "HEADING_OFF") patch = { heading: null };
+  else patch = { documentsDeclared: true };
+  try {
+    const profile = await setDriverWork({ userId: input.actorId, market: input.market, patch });
+    const lines = [
+      WORK_SAID[intent.kind],
+      `مناطقك: ${profile.serviceAreas?.length ? profile.serviceAreas.join("، ") : profile.serviceCity ?? "لم تُحدَّد"}${profile.zoneOnly ? " (فقط)" : ""}.`,
+      ...(profile.workingHoursNote ? [`أوقاتك: ${profile.workingHoursNote}.`] : []),
+      ...(profile.shipmentTypes?.length ? [`تنقل: ${(profile.shipmentTypes as OrderType[]).map((kind) => ORDER_TYPE_LABELS[kind] ?? kind).join("، ")}.`] : []),
+      ...(profile.headingArea && profile.headingUntil && profile.headingUntil.getTime() > Date.now() ? [`في طريق عودتك إلى ${profile.headingArea}.`] : []),
+    ];
+    return notice("ملف عملك كسائق", lines, "INFO", profile.status === "DRAFT" ? [{ label: "أكمل التسجيل", message: "سجلني سائق" }] : undefined);
+  } catch (error) {
+    const status = (error as { status?: number }).status;
+    if (status && status < 500 && error instanceof Error) return notice("لم يتغير ملف عملك", [error.message], "REFUSED");
+    throw error;
+  }
+}
+
 export async function executeDeliveryControlTurn(input: Input, text: string, env: NodeJS.ProcessEnv = process.env): Promise<Turn | null> {
+  if (driverWorkOn(env)) {
+    const work = driverWorkIntentOf(input.message);
+    if (work) return driverWorkTurn(input, work);
+  }
   if (!deliveryChatOn(env)) return null;
   const intent = deliveryIntentOf(text, input.message);
   if (!intent) return null;

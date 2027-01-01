@@ -578,5 +578,9 @@
   {
     "tag": "0144_delivery_own",
     "sha256": "58397ed409fed5129686875d837aa9e42c6a0aa059a46d7a8b6abbb731dfd55d"
+  },
+  {
+    "tag": "0145_driver_work",
+    "sha256": "10dac19570bc9197c4cebc6fddf2d8b6ae07f5286071db760f1b0d4f4c75dfd6"
   }
 ]

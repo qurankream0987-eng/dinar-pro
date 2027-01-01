@@ -47,7 +47,7 @@ export const DRIVER_STATUS_LABELS: Record<string, string> = {
 export const VEHICLE_TYPES = ["CAR", "MOTORCYCLE", "BICYCLE"] as const;
 export type VehicleType = (typeof VEHICLE_TYPES)[number];
 export const VEHICLE_LABELS: Record<VehicleType, string> = { CAR: "سيارة", MOTORCYCLE: "دراجة نارية", BICYCLE: "دراجة هوائية" };
-export const DRIVER_FIELD_LABELS: Record<string, string> = { vehicleType: "نوع المركبة", serviceCity: "مدينة العمل", companyName: "اسم الشركة" };
+export const DRIVER_FIELD_LABELS: Record<string, string> = { vehicleType: "نوع المركبة", serviceCity: "مدينة العمل", companyName: "اسم الشركة", documentsDeclaredAt: "إقرار الرخصة والتأمين" };
 
 /**
  * The market's driver policy boundary. DINAR has no regulated checks yet (licence,
@@ -67,9 +67,36 @@ export function driverPolicy(_market: Pick<Market, "id">) {
   };
 }
 
-export function missingDriverFields(profile: (Pick<DriverProfileRow, "vehicleType" | "serviceCity"> & { companyName?: string | null }) | undefined, market: Pick<Market, "id">): string[] {
+export function missingDriverFields(profile: (Pick<DriverProfileRow, "vehicleType" | "serviceCity"> & { companyName?: string | null; documentsDeclaredAt?: Date | null }) | undefined, market: Pick<Market, "id">): string[] {
   // A company has many vehicles: only an individual names one.
-  return driverPolicy(market).requiredFields.filter((field) => !profile?.[field] && !(field === "vehicleType" && profile?.companyName));
+  const missing: string[] = driverPolicy(market).requiredFields.filter((field) => !profile?.[field] && !(field === "vehicleType" && profile?.companyName));
+  // An individual states they hold a valid licence and insurance (a company gave its licence number).
+  if (driverWorkOn() && !profile?.companyName && !profile?.documentsDeclaredAt) missing.push("documentsDeclaredAt");
+  return missing;
+}
+
+/** How a driver works, by their own words (item 7, DINAR_DRIVER_WORK). */
+export const driverWorkOn = (env: NodeJS.ProcessEnv = process.env) => env.DINAR_DRIVER_WORK?.trim().toLowerCase() === "true";
+export type DriverWorkPatch = { serviceAreas?: string[]; workingHoursNote?: string; shipmentTypes?: string[]; zoneOnly?: boolean; heading?: { area: string; until: Date } | null; documentsDeclared?: true };
+export async function setDriverWork(input: { userId: string; market: Market; patch: DriverWorkPatch }): Promise<DriverProfileRow> {
+  if (!driverWorkOn()) throw fail(404, "غير متاح.", "DRIVER_WORK_OFF");
+  return db.transaction(async (tx) => {
+    const [profile] = await tx.select().from(driverProfiles).where(and(eq(driverProfiles.userId, input.userId), eq(driverProfiles.marketId, input.market.id))).for("update");
+    if (!profile) throw fail(404, "لست مسجلًا كسائق في هذا السوق. قل «سجلني سائق» لتبدأ.", "NO_PROFILE");
+    const { patch } = input;
+    const set = {
+      ...(patch.serviceAreas ? { serviceAreas: [...new Set(patch.serviceAreas.map((area) => area.trim().slice(0, 40)).filter((area) => area.length >= 2))].slice(0, 15) } : {}),
+      ...(patch.workingHoursNote !== undefined ? { workingHoursNote: patch.workingHoursNote.trim().slice(0, 120) || null } : {}),
+      ...(patch.shipmentTypes ? { shipmentTypes: [...new Set(patch.shipmentTypes)].slice(0, 10) } : {}),
+      ...(patch.zoneOnly !== undefined ? { zoneOnly: patch.zoneOnly } : {}),
+      ...(patch.heading !== undefined ? { headingArea: patch.heading?.area.trim().slice(0, 40) ?? null, headingUntil: patch.heading?.until ?? null } : {}),
+      ...(patch.documentsDeclared ? { documentsDeclaredAt: new Date() } : {}),
+    };
+    if (!Object.keys(set).length) return profile;
+    const [updated] = await tx.update(driverProfiles).set({ ...set, version: profile.version + 1, updatedAt: new Date() }).where(eq(driverProfiles.id, profile.id)).returning();
+    await audit(tx, profile.marketId, input.userId, "DRIVER_WORK_SET", { driverProfileId: profile.id, fields: Object.keys(set) });
+    return updated!;
+  });
 }
 
 async function audit(tx: any, marketId: string, actorId: string, action: string, data: Record<string, unknown>) {
