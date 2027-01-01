@@ -12,6 +12,8 @@ import { aiPlanFor } from "../lib/business";
 import { catalogImportEnabled } from "../lib/catalog-import/flag";
 import { createCatalogImport } from "../lib/catalog-import/service";
 import { PDF_LIMITS } from "../lib/catalog-import/pdf-reader";
+import { cvAttachEnabled, cvReplyText, readCv, saysCv } from "../lib/cv-reading";
+import { ensureOwnProfile, updateOwnProfile } from "../lib/employment";
 import { documentReplyText, pdfReadEnabled, pdfReadLimit, readDocument, storeDocument, wantsCatalogImport } from "../lib/pdf-read/document";
 
 const router: IRouter = Router();
@@ -63,6 +65,14 @@ router.post(
       return;
     }
     const document = await readDocument(bytes, fileName, res.locals.pdfReadLimit);
+    // cv-reading.ts: a CV the person sends fills their own job profile (private unless they show it).
+    if (cvAttachEnabled() && saysCv(note, fileName)) {
+      const reading = readCv(document.pages.map((page) => page.text).join("\n"));
+      const profile = reading.read.length ? await updateOwnProfile(req.actor!.id, market, reading.changes) : await ensureOwnProfile(req.actor!.id, market);
+      const written = await storeDocument({ conversationId, ownerId: req.actor!.id, marketId: market.id, document, reply: cvReplyText(reading, profile.visibility === "DISCOVERABLE") });
+      res.status(201).json({ mode: "CV", pageCount: document.pageCount, messages: written });
+      return;
+    }
     const written = await storeDocument({ conversationId, ownerId: req.actor!.id, marketId: market.id, document, reply: documentReplyText(document, catalogImportEnabled()) });
     res.status(201).json({ mode: "DOCUMENT", pageCount: document.pageCount, messages: written });
   },

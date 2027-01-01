@@ -10,13 +10,15 @@
  *        formal lines stay.
  *  SN-04 fitting offer: an empty rental home opened with a verified ride driver near offers one ride line; a
  *        search offers none, a lived-in home offers none, and the flag off offers none.
+ *  SN-05 CV attach: a CV sent in the chat fills the person's own job profile with job facts only; the profile
+ *        stays private; the phone in the CV is not put in the profile; off, the file is an ordinary document.
  */
 import "./listing-photo-shim";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { db, driverProfiles, markets, partnerRegistryEntries, pool, serviceRequests } from "@workspace/db";
+import { candidateProfiles, db, driverProfiles, markets, partnerRegistryEntries, pool, serviceRequests } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 
@@ -165,6 +167,65 @@ test("SN-04 fitting offer: a ride to see an empty rental home, only when it fits
     assert.doesNotMatch((await say(buyer!, chat2, "افتح الأول")).text, /سائق/u, "off: no offer");
   } finally {
     for (const key of ["DINAR_FITTING_OFFERS", "DINAR_JASSIM_RIDE", "DINAR_PARTNER_REGISTRY"]) delete process.env[key];
+  }
+});
+
+/** A one-page PDF of plain Helvetica lines, enough for the PDF reader. */
+function pdfOf(lines: string[]): Buffer {
+  const esc = (text: string) => text.replace(/[\\()]/g, (char) => `\\${char}`);
+  const stream = `BT /F1 12 Tf 50 780 Td 16 TL ${lines.map((line) => `(${esc(line)}) Tj T*`).join(" ")} ET`;
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let body = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objects.forEach((object, index) => { offsets.push(body.length); body += `${index + 1} 0 obj\n${object}\nendobj\n`; });
+  const xref = body.length;
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  return Buffer.from(body, "latin1");
+}
+
+test("SN-05 CV attach: a CV fills the person's own private job profile with job facts only", async () => {
+  const { readCv } = await import("../src/lib/cv-reading");
+  const pure = readCv("Sara Ahmad\nAccountant\nPhone: +962 79 123 4567\nsara@example.com\nSummary\nCareful accountant with payroll and tax work for small shops.\nSkills\nExcel, SAP, Payroll\nExperience\n5 years of experience at Amman Trading");
+  assert.equal(pure.changes.professionalTitle, "Accountant");
+  assert.equal(pure.changes.experienceYears, 5);
+  assert.ok(pure.changes.addSkills?.includes("SAP"), JSON.stringify(pure.changes));
+  assert.equal(pure.hasPhone, true);
+  assert.doesNotMatch(JSON.stringify(pure.changes), /962|@/u, "no phone or email goes into the profile");
+  const cv = pdfOf(["Omar Khaled", "Accountant", "Phone: +962 79 765 4321", "Summary", "Accountant with six years of payroll and tax work.", "Skills", "Excel, SAP, Payroll", "Experience", "6 years of experience at Jordan Foods"]);
+  const person = await register("صاحب سيرة");
+  const send = async (file: string, note: string) => {
+    const id = await conversation(person);
+    const r = await fetch(`${base}/ai/conversations/${id}/documents`, { method: "POST", headers: { "content-type": "application/pdf", cookie: person.cookie, "X-File-Name": encodeURIComponent(file), "X-User-Text": encodeURIComponent(note) }, body: cv });
+    const raw = await r.text(); let data: any; try { data = JSON.parse(raw); } catch {}
+    return { status: r.status, data, raw };
+  };
+  process.env.DINAR_PDF_READ = "true";
+  try {
+    const off = await send("cv.pdf", "هاي سيرتي");
+    assert.equal(off.status, 201, off.raw);
+    assert.equal(off.data.mode, "DOCUMENT", "off: an ordinary document");
+    process.env.DINAR_CV_ATTACH = "true";
+    const on = await send("cv.pdf", "هاي سيرتي");
+    assert.equal(on.status, 201, on.raw);
+    assert.equal(on.data.mode, "CV");
+    const reply = String(on.data.messages?.find?.((m: any) => m.actor === "ASSISTANT")?.body ?? JSON.stringify(on.data));
+    assert.match(reply, /قرأت سيرتك/u, reply);
+    assert.match(reply, /ملفك خاص/u, "private by default");
+    assert.match(reply, /في رقم بالسيرة وما حطيته بالملف/u);
+    const [profile] = await db.select().from(candidateProfiles).where(eq(candidateProfiles.userId, person.id));
+    assert.equal(profile!.professionalTitle, "Accountant");
+    assert.equal(profile!.experienceYears, 6);
+    assert.equal(profile!.visibility, "PRIVATE");
+    assert.equal(profile!.contactPhone, null, "the CV's phone is not added");
+  } finally {
+    delete process.env.DINAR_PDF_READ;
+    delete process.env.DINAR_CV_ATTACH;
   }
 });
 
