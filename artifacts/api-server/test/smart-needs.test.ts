@@ -8,13 +8,15 @@
  *        with nothing published offers the next step in words and writes nothing.
  *  SN-03 warm wording: search and job replies written in code speak warmly with the same counts; off, the
  *        formal lines stay.
+ *  SN-04 fitting offer: an empty rental home opened with a verified ride driver near offers one ride line; a
+ *        search offers none, a lived-in home offers none, and the flag off offers none.
  */
 import "./listing-photo-shim";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { db, markets, pool, serviceRequests } from "@workspace/db";
+import { db, driverProfiles, markets, partnerRegistryEntries, pool, serviceRequests } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 
@@ -132,6 +134,37 @@ test("SN-03 warm wording: code replies speak warmly with the same counts; off, t
     assert.match(formal.text, /^وجدت عرضًا منشورًا واحدًا يطابق طلبك/u, formal.text);
   } finally {
     delete process.env.DINAR_WARM_WORDING;
+  }
+});
+
+test("SN-04 fitting offer: a ride to see an empty rental home, only when it fits", async () => {
+  const { rideToSeeFits } = await import("../src/lib/fitting-offers");
+  assert.equal(rideToSeeFits({ title: "شقة للإيجار في خلدا", description: "فارغة وجاهزة للسكن" }), true);
+  assert.equal(rideToSeeFits({ title: "شقة للإيجار في خلدا", description: "مفروشة ومسكونة حتى آخر الشهر" }), false);
+  assert.equal(rideToSeeFits({ title: "شقة للبيع فارغة", description: "" }), false);
+  assert.equal(rideToSeeFits({ title: "كرسي فارغ للإيجار", description: "" }), false);
+  const TOKEN = [...randomUUID().slice(0, 6)].map((char) => "قمزدلفنسعرطبكهوج"[parseInt(char, 16)] ?? "ق").join("");
+  const home = (title: string, description: string) => request("/listings", "POST", { title: `${title} ${TOKEN}`, description, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان", attributes: {}, unitPrice: "300.000", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, contactPhone: "+962790000321" }, seller!.cookie);
+  assert.equal((await home("شقة للإيجار فارغة", "جاهزة للمعاينة في أي وقت")).status, 201);
+  const driver = await register("سائق نقل ركاب");
+  const profileId = randomUUID();
+  await db.insert(driverProfiles).values({ id: profileId, userId: driver.id, marketId: "JO", status: "APPROVED", availability: "AVAILABLE", serviceCity: "عمان", vehicleType: "CAR", serviceAreas: ["خلدا"] });
+  await db.insert(partnerRegistryEntries).values({ id: randomUUID(), marketId: "JO", driverProfileId: profileId, createdBy: driver.id, rideStatus: "VERIFIED", rideLicenceRef: "TEST-LIC", rideInsuranceRef: "TEST-INS", rideReviewedBy: seller!.id, rideReviewedAt: new Date() });
+  Object.assign(process.env, { DINAR_FITTING_OFFERS: "true", DINAR_JASSIM_RIDE: "true", DINAR_PARTNER_REGISTRY: "true" });
+  try {
+    const chat = await conversation(buyer!);
+    const found = await say(buyer!, chat, `ابحث عن ${TOKEN}`);
+    assert.ok(found.ids.length, found.text);
+    assert.doesNotMatch(found.text, /سائق/u, "a search offers no ride");
+    const opened = await say(buyer!, chat, "افتح الأول");
+    assert.match(opened.text, /بقدر أشوفلك سائق معتمد قريب يوصلك/u, opened.text);
+    assert.match(opened.text, /إلى خلدا/u);
+    delete process.env.DINAR_FITTING_OFFERS;
+    const chat2 = await conversation(buyer!);
+    await say(buyer!, chat2, `ابحث عن ${TOKEN}`);
+    assert.doesNotMatch((await say(buyer!, chat2, "افتح الأول")).text, /سائق/u, "off: no offer");
+  } finally {
+    for (const key of ["DINAR_FITTING_OFFERS", "DINAR_JASSIM_RIDE", "DINAR_PARTNER_REGISTRY"]) delete process.env[key];
   }
 });
 
