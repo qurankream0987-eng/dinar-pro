@@ -606,7 +606,7 @@ export async function carrierView(input: { actorId: string; order: Order; market
     /** Why the last one did not work out, so the person knows to choose again. */
     missed: !current && row && ["DECLINED", "EXPIRED"].includes(row.status) && trip ? { name: row.carrierName, status: row.status, ...(row.status === "DECLINED" && row.fareState === "PROPOSED" && row.requestedBy === input.actorId ? { fareDeclined: true } : {}) } : null,
     current: current
-      ? { name: current.carrierName, kind: current.kind, status: current.status, fee: current.feeNote, payer: current.payer, tracking: trackingOf(current.receipt), phone, canCancel, tellsCompany, ...fareOf(current, input.order, input.actorId), ...(current.kind === "OWN" ? { own: true, canSetOff: current.status === "ACCEPTED" && current.driverId === input.actorId } : {}), ...(deliveryCardOn() ? { standard: await standardView(current), payment: paymentOf(input.order, (await agreementsOf([input.order.id])).get(input.order.id)) } : {}) }
+      ? { name: current.carrierName, kind: current.kind, status: current.status, fee: current.feeNote, payer: current.payer, tracking: trackingOf(current.receipt), phone, canCancel, tellsCompany, ...fareOf(current, input.order, input.actorId), ...(current.kind === "OWN" ? { own: true, canSetOff: current.status === "ACCEPTED" && current.driverId === input.actorId } : {}), ...problemFor(current, input.order, input.actorId), ...(deliveryCardOn() ? { standard: await standardView(current), payment: paymentOf(input.order, (await agreementsOf([input.order.id])).get(input.order.id)) } : {}) }
       : null,
     /** The seller may carry it themselves: no carrier is asked, and the buyer's code ends it as always. */
     ...(deliveryCardOn() && trip?.role === "SELLER" ? { selfDelivery: ownDeliveryOn() ? "أو وصّله بنفسك أو بموصّلي متجرك، ويتابع المشتري الخطوات نفسها حتى يعطيك رمز الاستلام." : "أو وصّله بنفسك أو بموصّلي متجرك: لا تطلب موصّلًا، وعند التسليم أدخل رمز المشتري." } : {}),
@@ -655,6 +655,7 @@ function jobView(row: Row, order: Order, agreementStatus?: string | null) {
     collect: paymentOf(order, agreementStatus).collect,
     ...(deliveryCardOn() ? { payment: paymentOf(order, agreementStatus) } : {}),
     ...(deliveryFareOn() && row.kind === "DRIVER" ? { fare: fareView(row, order) } : {}),
+    ...(deliveryProblemsOn() && row.kind === "DRIVER" ? { problem: problemOf(row) } : {}),
     answerBy: row.status === "REQUESTED" ? new Date(row.createdAt.getTime() + ANSWER_MS).toISOString() : null,
   };
 }
@@ -670,11 +671,13 @@ export async function driverJobs(driverId: string, marketId: string) {
     .where(and(eq(orderDeliveries.driverId, driverId), eq(orderDeliveries.marketId, marketId), sql`${orderDeliveries.kind} <> 'OWN'`, notInArray(orders.status, NOTHING_TO_CARRY), sql`(${orderDeliveries.status} IN ('ACCEPTED','ON_THE_WAY') OR (${orderDeliveries.status} = 'REQUESTED' AND ${orderDeliveries.createdAt} > now() - interval '30 minutes'))`))
     .orderBy(sql`(${orderDeliveries.status} = 'REQUESTED') desc, ${orderDeliveries.createdAt}`).limit(20);
   const agreements = await agreementsOf(rows.map(({ order }) => order.id));
-  return { jobs: rows.map(({ row, order }) => jobView(row, order, agreements.get(order.id))) };
+  // A new request while another is still being carried: said, never hidden (the driver decides).
+  const carrying = rows.filter(({ row }) => ["ACCEPTED", "ON_THE_WAY"].includes(row.status)).length;
+  return { jobs: rows.map(({ row, order }) => ({ ...jobView(row, order, agreements.get(order.id)), ...(deliveryProblemsOn() && row.status === "REQUESTED" && carrying ? { carrying } : {}) })) };
 }
 
-export const DRIVER_ACTIONS = ["ACCEPT", "DECLINE", "ON_THE_WAY", "DELIVERED", "QUOTE"] as const;
-export async function answerJob(input: { actorId: string; id: string; market: Market; action: (typeof DRIVER_ACTIONS)[number]; code?: string; fare?: string }) {
+export const DRIVER_ACTIONS = ["ACCEPT", "DECLINE", "ON_THE_WAY", "DELIVERED", "QUOTE", "PROBLEM"] as const;
+export async function answerJob(input: { actorId: string; id: string; market: Market; action: (typeof DRIVER_ACTIONS)[number]; code?: string; fare?: string; problem?: ProblemKind }) {
   const [row] = await db.select().from(orderDeliveries).where(and(eq(orderDeliveries.id, input.id), eq(orderDeliveries.driverId, input.actorId), eq(orderDeliveries.marketId, input.market.id)));
   if (!row) throw fail(404, "طلب التوصيل غير موجود", "DELIVERY_NOT_FOUND");
   if (input.action === "DELIVERED") return handOver(row, input.actorId, input.code ?? "");
@@ -685,6 +688,7 @@ export async function answerJob(input: { actorId: string; id: string; market: Ma
     if (Date.now() - row.createdAt.getTime() > ANSWER_MS) throw fail(409, "انتهت مهلة هذا الطلب.", "DELIVERY_EXPIRED");
   }
   if (input.action === "QUOTE") return quoteFare(row, input.fare ?? "");
+  if (input.action === "PROBLEM") return reportProblem(row, input.problem ?? "BUYER_UNAVAILABLE");
   // With a price per order the asker's yes to the fare is what accepts the delivery.
   if (input.action === "ACCEPT" && deliveryFareOn() && !row.feeNote) throw fail(409, "اكتب أجرتك لهذا الطلب، ويبدأ التوصيل حين يقبلها من طلبه.", "FARE_FIRST");
   await move(row, input.action === "ACCEPT" ? "ACCEPTED" : input.action === "DECLINE" ? "DECLINED" : "ON_THE_WAY", input.actorId);
@@ -825,6 +829,68 @@ export async function ownDeliveryHandedOver(orderId: string): Promise<void> {
   } catch (error) {
     logger.warn({ err: error, orderId }, "own delivery not closed after the handover code");
   }
+}
+
+// ─── The driver at the door (item 7, DINAR_DELIVERY_PROBLEMS) ─────────────────────────────────────────────────────
+
+/**
+ * The buyer is not there, or the address cannot be reached. The driver says so; both parties hear it at once, and the
+ * seller decides: try again, or have it brought back. The driver never hands it to someone else or keeps it without
+ * that word, and no arrival time is made up.
+ */
+export const deliveryProblemsOn = (env: NodeJS.ProcessEnv = process.env) => deliveryStandardOn(env) && env.DINAR_DELIVERY_PROBLEMS?.trim().toLowerCase() === "true";
+export const PROBLEM_KINDS = ["BUYER_UNAVAILABLE", "ADDRESS_UNREACHABLE"] as const;
+export type ProblemKind = (typeof PROBLEM_KINDS)[number];
+const PROBLEM_LABELS: Record<ProblemKind, string> = { BUYER_UNAVAILABLE: "وصل السائق ولم يجد المشتري", ADDRESS_UNREACHABLE: "لم يصل السائق إلى العنوان" };
+const PROBLEM_KEY = "jassimProblem";
+export function problemOf(row: Pick<Row, "receipt">): { kind: ProblemKind; label: string; at: string } | null {
+  const [kind, at] = String((row.receipt ?? {})[PROBLEM_KEY] ?? "").split("|");
+  return (PROBLEM_KINDS as readonly string[]).includes(kind ?? "") ? { kind: kind as ProblemKind, label: PROBLEM_LABELS[kind as ProblemKind], at: at ?? "" } : null;
+}
+function problemFor(row: Row, order: Order, actorId: string) {
+  if (!deliveryProblemsOn() || row.kind !== "DRIVER") return {};
+  const problem = problemOf(row);
+  return problem ? { problem, canAnswerProblem: order.sellerId === actorId } : {};
+}
+async function reportProblem(row: Row, kind: ProblemKind) {
+  if (!deliveryProblemsOn() || row.kind !== "DRIVER") throw fail(404, "غير متاح.", "PROBLEM_OFF");
+  if (!["ACCEPTED", "ON_THE_WAY"].includes(row.status)) throw fail(409, "تغيّرت حالة التوصيل. حدّث البطاقة.", "DELIVERY_CHANGED");
+  if (!(PROBLEM_KINDS as readonly string[]).includes(kind)) throw fail(400, "نوع المشكلة غير معروف.", "PROBLEM_INVALID");
+  const [updated] = await db.update(orderDeliveries).set({ receipt: sql`${orderDeliveries.receipt} || ${JSON.stringify({ [PROBLEM_KEY]: `${kind}|${new Date().toISOString()}` })}::jsonb`, updatedAt: new Date() })
+    .where(and(eq(orderDeliveries.id, row.id), inArray(orderDeliveries.status, ["ACCEPTED", "ON_THE_WAY"]))).returning();
+  if (!updated) throw fail(409, "تغيّرت حالة التوصيل. حدّث البطاقة.", "DELIVERY_CHANGED");
+  const [order] = await db.select({ buyerId: orders.buyerId, sellerId: orders.sellerId }).from(orders).where(eq(orders.id, row.orderId));
+  for (const party of [order!.buyerId, order!.sellerId]) announceFare(row.orderId, party, "delivery.problem");
+}
+/** The seller's word on it: try again (the driver keeps going), or bring it back (the delivery ends as failed). */
+export async function answerProblem(input: { actorId: string; orderId: string; market: Market; decision: "RETRY" | "RETURN" }) {
+  if (!deliveryProblemsOn()) throw fail(404, "غير متاح.", "PROBLEM_OFF");
+  const order = await ownOrder(input.actorId, input.orderId, input.market);
+  if (order.sellerId !== input.actorId) throw fail(403, "هذا قرار البائع.", "SELLER_ONLY");
+  const [row] = await deliveriesOf(input.orderId);
+  const problem = row ? problemOf(row) : null;
+  if (!row || !problem || !["ACCEPTED", "ON_THE_WAY"].includes(row.status)) throw fail(409, "لا توجد مشكلة توصيل تنتظر قرارك.", "DELIVERY_CHANGED");
+  const now = new Date();
+  const cleared = sql`${orderDeliveries.receipt} - ${PROBLEM_KEY}`;
+  const [updated] = await db.update(orderDeliveries).set(input.decision === "RETRY" ? { receipt: cleared, updatedAt: now } : { receipt: cleared, status: "CANCELLED", updatedAt: now })
+    .where(and(eq(orderDeliveries.id, row.id), inArray(orderDeliveries.status, ["ACCEPTED", "ON_THE_WAY"]))).returning();
+  if (!updated) throw fail(409, "تغيّرت حالة التوصيل. حدّث البطاقة.", "DELIVERY_CHANGED");
+  if (input.decision === "RETURN") {
+    await noteDelivery(row, { status: "FAILED", source: "PARTY", reason: problem.kind, at: now });
+    announceOrder(row.orderId, "failed", input.actorId);
+  }
+  announceFare(row.orderId, row.driverId!, "delivery.problem");
+}
+
+/** What the driver earned today by their own accepted fares: agreed amounts only, paid to them outside Jassim. */
+export async function driverDayOf(driverId: string, market: Market) {
+  const since = new Date(Date.now() - 24 * 3_600_000);
+  const rows = await db.select({ row: orderDeliveries, order: orders }).from(orderDeliveries).innerJoin(orders, eq(orders.id, orderDeliveries.orderId))
+    .where(and(eq(orderDeliveries.driverId, driverId), eq(orderDeliveries.marketId, market.id), eq(orderDeliveries.kind, "DRIVER"), eq(orderDeliveries.status, "DELIVERED"), sql`${orderDeliveries.updatedAt} > ${since}`));
+  const priced = rows.filter(({ row }) => row.fareState === "ACCEPTED" && row.fareMinor);
+  const scale = rows[0]?.order.minorUnitScale ?? 3;
+  const total = priced.reduce((sum, { row }) => sum + row.fareMinor!, 0);
+  return { delivered: rows.length, priced: priced.length, total: priced.length ? `${(total / 10 ** scale).toFixed(scale)} ${rows[0]!.order.currencyCode}` : null, open: (await driverJobs(driverId, market.id)).jobs.length };
 }
 
 // ─── Delivery steps by typing, voice or call (DINAR_DELIVERY_CHAT, with DINAR_CHAT_FULL_CONTROL) ──────────────────
