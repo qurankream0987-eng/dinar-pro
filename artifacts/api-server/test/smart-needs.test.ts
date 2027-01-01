@@ -6,6 +6,8 @@
  *        product, asks to sell, or says more than a need is left alone.
  *  SN-02 chat: «شعري طويل» finds the barber with a warm line; with the flag off it is an ordinary search; a need
  *        with nothing published offers the next step in words and writes nothing.
+ *  SN-03 warm wording: search and job replies written in code speak warmly with the same counts; off, the
+ *        formal lines stay.
  */
 import "./listing-photo-shim";
 import { test } from "node:test";
@@ -109,6 +111,27 @@ test("SN-02 chat: a need finds the service with a warm line; off, or nothing pub
     assert.doesNotMatch(off.text, /ممكن يناسبوك/u, "off: the old path answers");
   } finally {
     delete process.env.DINAR_IMPLICIT_NEEDS;
+  }
+});
+
+test("SN-03 warm wording: code replies speak warmly with the same counts; off, the formal lines stay", async () => {
+  const TOKEN = randomUUID().slice(0, 4);
+  const made = await request("/listings", "POST", { title: `طاولة قهوة خشب ${TOKEN}`, description: "طاولة للاختبار فقط", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان", attributes: {}, unitPrice: "20.000", inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, contactPhone: "+962790000321" }, seller!.cookie);
+  assert.equal(made.status, 201, made.raw);
+  process.env.DINAR_WARM_WORDING = "true";
+  try {
+    const chat = await conversation(buyer!);
+    const found = await say(buyer!, chat, `ابحث عن طاولة قهوة ${TOKEN}`);
+    assert.match(found.text, /^لقيتلك عرض واحد ممكن يعجبك ويناسب طلبك/u, found.text);
+    const none = await say(buyer!, chat, `ابحث عن ثريا كريستال ${TOKEN}`);
+    assert.match(none.text, /ما لقيت إشي مطابق في جاسم حاليًا/u, none.text);
+    const jobs = await say(buyer!, await conversation(buyer!), `ابحث لي عن وظيفة غواص أعماق ${TOKEN}`);
+    assert.match(jobs.text, /ما لقيت وظائف منشورة في جاسم تناسب طلبك/u, jobs.text);
+    delete process.env.DINAR_WARM_WORDING;
+    const formal = await say(buyer!, await conversation(buyer!), `ابحث عن طاولة قهوة ${TOKEN}`);
+    assert.match(formal.text, /^وجدت عرضًا منشورًا واحدًا يطابق طلبك/u, formal.text);
+  } finally {
+    delete process.env.DINAR_WARM_WORDING;
   }
 });
 
