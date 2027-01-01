@@ -18,7 +18,7 @@ import { businessProfiles, connectPartners, db, driverProfiles } from "@workspac
 import { ComposedSurfaceSchema, type ComposedSurface } from "@workspace/api-zod/surface-composition";
 import {
   addListedPartner, areasOf, connectPartnerView, declareRide, driverPartnerView, marketRegistry, METHOD_LABELS, ORDER_TYPE_LABELS, orderTypesOf, partnerRegistryEnabled,
-  pendingRideReviews, reviewRide, SERVICE_KIND_LABELS, serviceKindsOf, updateRegistryFacts, type RegistryView, type Subject,
+  OTHER_AREAS, pendingRideReviews, pricesOf, reviewRide, SERVICE_KIND_LABELS, serviceKindsOf, updateRegistryFacts, type RegistryView, type Subject,
 } from "../connect/partner-registry";
 import { normalizeSearch } from "./search-context";
 import type { ToolResult } from "./tool-registry";
@@ -48,6 +48,7 @@ export type PartnerIntent =
   | { kind: "ORDER_TYPES"; text: string }
   | { kind: "SERVICES"; text: string }
   | { kind: "POLICY"; field: "cancellation" | "liability" | "hours"; text: string }
+  | { kind: "PRICES"; text: string }
   | { kind: "RIDE"; licenceRef: string; insuranceRef: string }
   | { kind: "RIDE_INCOMPLETE" }
   | { kind: "DIRECTORY" }
@@ -70,6 +71,8 @@ export function partnerIntentOf(message: string): PartnerIntent | undefined {
   if (areas) return { kind: "AREAS", text: areas };
   const types = after(/^(?:جاسم\s+)?أ?ا?نواع\s+طلباتي\s*[:：]\s*(.{2,240})$/u);
   if (types) return { kind: "ORDER_TYPES", text: types };
+  const prices = after(/^(?:جاسم\s+)?(?:أ|ا)?سعار\s+(?:ال)?توصيل(?:\s+(?:عندي|عندنا|لدي|شركتي|لشركتي))?\s*[:：]\s*(.{2,280})$/u);
+  if (prices) return { kind: "PRICES", text: prices };
   const services = after(/^(?:جاسم\s+)?خدمات\s+شراكتي\s*[:：]\s*(.{2,240})$/u);
   if (services) return { kind: "SERVICES", text: services };
   for (const [field, word] of [["cancellation", "الإلغاء|الالغاء"], ["liability", "المسؤولية|المسؤوليه|التعويض"], ["hours", "ساعات العمل|أوقات العمل|اوقات العمل"]] as const) {
@@ -145,10 +148,11 @@ export function partnerSurface(view: RegistryView): ComposedSurface {
         { label: "المناطق", value: list(view.areas) },
         { label: "نقل الركاب", value: RIDE_TEXT[view.ride.status] ?? "غير معلن" },
         ...(view.policies.cancellation ? [{ label: "الإلغاء", value: view.policies.cancellation.slice(0, 120) }] : []),
+        { label: "أسعار التوصيل", value: view.policies.prices?.length ? view.policies.prices.map((row) => `${row.area === OTHER_AREAS ? "باقي المناطق" : row.area} ${row.amount}`).join("، ").slice(0, 120) : "لم تُحدَّد بعد" },
       ] },
       { type: "text", text: view.claims.line },
       ...(view.nextSteps.length ? [{ type: "notice", tone: "INFO", text: `للمستوى التالي: ${view.nextSteps.join("؛ ")}`.slice(0, 600) }] : []),
-      { type: "notice", tone: "INFO", text: "لتحديث بياناتك اكتب مثلًا: «مناطق شراكتي: عمان، الزرقاء» أو «أنواع طلباتي: طعام، طرود» أو «الإلغاء: مجاني قبل الاستلام»." },
+      { type: "notice", tone: "INFO", text: "لتحديث بياناتك اكتب مثلًا: «مناطق شراكتي: عمان، الزرقاء» أو «أنواع طلباتي: طعام، طرود» أو «الإلغاء: مجاني قبل الاستلام» أو «أسعار التوصيل: عمان 2، باقي المناطق 3»." },
       ...(view.subject.kind === "CONNECT" ? [{ type: "actions", items: [{ kind: "SEND", label: "اربط خدمات شركتي", message: "خدمات شركتي", emphasis: "SECONDARY" }] }] : []),
     ],
   });
@@ -267,6 +271,12 @@ export async function executePartnerRegistryTurn(input: { actorId?: string; mark
       case "POLICY":
         await updateRegistryFacts(actorId, subject, { policies: { [intent.field]: intent.text } });
         return card("حفظت سياستك كما كتبتها، وتظهر للزبون قبل طلبه.");
+      case "PRICES": {
+        const rows = pricesOf(intent.text);
+        if (!rows) return answer("لم أفهم كل الأسعار. اكتب كل منطقة ثم سعرها، مثل: «أسعار التوصيل: عمان 2، الزرقاء 3، باقي المناطق 4». لم يتغير شيء.");
+        await updateRegistryFacts(actorId, subject, { prices: rows });
+        return card("حفظت أسعار التوصيل. يراها البائع والمشتري قبل طلب التوصيل منك، وتصلك معها الطلبات دون أن تعرض سعرًا كل مرة.");
+      }
       case "RIDE_INCOMPLETE":
         return answer("نقل الركاب يحتاج رقم الترخيص ورقم وثيقة التأمين معًا، مثل: «نقل الركاب: ترخيص 12345 تأمين INS-678». لم يتغير شيء.");
       case "RIDE":

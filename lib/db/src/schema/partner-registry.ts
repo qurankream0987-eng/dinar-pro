@@ -2,7 +2,9 @@ import { sql } from "drizzle-orm";
 import { check, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { connectPartners, driverProfiles, markets, users } from "./index";
 
-export type PartnerPolicies = { cancellation?: string; liability?: string; hours?: string };
+/** A delivery price for an area in the market's currency («2.5»); area "*" is every other area (2027-01-01, no migration). */
+export type PartnerPrice = { area: string; amount: string };
+export type PartnerPolicies = { cancellation?: string; liability?: string; hours?: string; prices?: PartnerPrice[] };
 /**
  * 0141 (2026-12-31, Jassim Partner Network): the registry facts of one partner. The partner's level is not
  * stored here: it is read from evidence (connect bindings, tools, catalog, driver review) every time.

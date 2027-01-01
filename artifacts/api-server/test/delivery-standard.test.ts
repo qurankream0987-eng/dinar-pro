@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
-import { connectIntegrations, db, deliveryEvents, driverProfiles, markets, orderDeliveries, orders, pool } from "@workspace/db";
+import { connectIntegrations, db, deliveryEvents, driverProfiles, markets, orderDeliveries, orders, partnerRegistryEntries, pool } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 
@@ -310,6 +310,36 @@ await test("DS-07 the driver's price per order: offered, changed, accepted in on
   const plain = (await get("/delivery-jobs", other!)).data.jobs.find((row: any) => row.status === "REQUESTED");
   assert.equal("fare" in plain, false, "off: the job is as before");
   assert.equal((await post(`/delivery-jobs/${plain.id}`, { action: "ACCEPT" }, other!)).status, 200, "off: the driver accepts as before");
+});
+
+await test("DS-08 a company's driver: the price comes from the company's own table, the same for the three of them, with no offer to make", async () => {
+  const { pricesOf } = await import("../src/connect/partner-registry");
+  const { partnerIntentOf } = await import("../src/ai/partner-registry-turn");
+  const { tablePriceOf } = await import("../src/lib/order-delivery");
+  const table = pricesOf("الجبيهة 3، عمان ٢٫٥، باقي المناطق 5 دينار")!;
+  assert.deepEqual(table, [{ area: "الجبيهة", amount: "3" }, { area: "عمان", amount: "2.5" }, { area: "*", amount: "5" }]);
+  assert.equal(pricesOf("عمان غالي"), null, "nothing half-read is saved");
+  assert.deepEqual(partnerIntentOf("أسعار التوصيل: عمان 2، باقي المناطق 3"), { kind: "PRICES", text: "عمان 2، باقي المناطق 3" });
+  assert.deepEqual([tablePriceOf(table, { city: "عمان", area: "الجبيهة" }), tablePriceOf(table, { city: "عمان", area: "خلدا" }), tablePriceOf(table, { city: "إربد", area: "الحصن" })], ["3", "2.5", "5"]);
+  await db.insert(partnerRegistryEntries).values({ id: randomUUID(), marketId: "JO", driverProfileId: second, createdBy: other!.id, policies: { prices: table } });
+  Object.assign(process.env, { DINAR_DELIVERY_FARE: "true", DINAR_PARTNER_REGISTRY: "true", DINAR_DELIVERY_COMPANY_PRICES: "true" });
+  try {
+    const id = await live("DELIVERY");
+    const options = await carriers(id, seller!);
+    assert.match(String(options.find((row) => row.id === `d:${second}`)!.fee), /^3\.000 JOD من أسعار /u, "the table's price for the buyer's area");
+    assert.match(String(options.find((row) => row.id === `d:${first}`)!.fee), /يعرض أجرته/u, "a driver without a table still offers per order");
+    assert.equal((await post(`/direct-orders/${id}/carrier`, { option: `d:${second}` }, seller!)).status, 201);
+    const job = (await get("/delivery-jobs", other!)).data.jobs.filter((row: any) => row.status === "REQUESTED").at(-1);
+    assert.match(job.fee, /^3\.000 JOD/u);
+    assert.equal((await post(`/delivery-jobs/${job.id}`, { action: "QUOTE", fare: "9" }, other!)).data.code, "FARE_FROM_TABLE");
+    assert.equal((await post(`/delivery-jobs/${job.id}`, { action: "ACCEPT" }, other!)).status, 200, "one tap, no price to offer");
+    const [forSeller, forBuyer] = [(await get(`/direct-orders/${id}`, seller!)).data.carrier.current, (await get(`/direct-orders/${id}`, buyer!)).data.carrier.current];
+    assert.deepEqual([forSeller.status, forSeller.fee, forBuyer.fee], ["ACCEPTED", job.fee, job.fee], "the same fee for the three of them");
+    process.env.DINAR_DELIVERY_COMPANY_PRICES = "false";
+    assert.match(String((await carriers(await live("DELIVERY"), seller!)).find((row) => row.id === `d:${second}`)!.fee), /يعرض أجرته/u, "off: no table price");
+  } finally {
+    Object.assign(process.env, { DINAR_DELIVERY_FARE: "false", DINAR_PARTNER_REGISTRY: "false", DINAR_DELIVERY_COMPANY_PRICES: "false" });
+  }
 });
 
 setOrderDeliveryNetworkForTests(undefined);
