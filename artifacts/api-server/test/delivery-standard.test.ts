@@ -7,7 +7,7 @@ import "./listing-photo-shim";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { connectIntegrations, db, deliveryEvents, driverProfiles, markets, orderDeliveries, orders, partnerRegistryEntries, pool, users } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
@@ -707,6 +707,42 @@ await test("DS-17 bulk price comparison across suppliers: tier price at the quan
     assert.match(String(control?.lines?.[0]), /للكل/u, JSON.stringify(control));
   } finally {
     process.env.DINAR_BULK_COMPARE = "false";
+  }
+});
+
+await test("DS-18 compound tasks: several pickup orders in one trip or each on its own, and a trip between two towns reaches only drivers who go there", async () => {
+  const { saveOrderDetails } = await import("../src/lib/order-preferences");
+  Object.assign(process.env, { DINAR_COMPOUND_TASKS: "true", DINAR_CHAT_FULL_CONTROL: "true" });
+  try {
+    const one = await live("PICKUP");
+    const two = await live("PICKUP");
+    const irbid = (await get(`/direct-orders/${one}/carriers?city=${encodeURIComponent("إربد")}&area=${encodeURIComponent("الحصن")}`, buyer!)).data;
+    assert.equal(irbid.route, "عمان ← إربد");
+    assert.equal(irbid.options.some((option: any) => option.kind === "DRIVER"), false, "nobody in Amman said they go to Irbid");
+    await db.update(driverProfiles).set({ serviceAreas: ["خلدا", "إربد"] }).where(eq(driverProfiles.id, first));
+    const reaches = (await get(`/direct-orders/${one}/carriers?city=${encodeURIComponent("إربد")}&area=${encodeURIComponent("الحصن")}`, buyer!)).data;
+    assert.deepEqual(reaches.options.filter((option: any) => option.kind === "DRIVER").map((option: any) => option.id), [`d:${first}`], "the driver who named Irbid");
+    await db.update(driverProfiles).set({ serviceAreas: ["خلدا"] }).where(eq(driverProfiles.id, first));
+    await saveOrderDetails(buyer!.id, { phone: "+962790000555", method: "CASH_IN_PERSON", ...ADDRESS });
+    const made = (await request("/ai/conversations", "POST", {}, buyer!.cookie)).data;
+    const say = async (message: string) => {
+      const response = await fetch(`${base}/ai/conversations/${made.id ?? made.conversation?.id}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie: buyer!.cookie }, body: JSON.stringify({ message, clientMessageId: randomUUID() }) });
+      const raw = await response.text();
+      const done = raw.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => { try { return JSON.parse(line.slice(5)); } catch { return {}; } }).find((event: any) => event.type === "complete");
+      assert.ok(done, `${message}: ${raw.slice(0, 300)}`);
+      return ((done.assistantMessage?.blocks ?? []).map((block: any) => block.payload?.control).find(Boolean) ?? {}) as { title?: string; lines?: string[] };
+    };
+    const plan = await say("اجمع طلباتي في مشوار واحد");
+    assert.match(String(plan.title), /مشوار واحد/u, JSON.stringify(plan));
+    assert.match(JSON.stringify(plan.lines), /عنوانك المحفوظ/u, "the saved address is shown before anything is sent");
+    const apart = await say("كل طلب وحده");
+    assert.match(String(apart.title), /كل طلب مع موصّله/u, JSON.stringify(apart));
+    await say("اجمع طلباتي في مشوار واحد");
+    await say("نعم");
+    const asked = await db.select().from(orderDeliveries).where(inArray(orderDeliveries.orderId, [one, two]));
+    assert.deepEqual(asked.map((row) => [row.status, row.driverId]).sort(), [["REQUESTED", asked[0]!.driverId], ["REQUESTED", asked[0]!.driverId]], "both orders asked of the same driver, each its own request");
+  } finally {
+    Object.assign(process.env, { DINAR_COMPOUND_TASKS: "false", DINAR_CHAT_FULL_CONTROL: "false" });
   }
 });
 

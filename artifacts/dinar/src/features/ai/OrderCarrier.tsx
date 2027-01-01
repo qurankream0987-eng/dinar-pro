@@ -43,7 +43,7 @@ export type Carrier = {
 };
 type Ask = { key: string; label: string; type: "text" | "number"; choices: string[] | null };
 type Option = { id: string; kind: string; name: string; note: string | null; fee: string | null; asks: Ask[]; quotes?: boolean };
-type Options = { payer: "BUYER" | "SELLER"; collect: string | null; options: Option[]; suggested: { id: string; reason: string } | null };
+type Options = { payer: "BUYER" | "SELLER"; collect: string | null; options: Option[]; suggested: { id: string; reason: string } | null; route?: string };
 
 const STATUS: Record<string, string> = { REQUESTED: "بانتظار رده", ACCEPTED: "قبل التوصيل", ON_THE_WAY: "الطلب معه في الطريق", DELIVERED: "سلّم الطلب" };
 const OWN_STATUS: Record<string, string> = { ACCEPTED: "يوصّله البائع بنفسه", ON_THE_WAY: "خرج البائع بالطلب", DELIVERED: "سلّم البائع الطلب" };
@@ -159,6 +159,7 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
     <p className="text-xs leading-5 text-muted-foreground">
       {options.data.payer === "BUYER" ? "تدفع أجرته أنت" : "أنت من يدفع أجرته"} مباشرة، ولا تمر بجاسم. يرى العنوان والأرقام بعد قبوله.
       {options.data.collect ? ` يستلم من المشتري ${options.data.collect} ويسلّمها للبائع.` : ""}
+      {options.data.route ? ` توصيل بين مدينتين: ${options.data.route}، ويظهر من يذهب إليها فقط.` : ""}
       {carrier.selfDelivery && <><br /><span data-testid="order-carrier-self">{carrier.selfDelivery}</span></>}
     </p>
   );

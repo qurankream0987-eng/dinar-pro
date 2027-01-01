@@ -686,7 +686,10 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
     },
     reviewLines: (_snapshot, input) => [...String(input.summary).split("\n").slice(0, 5), "يصل كل طلب لموصّله ليقبله أو يعتذر، كما من بطاقة الطلب. تُدفع الأجرة لكل موصّل مباشرة."],
     execute: async ({ actorId, market, values }) => {
-      const plan = (JSON.parse(String(values.plan)) as { orderId: string; option: string }[]).filter((entry) => typeof entry?.orderId === "string" && /^[cd]:[A-Za-z0-9-]{8,80}$/u.test(String(entry.option)));
+      const text = (value: unknown, max: number) => typeof value === "string" && value.trim() && value.length <= max;
+      const plan = (JSON.parse(String(values.plan)) as { orderId: string; option: string; address?: { city: string; area: string; details: string } }[])
+        .filter((entry) => typeof entry?.orderId === "string" && /^[cd]:[A-Za-z0-9-]{8,80}$/u.test(String(entry.option)))
+        .map(({ orderId, option, address }) => ({ orderId, option, ...(address && text(address.city, 80) && text(address.area, 80) && text(address.details, 300) ? { address: { city: address.city, area: address.area, details: address.details } } : {}) }));
       return runDispatch(actorId, market, plan);
     },
   },
