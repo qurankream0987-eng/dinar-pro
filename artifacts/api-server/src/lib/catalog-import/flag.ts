@@ -7,3 +7,8 @@
 export function catalogImportEnabled() {
   return process.env.DINAR_CATALOG_IMPORT === "true";
 }
+
+/** Excel and CSV price lists through the same review (wholesale network, step 2); off by default. */
+export function sheetImportEnabled() {
+  return catalogImportEnabled() && process.env.DINAR_SHEET_IMPORT === "true";
+}

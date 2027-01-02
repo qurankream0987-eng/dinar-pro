@@ -20,12 +20,14 @@ import { decimalToMinor, currencyScale, minorToDecimal } from "@workspace/global
 import {
   CATALOG_IMPORT_DESCRIPTION_MIN,
   CATALOG_IMPORT_SURFACE,
+  SHEET_IMPORT_TYPES,
   CatalogImportEvent,
   type CatalogImportBlocker,
   type CatalogImportItemView,
   type CatalogImportOptionGroup,
   type CatalogImportPrice,
   type CatalogImportReport,
+  type CatalogImportTrade,
   type CatalogImportView,
 } from "@workspace/api-zod/catalog-import";
 import { MAX_OPTION_DELTA_MINOR } from "@workspace/api-zod/product-options";
@@ -40,6 +42,9 @@ import { normalizeLineText, pageLines } from "./lines";
 import { ocrScannedPages } from "./ocr-lines";
 import type { OcrPort } from "../../catalog/ocr-port";
 import { extractProducts, looksLikeInvoice, type ExtractedItem } from "./extract";
+import { readSheet, type SheetReadFailure } from "./sheet-reader";
+import { sheetProducts } from "./sheet-products";
+import { wholesaleTermsProblem } from "../offer-metadata";
 import { catalogPhotoSnapshotPath, publishIntentPath, resolvePublishIntents } from "./retention";
 import { logger } from "../logger";
 
@@ -55,6 +60,8 @@ export type StoredItem = {
   price?: CatalogImportPrice;
   options: CatalogImportOptionGroup[];
   imagePath?: string;
+  /** Quantity prices, minimum, stock and codes from a price-list file. */
+  trade?: CatalogImportTrade;
   /** Publication settings chosen by the merchant (never guessed from the document). */
   category?: { id: string; label: string };
   area?: string;
@@ -70,7 +77,7 @@ export type StoredItem = {
 const failure = (status: number, code: string, message: string) => Object.assign(new Error(message), { status, code, expose: true });
 
 /** Merchant-facing explanation of each reading failure (honest about what was not done). */
-const READ_FAILURES: Record<PdfReadFailure | "NOT_PDF" | "TOO_LARGE" | "NO_TEXT" | "NO_PRODUCTS" | "INVOICE", [number, string]> = {
+const READ_FAILURES: Record<PdfReadFailure | SheetReadFailure | "SHEET_NO_HEADINGS" | "SHEET_TWO_PRICES" | "NOT_PDF" | "TOO_LARGE" | "NO_TEXT" | "NO_PRODUCTS" | "INVOICE", [number, string]> = {
   NOT_PDF: [415, "الملف ليس PDF. أرسل ملف PDF لقائمة منتجاتك."],
   TOO_LARGE: [413, "حجم الملف أكبر من 10 ميغابايت. قسّمه إلى ملفات أصغر وأرسلها واحدًا واحدًا."],
   PDF_ENCRYPTED: [422, "الملف محمي بكلمة مرور، فلا أستطيع قراءته. أرسل نسخة غير محمية منه. لا ترسل كلمة المرور في المحادثة."],
@@ -81,6 +88,11 @@ const READ_FAILURES: Record<PdfReadFailure | "NOT_PDF" | "TOO_LARGE" | "NO_TEXT"
   PDF_BUSY: [503, "أقرأ ملفات أخرى الآن. أعد إرسال الملف بعد دقيقة؛ لم يُحفظ منه شيء."],
   NO_TEXT: [422, "لم أجد نصًا قابلًا للقراءة في الملف، ولم أختلق أي منتج. إن كان صورًا ممسوحة ضوئيًا فقراءتها غير متاحة الآن أو الصورة غير واضحة؛ أرسل ملف PDF فيه نص أو صورًا أوضح، أو أضف المنتجات بالمحادثة."],
   INVOICE: [422, "هذا الملف فاتورة أو إيصال، لا قائمة منتجات للبيع، فلم أضف منه أي منتج. أرسل قائمة أسعارك بصيغة PDF."],
+  SHEET_OLD_FORMAT: [415, "هذا ملف Excel قديم أو محمي بكلمة مرور. احفظه بصيغة xlsx بلا كلمة مرور وأرسله من جديد."],
+  SHEET_MALFORMED: [422, "تعذرت قراءة الملف: يبدو تالفًا أو ليس Excel أو CSV سليمًا. احفظه من جديد بصيغة xlsx وأرسله."],
+  SHEET_TOO_LARGE: [422, "الملف أكبر من أن أقرأه دفعة واحدة. قسّمه إلى ملفات أصغر وأرسلها واحدًا واحدًا."],
+  SHEET_NO_HEADINGS: [422, "لم أجد صف العناوين. اجعل أول صف في الجدول أسماء الأعمدة، وفيها «اسم الصنف» و«السعر» على الأقل."],
+  SHEET_TWO_PRICES: [422, "في الملف أكثر من عمود سعر، ولا أختار عنك. أبقِ عمودًا واحدًا باسم «السعر»، وسمِّ أسعار الكميات مثل «سعر 10+»."],
   NO_PRODUCTS: [422, "قرأتُ الملف لكن لم أجد فيه منتجات بأسعار أو أسماء واضحة، ولم أختلق شيئًا. أرسل قائمة فيها اسم كل منتج وسعره."],
 };
 const readFailure = (code: keyof typeof READ_FAILURES) => {
@@ -99,7 +111,9 @@ const normalizeTitle = (text: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
-const sourcePath = (ownerId: string, importId: string) => `/objects/catalog-imports/${ownerId}/${importId}/source.pdf`;
+type FileKind = "PDF" | "XLSX" | "CSV";
+const SOURCE_TYPE: Record<FileKind, string> = { PDF: "application/pdf", XLSX: SHEET_IMPORT_TYPES[0], CSV: SHEET_IMPORT_TYPES[1] };
+const sourcePath = (ownerId: string, importId: string, kind: FileKind) => `/objects/catalog-imports/${ownerId}/${importId}/source.${kind.toLowerCase()}`;
 const imagePath = (ownerId: string, importId: string, itemId: string) => `/objects/catalog-imports/${ownerId}/${importId}/${itemId}.png`;
 
 // ─── Rules on one item ──────────────────────────────────────────────────────────────────────────
@@ -155,6 +169,8 @@ export function blockersOf(item: StoredItem, market: Market, optionsOn = product
   if (!item.area?.trim()) blockers.add("AREA_MISSING");
   if (!item.fulfilmentType) blockers.add("FULFILMENT_MISSING");
   if ((item.description ?? "").trim().length < CATALOG_IMPORT_DESCRIPTION_MIN) blockers.add("DESCRIPTION_TOO_SHORT");
+  if (item.trade?.stock === 0) blockers.add("OUT_OF_STOCK");
+  if (baseMinor !== undefined && wholesaleTermsProblem({ tiers: item.trade?.tiers, minOrderQuantity: item.trade?.minOrder, pricingMode: "FIXED", unitPriceMinor: baseMinor, scale: currencyScale(market.currencyCode) })) blockers.add("WHOLESALE_INVALID");
   return [...blockers];
 }
 
@@ -203,6 +219,7 @@ export function catalogImportView(row: Row, market: Market): CatalogImportView {
     ...(item.price ? { price: item.price } : {}),
     options: item.options,
     hasImage: Boolean(item.imagePath),
+    ...(item.trade ? { trade: item.trade } : {}),
     ...(item.category ? { category: item.category } : {}),
     ...(item.area ? { area: item.area } : {}),
     ...(item.fulfilmentType ? { fulfilmentType: item.fulfilmentType } : {}),
@@ -248,12 +265,13 @@ export async function catalogImportItemImage(input: { id: string; itemId: string
 
 // ─── Create ─────────────────────────────────────────────────────────────────────────────────────
 
-function itemsFrom(extracted: ExtractedItem[], existing: { id: string; title: string }[]): StoredItem[] {
+function itemsFrom(extracted: (ExtractedItem & { trade?: CatalogImportTrade })[], existing: { id: string; title: string; barcode?: string }[]): StoredItem[] {
   const byTitle = new Map(existing.map((row) => [normalizeTitle(row.title), row]));
+  const byBarcode = new Map(existing.filter((row) => row.barcode).map((row) => [row.barcode!, row]));
   const seen = new Map<string, string>();
   return extracted.map((item) => {
     const key = normalizeTitle(item.name);
-    const match = key ? byTitle.get(key) : undefined;
+    const match = (item.trade?.barcode ? byBarcode.get(item.trade.barcode) : undefined) ?? (key ? byTitle.get(key) : undefined);
     const twin = key ? seen.get(key) : undefined;
     if (key && !twin) seen.set(key, item.id);
     const options: CatalogImportOptionGroup[] = item.options.map((group) => ({
@@ -272,6 +290,7 @@ function itemsFrom(extracted: ExtractedItem[], existing: { id: string; title: st
       ...(item.section ? { section: item.section.slice(0, 120) } : {}),
       ...(item.price ? { price: item.price } : {}),
       options: options.slice(0, 8),
+      ...(item.trade ? { trade: item.trade } : {}),
       source: { page: item.source.page, lines: item.source.lines.slice(0, 12).map((line) => line.slice(0, 300)) },
       issues: [...item.issues],
       edited: false,
@@ -280,15 +299,54 @@ function itemsFrom(extracted: ExtractedItem[], existing: { id: string; title: st
   });
 }
 
+type ReadProducts = { extraction: { items: (ExtractedItem & { trade?: CatalogImportTrade })[]; notes: { code: string; page?: number; text?: string; count?: number }[] }; images: (ref: { page: number; index: number }) => Buffer | undefined; pageCount: number };
+
+function readSheetProducts(bytes: Buffer, kind: "XLSX" | "CSV"): ReadProducts {
+  const read = readSheet(bytes, kind);
+  if (!read.ok) throw readFailure(read.code);
+  const found = sheetProducts(read.sheets);
+  if (!found.ok) throw readFailure(found.code);
+  return { extraction: { items: found.items.map((item) => ({ ...item, options: [] })), notes: found.notes }, images: () => undefined, pageCount: read.sheets.length };
+}
+
+async function readPdfProducts(bytes: Buffer, ocrPort?: OcrPort): Promise<ReadProducts> {
+  const read = await readPdf(bytes);
+  if (!read.ok) throw readFailure(read.code);
+  const textLines = read.pages.flatMap((page) => pageLines(page.page, page.items, page.width));
+  // Scanned pages go through the local OCR port, then the same extractor (one PDF path).
+  const scanned = await ocrScannedPages(read.pages, new Set(textLines.map((line) => line.page)), { injected: ocrPort });
+  const lines = [...textLines, ...scanned.lines.map((line) => ({ ...line, text: normalizeLineText(line.text) }))]
+    .filter((line) => line.text)
+    .sort((a, b) => a.page - b.page);
+  if (looksLikeInvoice(lines)) throw readFailure("INVOICE");
+  const images = read.pages.flatMap((page) => page.images.map((image, index) => ({ ...image, page: page.page, index })));
+  const extraction = extractProducts(lines, images);
+  if (scanned.pages.length) extraction.notes.push({ code: "OCR_PAGES", count: scanned.pages.length, text: scanned.pages.join("، ") });
+  if (scanned.unread.length) extraction.notes.push({ code: "NO_TEXT", count: scanned.unread.length, text: scanned.unread.join("، ") });
+  if (!lines.length) throw readFailure("NO_TEXT");
+  if (!extraction.items.length) throw readFailure("NO_PRODUCTS");
+  // Photos left out by the per-document limits are said, never dropped silently.
+  if (read.skippedImages > 0) extraction.notes.push({ code: "IMAGES_SKIPPED", count: read.skippedImages });
+  return {
+    extraction,
+    images: (ref) => {
+      const image = read.pages[ref.page - 1]?.images[ref.index];
+      return image ? Buffer.from(image.png) : undefined;
+    },
+    pageCount: read.pageCount,
+  };
+}
+
 /**
  * The family currency of the document ("دينار" alone) is the market's own currency only when the
  * merchant says so (SET_CURRENCY); here an item keeps exactly what its line printed.
  */
-export async function createCatalogImport(input: { ownerId: string; market: Market; conversationId?: string; fileName: string; bytes: Buffer; /** Tests only: a local OCR port. */ ocrPort?: OcrPort }) {
+export async function createCatalogImport(input: { ownerId: string; market: Market; conversationId?: string; fileName: string; bytes: Buffer; kind?: FileKind; /** Tests only: a local OCR port. */ ocrPort?: OcrPort }) {
   const { ownerId, market, bytes } = input;
   if (bytes.length > PDF_LIMITS.maxBytes) throw readFailure("TOO_LARGE");
-  if (bytes.length < 8 || bytes.subarray(0, 5).toString("latin1") !== "%PDF-") throw readFailure("NOT_PDF");
-  const fileName = (input.fileName.normalize("NFKC").replace(/[\u0000-\u001f\u007f/\\]+/g, " ").trim() || "catalog.pdf").slice(0, 255);
+  const kind = input.kind ?? "PDF";
+  if (kind === "PDF" && (bytes.length < 8 || bytes.subarray(0, 5).toString("latin1") !== "%PDF-")) throw readFailure("NOT_PDF");
+  const fileName = (input.fileName.normalize("NFKC").replace(/[\u0000-\u001f\u007f/\\]+/g, " ").trim() || `catalog.${kind.toLowerCase()}`).slice(0, 255);
   if (input.conversationId) {
     const [conversation] = await db.select().from(conversations).where(eq(conversations.id, input.conversationId));
     if (!conversation || conversation.kind !== "AI" || conversation.ownerUserId !== ownerId || conversation.marketId !== market.id)
@@ -305,23 +363,7 @@ export async function createCatalogImport(input: { ownerId: string; market: Mark
   // another market is named instead of failing on the unique index (review finding).
   if (open) throw failure(409, "CATALOG_IMPORT_OTHER_MARKET", "هذا الملف قيد المراجعة في سوق آخر لديك. أكمل تلك المراجعة أو ألغها أولًا.");
 
-  const read = await readPdf(bytes);
-  if (!read.ok) throw readFailure(read.code);
-  const textLines = read.pages.flatMap((page) => pageLines(page.page, page.items, page.width));
-  // Scanned pages go through the local OCR port, then the same extractor (one PDF path).
-  const scanned = await ocrScannedPages(read.pages, new Set(textLines.map((line) => line.page)), { injected: input.ocrPort });
-  const lines = [...textLines, ...scanned.lines.map((line) => ({ ...line, text: normalizeLineText(line.text) }))]
-    .filter((line) => line.text)
-    .sort((a, b) => a.page - b.page);
-  if (looksLikeInvoice(lines)) throw readFailure("INVOICE");
-  const images = read.pages.flatMap((page) => page.images.map((image, index) => ({ ...image, page: page.page, index })));
-  const extraction = extractProducts(lines, images);
-  if (scanned.pages.length) extraction.notes.push({ code: "OCR_PAGES", count: scanned.pages.length, text: scanned.pages.join("، ") });
-  if (scanned.unread.length) extraction.notes.push({ code: "NO_TEXT", count: scanned.unread.length, text: scanned.unread.join("، ") });
-  if (!lines.length) throw readFailure("NO_TEXT");
-  if (!extraction.items.length) throw readFailure("NO_PRODUCTS");
-  // Photos left out by the per-document limits are said, never dropped silently.
-  if (read.skippedImages > 0) extraction.notes.push({ code: "IMAGES_SKIPPED", count: read.skippedImages });
+  const { extraction, images, pageCount } = kind === "PDF" ? await readPdfProducts(bytes, input.ocrPort) : readSheetProducts(bytes, kind);
 
   const existing = await db
     .select({ id: offers.id, data: offers.data })
@@ -330,18 +372,17 @@ export async function createCatalogImport(input: { ownerId: string; market: Mark
     .limit(2000);
   const items = itemsFrom(
     extraction.items.slice(0, 500),
-    existing.map((row) => ({ id: row.id, title: String(row.data?.title ?? "") })).filter((row) => row.title),
+    existing.map((row) => ({ id: row.id, title: String(row.data?.title ?? ""), barcode: (row.data as { catalogImport?: { barcode?: string } })?.catalogImport?.barcode })).filter((row) => row.title),
   );
   const id = randomUUID();
   const storage = new ObjectStorageService();
   const written: string[] = [];
   try {
-    await storage.saveObjectEntityFromBuffer(sourcePath(ownerId, id), bytes, "application/pdf");
-    written.push(sourcePath(ownerId, id));
+    await storage.saveObjectEntityFromBuffer(sourcePath(ownerId, id, kind), bytes, SOURCE_TYPE[kind]);
+    written.push(sourcePath(ownerId, id, kind));
     for (const item of items) {
       const ref = extraction.items.find((candidate) => candidate.id === item.id)?.image;
-      const image = ref && read.pages[ref.page - 1]?.images[ref.index];
-      const png = image ? Buffer.from(image.png) : undefined;
+      const png = ref ? images(ref) : undefined;
       if (!png || png.length > PDF_LIMITS.maxPngBytes) continue;
       const path = imagePath(ownerId, id, item.id);
       await storage.saveObjectEntityFromBuffer(path, png, "image/png");
@@ -356,11 +397,11 @@ export async function createCatalogImport(input: { ownerId: string; market: Mark
           ownerUserId: ownerId,
           marketId: market.id,
           conversationId: input.conversationId ?? null,
-          sourceObjectPath: sourcePath(ownerId, id),
+          sourceObjectPath: sourcePath(ownerId, id, kind),
           sourceSha256: sha256,
           fileName,
           byteSize: bytes.length,
-          pageCount: read.pageCount,
+          pageCount,
           items,
           notes: extraction.notes,
         })
@@ -399,7 +440,7 @@ export function summaryText(view: CatalogImportView) {
   const unclear = pending.length - ready;
   const duplicates = pending.filter((item) => item.duplicate).length;
   return [
-    `قرأتُ «${view.fileName}» (${view.pageCount} ${view.pageCount === 1 ? "صفحة" : "صفحات"}) ووجدتُ ${pending.length} منتجًا.`,
+    `قرأتُ «${view.fileName}» (${view.pageCount} ${/\.(?:xlsx|csv)$/i.test(view.fileName) ? "ورقة" : view.pageCount === 1 ? "صفحة" : "صفحات"}) ووجدتُ ${pending.length} منتجًا.`,
     ready ? `${ready} جاهز للنشر.` : "",
     unclear ? `${unclear} يحتاج منك توضيحًا أو إكمالًا قبل النشر (سعر أو عملة أو تصنيف أو منطقة أو وصف).` : "",
     duplicates ? `${duplicates} يشبه منتجًا لديك أو مكررًا في الملف؛ لم أدمج شيئًا، راجعه.` : "",
@@ -496,6 +537,10 @@ export async function applyCatalogImportEvent(input: { id: string; ownerId: stri
         if (patch.categoryId) item.category = await category(patch.categoryId);
         if (patch.area) item.area = patch.area;
         if (patch.fulfilmentType) item.fulfilmentType = patch.fulfilmentType;
+        if (patch.withoutWholesale && item.trade) {
+          delete item.trade.tiers;
+          delete item.trade.minOrder;
+        }
         if (patch.removeImage && item.imagePath) {
           removeAfter.push(item.imagePath);
           delete item.imagePath;
@@ -596,6 +641,11 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: 
       continue;
     }
     const { baseMinor } = pricing(item, market);
+    const { tiers, minOrder, stock: counted, barcode, sku, unit } = item.trade ?? {};
+    // A file that does not state stock is published without a quantity limit; the merchant can set one later.
+    const stock = counted ? { inventoryMode: "LIMITED" as const, availableQuantity: counted } : { inventoryMode: "UNLIMITED" as const, availableQuantity: null };
+    const terms = { ...(tiers?.length ? { wholesaleTiers: tiers } : {}), ...(minOrder ? { minOrderQuantity: minOrder } : {}) };
+    const codes = { ...(barcode ? { barcode } : {}), ...(sku ? { sku } : {}), ...(unit ? { unit } : {}) };
     const listingId = randomUUID();
     let photo: string | undefined;
     if (item.imagePath) {
@@ -627,8 +677,7 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: 
           status: "DRAFT",
           unitPriceMinor: baseMinor!,
           pricingMode: "FIXED",
-          inventoryMode: "UNLIMITED",
-          availableQuantity: null,
+          ...stock,
           data: {
             title: item.name,
             description: item.description ?? "",
@@ -639,9 +688,10 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: 
             ...(photo ? { imageUrl: photo, imageUrls: [] } : {}),
             // A draft keeps what the merchant already confirmed, so finishing it needs only a photo.
             ...(photo ? {} : { area: item.area, fulfilmentType: item.fulfilmentType, ...(input.sharePhone ? { contactSharing: { phone: true, whatsapp: false } } : {}) }),
+            ...terms,
             rating: 0,
             reviewCount: 0,
-            catalogImport: { importId: row.id, itemId: item.id, page: item.source.page, ...(item.section ? { section: item.section } : {}) },
+            catalogImport: { importId: row.id, itemId: item.id, page: item.source.page, ...(item.section ? { section: item.section } : {}), ...codes },
           },
         });
         if (item.options.length) await setListingOptions({ listingId, ownerId, marketId: market.id, options: optionsInput(item, market, baseMinor!) }, one);
@@ -659,9 +709,8 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: 
             attributes: {},
             unitPrice: minorToDecimal(baseMinor!, market.currencyCode),
             pricingMode: "FIXED",
-            // A PDF does not state stock: published without a quantity limit; the merchant can set one later.
-            inventoryMode: "UNLIMITED",
-            availableQuantity: null,
+            ...stock,
+            ...terms,
             fulfilmentType: item.fulfilmentType,
             imageUrl: photo ?? "",
             imageUrls: [],

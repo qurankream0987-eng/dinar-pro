@@ -2,7 +2,8 @@ import { liveConnectOrigins } from "./lib/live-call";
 import { pdfReadEnabled } from "./lib/pdf-read/flag";
 import { noteOpsSignal } from "./lib/ops-watch";
 import { additionalAppOrigins } from "./lib/deployment-configuration";
-import { catalogImportEnabled } from "./lib/catalog-import/flag";
+import { SHEET_IMPORT_TYPES } from "@workspace/api-zod/catalog-import";
+import { catalogImportEnabled, sheetImportEnabled } from "./lib/catalog-import/flag";
 import { acceptanceGate } from "./lib/acceptance-gate";
 import express, { type Express, type Request } from "express";
 import { installWhopBillingFromEnv, whopWebhookHandler } from "./lib/billing/whop";
@@ -245,7 +246,7 @@ app.use((req, res, next) => {
     // bounds the size and the catalog parser validates the file.
     const catalogPdfUpload =
       req.method === "POST" &&
-      contentType === "application/pdf" &&
+      (contentType === "application/pdf" || (sheetImportEnabled() && req.path === "/api/catalog-imports" && SHEET_IMPORT_TYPES.some((type) => type === contentType))) &&
       ((catalogImportEnabled() && req.path === "/api/catalog-imports") || req.path === "/api/catalog/documents" ||
         // «جاسم يقرأ PDF»: a PDF read into the user's own conversation (DINAR_PDF_READ).
         (pdfReadEnabled() && /^\/api\/ai\/conversations\/[^/]+\/documents$/u.test(req.path)));

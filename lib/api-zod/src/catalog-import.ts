@@ -11,6 +11,8 @@ import { z } from "zod";
 import { OPTION_GROUP_KINDS } from "./product-options";
 
 export const CATALOG_IMPORT_MAX_BYTES = 10 * 1024 * 1024;
+/** Price-list files: Excel first, then CSV (DINAR_SHEET_IMPORT). */
+export const SHEET_IMPORT_TYPES = ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "text/csv"] as const;
 export const CATALOG_IMPORT_SURFACE = "CATALOG_IMPORT" as const;
 
 /** A decimal amount as printed (ASCII digits, "." as the decimal point). */
@@ -57,12 +59,26 @@ export const CATALOG_IMPORT_BLOCKERS = [
   "AREA_MISSING",
   "FULFILMENT_MISSING",
   "DESCRIPTION_TOO_SHORT",
+  // A price list's own columns.
+  "WHOLESALE_INVALID",
+  "OUT_OF_STOCK",
 ] as const;
 
 export const CATALOG_IMPORT_FULFILMENT = ["PICKUP", "DELIVERY", "DIGITAL", "SERVICE"] as const;
 /** The listing contract's minimum description (CreateListingBody). */
 export const CATALOG_IMPORT_DESCRIPTION_MIN = 10;
 export type CatalogImportBlocker = (typeof CATALOG_IMPORT_BLOCKERS)[number];
+
+/** What a supplier's price list states beyond a retail product. */
+export const CatalogImportTrade = z.object({
+  tiers: z.array(z.object({ minQuantity: z.number().int(), unitPrice: z.string() })).optional(),
+  minOrder: z.number().int().optional(),
+  stock: z.number().int().optional(),
+  barcode: z.string().optional(),
+  sku: z.string().optional(),
+  unit: z.string().optional(),
+});
+export type CatalogImportTrade = z.infer<typeof CatalogImportTrade>;
 
 export const CatalogImportItemView = z.object({
   id: z.string(),
@@ -73,6 +89,7 @@ export const CatalogImportItemView = z.object({
   price: CatalogImportPrice.optional(),
   options: z.array(CatalogImportOptionGroup),
   hasImage: z.boolean(),
+  trade: CatalogImportTrade.optional(),
   category: z.object({ id: z.string(), label: z.string() }).optional(),
   area: z.string().optional(),
   fulfilmentType: z.enum(CATALOG_IMPORT_FULFILMENT).optional(),
@@ -124,6 +141,8 @@ export const CatalogImportItemPatch = z
     fulfilmentType: z.enum(CATALOG_IMPORT_FULFILMENT).optional(),
     /** Drops the photo found in the PDF (the product is published without it). */
     removeImage: z.literal(true).optional(),
+    /** Publishes the product at its unit price only, without the file's quantity prices and minimum. */
+    withoutWholesale: z.literal(true).optional(),
   })
   .strict();
 

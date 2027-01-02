@@ -43,7 +43,7 @@ export const CATALOG_IMPORT_RETENTION = {
 
 export const CATALOG_IMPORT_PREFIX = "catalog-imports";
 const uuid = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
-const canonical = new RegExp(`^/objects/${CATALOG_IMPORT_PREFIX}/(${uuid})/(${uuid})/(?:source\\.pdf|[A-Za-z0-9_-]{1,40}\\.png)$`, "i");
+const canonical = new RegExp(`^/objects/${CATALOG_IMPORT_PREFIX}/(${uuid})/(${uuid})/(?:source\\.(?:pdf|xlsx|csv)|[A-Za-z0-9_-]{1,40}\\.png)$`, "i");
 const ownerPattern = new RegExp(`^${uuid}$`, "i");
 const intentPattern = new RegExp(`^/objects/${CATALOG_IMPORT_PREFIX}/(${uuid})/(${uuid})/publish-(${uuid})\\.intent$`, "i");
 

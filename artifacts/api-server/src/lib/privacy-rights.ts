@@ -477,6 +477,7 @@ function catalogImportExport(row: CatalogImportRow) {
       ...(item.section ? { section: item.section } : {}),
       ...(item.price ? { price: item.price } : {}),
       options: item.options ?? [],
+      ...(item.trade ? { trade: item.trade } : {}),
       state: item.state,
       ...(item.listingId ? { listingId: item.listingId } : {}),
       sourcePage: item.source?.page,
