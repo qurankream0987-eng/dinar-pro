@@ -8,7 +8,10 @@ import { bulkIntentOf } from "../ai/bulk-compare-turn";
 import { connectStatusAsk } from "../ai/connect-status-turn";
 import { deliveryIntentOf } from "../ai/delivery-control-turn";
 import { orderStepRequest } from "../ai/order-control-turn";
+import { executeSupplierStartTurn, journeyCommand, journeyWordsOn, platformFactTurn } from "../ai/journey-words";
 import { normalizeControlText } from "../ai/product-control-turn";
+import { asksForTemplate } from "../ai/sheet-template-turn";
+import { spokenCommand } from "../ai/spoken-commands";
 import { accountSettingAsk } from "../ai/settings-control-turn";
 import { shopWordsOf, shopWordsOn } from "../ai/shop-words-turn";
 import { supplyListOf } from "../ai/supply-order-turn";
@@ -77,6 +80,25 @@ export function guestWholesaleAsk(message: string): boolean {
     (shopWordsOn() && ["ONE", "LIST_WITHOUT_COUNTS", "USUAL", "LAST_WEEK"].includes(shopWordsOf(message)?.kind ?? ""));
 }
 
+/**
+ * DINAR_JOURNEY_WORDS for a visitor: the platform's own facts as they are, and for an everyday sentence that
+ * means a command («عندي شركة توصيل», «بكم الإعلان الجانبي؟», «سجلني سائق») the line for the account it needs.
+ */
+export function guestJourneyAnswer(message: string): { body: string; requiresAuth: boolean } | null {
+  if (!journeyWordsOn()) return null;
+  const fact = platformFactTurn(message)?.result as { control?: { title: string; lines: string[] } } | undefined;
+  if (fact?.control) return { body: [fact.control.title, ...fact.control.lines].join("\n"), requiresAuth: false };
+  const account = (body: string) => ({ body, requiresAuth: true });
+  if (executeSupplierStartTurn(message) || asksForTemplate(normalizeControlText(message)) || /^(?:اعطني|اعطيني|بدي|هات)\s+قالب\s+(?:excel|اكسل|اكسيل)$/iu.test(normalizeControlText(message))) return account(GUEST_SUPPLIER_NOTE);
+  const command = spokenCommand(journeyCommand(message));
+  if (/سائق|شركه? ?توصيل|شركة توصيل|متاح$|^مناطق عملي/u.test(command) && /^(?:سجل|سجّل|حال|انا|مناطق|اريد)/u.test(command)) return account(GUEST_DRIVER_NOTE);
+  if (command === message || /^ابحث عن/u.test(command)) return null;
+  if (/^قالب/u.test(command)) return account(GUEST_SUPPLIER_NOTE);
+  if (/علان|^روج|^انشئ حمله/u.test(command)) return account(GUEST_ADVERTISE_NOTE);
+  if (/وظيف/u.test(command)) return account(GUEST_JOB_NOTE);
+  return account(GUEST_ACCOUNT_NOTE);
+}
+
 /** The free plan and each plan open in this market, with the market's own approved price. */
 export async function guestPlansText(market: Market): Promise<string> {
   const [commercial, catalog] = await Promise.all([
@@ -103,4 +125,6 @@ export const GUEST_JOB_NOTE = "البحث عن وظيفة أو عن موظفين
 export const GUEST_ADVERTISE_NOTE = "الإعلان الممول يُنشأ من حسابك لمنتج نشرته أنت. أنشئ حسابك المجاني من البطاقة أدناه، ثم انشر منتجك وقل «أريد إعلانًا لمنتجي»؛ أعرض لك الأنواع وأسعارها قبل أي دفع.";
 export const GUEST_SELL_NOTE = "البيع في جاسم يحتاج حسابًا، حتى يُحفظ إعلانك باسمك ويصلك المشترون. أنشئ حسابك المجاني من البطاقة أدناه، وبعد الدخول أكمل معك الإعلان نفسه من حيث توقفنا.";
 export const GUEST_ACCOUNT_NOTE = "هذا يخص حسابك: طلباتك أو إعداداتك أو متجرك، لذلك يحتاج تسجيل الدخول. أنشئ حسابك المجاني أو سجّل دخولك من البطاقة أدناه، ثم اكتب طلبك مرة أخرى. لم يتغير شيء.";
+export const GUEST_DRIVER_NOTE = "أهلًا بك في التوصيل مع جاسم. التسجيل يُحفظ في حسابك: أنشئ حسابك المجاني من البطاقة أدناه، ثم اكتب الجملة نفسها وأكمل معك خطوة بخطوة. لم يُسجَّل شيء بعد.";
+export const GUEST_SUPPLIER_NOTE = "أهلًا بك موردًا في جاسم. أنشئ حسابك المجاني من البطاقة أدناه، ثم قل «أنا مورد»: تسجّل نشاطك، أو ترسل قائمة منتجاتك وأسعارك، أو تربط متجرك. لا عمولة، والمحل يدفع لك مباشرة.";
 export const GUEST_WHOLESALE_NOTE = "أسعار الجملة وطلبيات المحلات تأتي من الموردين أنفسهم، لذلك تحتاج حسابًا. أنشئ حسابك المجاني من البطاقة أدناه، ثم أرسل قائمتك مرة أخرى. لا أعطيك أسعارًا تقديرية.";

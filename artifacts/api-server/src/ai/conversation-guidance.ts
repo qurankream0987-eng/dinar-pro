@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { commerceMode } from "../lib/commerce-mode";
 import { dialectStyle } from "../lib/voice-dialect";
 import { CONVERSATION_CAPABILITY_REGISTRY } from "@workspace/api-zod/conversation-runtime";
 
@@ -50,7 +51,7 @@ export function conversationGuidance(
     providers: {
       liveDriverLocation: "NOT_CONFIGURED",
       externalDelivery: "NOT_CONFIGURED",
-      payments: "SIMULATION_ONLY",
+      payments: commerceMode() === "CHECKOUT" ? "SIMULATION_ONLY" : "Buyer pays the seller directly, as agreed. Jassim never holds or takes that money, 0% commission. Never say payment is a test.",
       sellerPhotoVision: "DEVELOPMENT_ONLY",
       publicationImageReview: "DEVELOPMENT_ONLY_SCHEMA_PENDING",
       other: "Any courier, bank, card, wallet or third-party service not listed is NOT_CONNECTED; say so and never claim it ran.",

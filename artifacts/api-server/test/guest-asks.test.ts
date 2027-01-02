@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { normalizeSearch } from "../src/ai/search-context";
-import { guestAccountAsk, guestAdvertiseAsk, guestDeliveryAsk, guestJobAsk, guestPlansAsk } from "../src/lib/guest-asks";
+import { guestAccountAsk, guestAdvertiseAsk, guestDeliveryAsk, guestJobAsk, guestJourneyAnswer, guestPlansAsk } from "../src/lib/guest-asks";
 
 const read = (message: string) => normalizeSearch(message);
 
@@ -27,4 +27,22 @@ test("GA-04 a visitor's order step, setting or store check is an account's own, 
     assert.equal(guestAccountAsk(m), true, m);
   for (const m of ["حاول مرة ثانية", "رجع", "محادثة جديدة", "غير المدينة إلى الزرقاء", "ابي ايفون 13", "بدي سماعة صوت", "كيف أوقف إشعارات الواتساب؟", "بدي اعلانات سيارات", "شو رايك بمتجري", "اكتب لي رسالة شكر"])
     assert.equal(guestAccountAsk(m), false, m);
+});
+
+test("GA-05 a visitor's everyday sentence gets the fact, or the account it needs, never a search or a model", () => {
+  assert.equal(guestJourneyAnswer("كم عمولة جاسم"), null, "off without the switch");
+  process.env.DINAR_JOURNEY_WORDS = "true";
+  process.env.DINAR_SHEET_TEMPLATE = "true";
+  for (const [m, body, account] of [
+    ["كم عمولة جاسم", /بلا عمولة/u, false], ["كيف أدفع", /للبائع مباشرة/u, false], ["احذف حسابي", /لم يُحذف شيء/u, false],
+    ["أنا مورد وبدي أبيع جملة", /موردًا/u, true], ["أعطني قالب Excel", /موردًا/u, true], ["عندي شركة توصيل", /التوصيل مع جاسم/u, true], ["سجلني سائق", /التوصيل مع جاسم/u, true],
+    ["كم سعر الإعلان الرئيسي", /الإعلان الممول/u, true], ["بدي أشتكي على بائع", /يخص حسابك/u, true],
+  ] as const) {
+    const answer = guestJourneyAnswer(m);
+    assert.match(answer?.body ?? "", body, m);
+    assert.equal(answer?.requiresAuth, account, m);
+  }
+  for (const m of ["أبحث عن كرسي", "بدي أشتري كرسي", "ايفون 13", "مرحبا", "كيف أكتب سيرة ذاتية", "ابي سائق للبيت", "قالب كيك", "اكتب لي عن شركة توصيل ناجحة"]) assert.equal(guestJourneyAnswer(m), null, m);
+  delete process.env.DINAR_JOURNEY_WORDS;
+  delete process.env.DINAR_SHEET_TEMPLATE;
 });
