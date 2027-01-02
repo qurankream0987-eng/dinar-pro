@@ -38,6 +38,12 @@ function notice(title: string, lines: string[], tone: "INFO" | "UNAVAILABLE" = "
   return { tool: "productControl", version: 1, result: { kind: "SURFACE", surface: "CONTROL_NOTICE", resultSetId: randomUUID(), prompt: [title, ...lines].join(" "), query: {}, listings: [], control } };
 }
 
+/** Pure: «حالة ربط متجري», «شخّص ربط متجري». */
+export function connectStatusAsk(text: string): boolean {
+  const clean = text.replace(/^(?:جاسم|يا\s+جاسم)\s+/u, "").trim();
+  return DIAGNOSE.test(clean) || STATUS.test(clean);
+}
+
 export async function executeConnectStatusTurn(input: { actorId: string; market: Market }, text: string, env: NodeJS.ProcessEnv = process.env): Promise<Turn | null> {
   if (!fullControlEnabled(env)) return null;
   const clean = text.replace(/^(?:جاسم|يا\s+جاسم)\s+/u, "").trim();

@@ -4,6 +4,11 @@
  * line, never «لا يوجد … معروض». The plans and their prices are public, so a visitor reads them first.
  * No model call.
  */
+import { connectStatusAsk } from "../ai/connect-status-turn";
+import { deliveryIntentOf } from "../ai/delivery-control-turn";
+import { orderStepRequest } from "../ai/order-control-turn";
+import { normalizeControlText } from "../ai/product-control-turn";
+import { accountSettingAsk } from "../ai/settings-control-turn";
 import { businessPlans } from "./business";
 import { getCommercialPolicy } from "./commercial-policy";
 import { formatReferencePrice, PLAN_CODES } from "./subscription-plans";
@@ -41,6 +46,16 @@ export function guestPlansAsk(normalized: string): boolean {
   return PLANS.test(normalized) && ASKING.test(normalized);
 }
 
+/** Delivery steps whose own words name the delivery or its fare; «حاول مرة ثانية» is ordinary talk from a visitor. */
+const DELIVERY_STEPS = new Set(["FARE_YES", "FARE_NO", "OWN_START", "CANCEL", "DRIVER_ACCEPT", "DRIVER_DECLINE"]);
+
+/** «اقبل الطلب», «أوقف إشعارات الطلبات», «شخّص ربط متجري»: an account's own order, setting or store, never a question for the model. */
+export function guestAccountAsk(message: string): boolean {
+  // The same reading a signed-in person's sentence gets in product-control-turn.
+  const text = normalizeControlText(message).replace(/^(?:جاسم|يا\s+جاسم)\s+/u, "").trim();
+  return Boolean(orderStepRequest(text)) || DELIVERY_STEPS.has(deliveryIntentOf(text)?.kind ?? "") || accountSettingAsk(text) || connectStatusAsk(text);
+}
+
 /** The free plan and each plan open in this market, with the market's own approved price. */
 export async function guestPlansText(market: Market): Promise<string> {
   const [commercial, catalog] = await Promise.all([
@@ -65,3 +80,4 @@ export async function guestPlansText(market: Market): Promise<string> {
 export const GUEST_DELIVERY_NOTE = "التوصيل يُطلب باسمك ويصل إلى سائق حقيقي، لذلك يحتاج حسابًا. أنشئ حسابك المجاني من البطاقة أدناه، ثم اكتب طلبك مرة أخرى وأجهّزه لك. لم يُرسل شيء.";
 export const GUEST_JOB_NOTE = "البحث عن وظيفة أو عن موظفين يُحفظ في حسابك، لذلك يحتاج حسابًا. أنشئ حسابك المجاني من البطاقة أدناه، ثم اكتب طلبك مرة أخرى وأعرض لك المطابق.";
 export const GUEST_SELL_NOTE = "البيع في جاسم يحتاج حسابًا، حتى يُحفظ إعلانك باسمك ويصلك المشترون. أنشئ حسابك المجاني من البطاقة أدناه، وبعد الدخول أكمل معك الإعلان نفسه من حيث توقفنا.";
+export const GUEST_ACCOUNT_NOTE = "هذا يخص حسابك: طلباتك أو إعداداتك أو متجرك، لذلك يحتاج تسجيل الدخول. أنشئ حسابك المجاني أو سجّل دخولك من البطاقة أدناه، ثم اكتب طلبك مرة أخرى. لم يتغير شيء.";
