@@ -11,6 +11,8 @@ export type ConnectOwnPartner = {
   revision: number;
   sites: { id: string; hostname: string; status: string }[];
   integrations: { id: string; name: string; status: string; kind: string; mode?: string; capabilities: string[]; endpointUrl: string | null; config?: { oauth?: unknown }; revision: number }[];
+  /** The FEED source may be the address of an Excel or CSV price file (DINAR_CONNECT_SUPPLIER_SYNC). */
+  priceFile?: true;
   participationMode?: ConnectParticipationMode;
   participation?: { externalPurchase: ConnectModeCapability; internalSale: ConnectModeCapability; nativeCatalogCheckout: ConnectModeCapability };
 };
