@@ -8,20 +8,23 @@ import { requireAuth } from "../lib/auth";
 import { marketFor } from "../lib/markets";
 import { consumeRateLimit } from "../lib/auth-rate-limiter";
 import { CATALOG_IMPORT_MAX_BYTES, SHEET_IMPORT_TYPES } from "@workspace/api-zod/catalog-import";
+import { PHOTO_LIMITS, PHOTO_TYPES, ZIP_TYPE } from "../lib/catalog-import/photos";
 import {
+  addCatalogPhotos,
   applyCatalogImportEvent,
   catalogImportItemImage,
   createCatalogImport,
   getCatalogImport,
 } from "../lib/catalog-import/service";
 import { sheetTemplate } from "../lib/catalog-import/sheet-template";
-import { catalogImportEnabled, sheetImportEnabled, sheetTemplateEnabled } from "../lib/catalog-import/flag";
+import { catalogImportEnabled, sheetImportEnabled, sheetPhotosEnabled, sheetTemplateEnabled } from "../lib/catalog-import/flag";
 
 const router: IRouter = Router();
 /** The kind a request's body is declared as; a price-list file only while DINAR_SHEET_IMPORT is on. */
-function catalogFileType(header: string | undefined): "PDF" | "XLSX" | "CSV" | undefined {
+function catalogFileType(header: string | undefined): "PDF" | "XLSX" | "CSV" | "ZIP" | undefined {
   const type = header?.split(";")[0]?.trim().toLowerCase() ?? "";
   if (type === "application/pdf") return "PDF";
+  if (type === ZIP_TYPE) return sheetPhotosEnabled() ? "ZIP" : undefined;
   const at = SHEET_IMPORT_TYPES.indexOf(type as (typeof SHEET_IMPORT_TYPES)[number]);
   return at < 0 || !sheetImportEnabled() ? undefined : at === 0 ? "XLSX" : "CSV";
 }
@@ -41,6 +44,7 @@ router.post(
     res.setHeader("Retry-After", String(limited.retryAfterSeconds));
     res.status(429).json({ error: "أرسلت ملفات كثيرة خلال ساعة. حاول لاحقًا.", code: "CATALOG_RATE_LIMITED" });
   },
+  express.raw({ type: (req) => catalogFileType(req.headers["content-type"]) === "ZIP", limit: PHOTO_LIMITS.zipBytes + 1 }),
   express.raw({ type: (req) => catalogFileType(req.headers["content-type"]) !== undefined, limit: CATALOG_IMPORT_MAX_BYTES + 1 }),
   async (req, res) => {
     const market = await marketFor(req);
@@ -75,12 +79,50 @@ router.get("/catalog-imports/:id", requireAuth, async (req, res) => {
 
 router.get("/catalog-imports/:id/items/:itemId/image", requireAuth, async (req, res) => {
   const market = await marketFor(req);
-  const bytes = await catalogImportItemImage({ id: String(req.params.id), itemId: String(req.params.itemId), ownerId: req.actor!.id, market });
-  res.setHeader("Content-Type", "image/png");
+  const { bytes, type } = await catalogImportItemImage({ id: String(req.params.id), itemId: String(req.params.itemId), ownerId: req.actor!.id, market });
+  res.setHeader("Content-Type", type);
   res.setHeader("Cache-Control", "private, max-age=300");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.send(bytes);
 });
+
+// Photos for a file under review: a ZIP, or one photo at a time (DINAR_SHEET_PHOTOS).
+router.post(
+  "/catalog-imports/:id/photos",
+  requireAuth,
+  async (req, res, next) => {
+    if (!sheetPhotosEnabled()) { res.status(404).json({ error: "Not found" }); return; }
+    const limited = await consumeRateLimit([{ scope: "catalog-photo-actor", value: req.actor!.id }], 3600, 600);
+    if (!limited) return next();
+    res.setHeader("Retry-After", String(limited.retryAfterSeconds));
+    res.status(429).json({ error: "أرسلت صورًا كثيرة خلال ساعة. حاول لاحقًا.", code: "CATALOG_RATE_LIMITED" });
+  },
+  express.raw({ type: ZIP_TYPE, limit: PHOTO_LIMITS.zipBytes + 1 }),
+  express.raw({ type: Object.keys(PHOTO_TYPES), limit: PHOTO_LIMITS.photoBytes + 1 }),
+  async (req, res) => {
+    const market = await marketFor(req);
+    let fileName = "";
+    try {
+      fileName = decodeURIComponent(req.get("X-File-Name") ?? "").slice(0, 200);
+    } catch {
+      /* no usable name */
+    }
+    const text = (value: unknown, pattern: RegExp) => (typeof value === "string" && pattern.test(value) ? value : undefined);
+    res.json(
+      await addCatalogPhotos({
+        id: String(req.params.id),
+        ownerId: req.actor!.id,
+        market,
+        bytes: Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0),
+        type: req.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "",
+        fileName,
+        itemId: text(req.query.itemId, /^[\w-]{1,40}$/),
+        code: text(req.query.code, /^\d{8,14}$/),
+        analyzer: req.app.locals.visualAnalyzer,
+      }),
+    );
+  },
+);
 
 router.post("/catalog-imports/:id/events", requireAuth, async (req, res) => {
   const market = await marketFor(req);

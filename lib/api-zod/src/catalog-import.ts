@@ -13,6 +13,9 @@ import { OPTION_GROUP_KINDS } from "./product-options";
 export const CATALOG_IMPORT_MAX_BYTES = 10 * 1024 * 1024;
 /** Price-list files: Excel first, then CSV (DINAR_SHEET_IMPORT). */
 export const SHEET_IMPORT_TYPES = ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "text/csv"] as const;
+/** A ZIP of photos, with or without the price list in it (DINAR_SHEET_PHOTOS). */
+export const PHOTO_ZIP_TYPE = "application/zip";
+export const PHOTO_ZIP_MAX_BYTES = 40 * 1024 * 1024;
 export const CATALOG_IMPORT_SURFACE = "CATALOG_IMPORT" as const;
 
 /** A decimal amount as printed (ASCII digits, "." as the decimal point). */
@@ -103,6 +106,10 @@ export const CatalogImportItemView = z.object({
   price: CatalogImportPrice.optional(),
   options: z.array(CatalogImportOptionGroup),
   hasImage: z.boolean(),
+  /** The photo is still being read from its link or copied. */
+  photoPending: z.boolean().optional(),
+  /** The photo or description came from the same barcode at another supplier. */
+  shared: z.boolean().optional(),
   trade: CatalogImportTrade.optional(),
   category: z.object({ id: z.string(), label: z.string() }).optional(),
   area: z.string().optional(),
@@ -143,9 +150,21 @@ export const CatalogImportView = z.object({
   marketCurrency: Currency,
   notes: z.array(z.object({ code: z.string(), page: z.number().optional(), text: z.string().optional(), count: z.number().optional() })),
   items: z.array(CatalogImportItemView),
+  /** The card may offer to add photos (DINAR_SHEET_PHOTOS). */
+  photos: z.boolean().optional(),
   lastReport: CatalogImportReport.optional(),
 });
 export type CatalogImportView = z.infer<typeof CatalogImportView>;
+
+/** What became of photos sent for a file under review. */
+export const CatalogPhotoResult = z.object({
+  view: CatalogImportView,
+  placed: z.array(z.object({ itemId: z.string(), name: z.string() })),
+  unmatched: z.array(z.string()),
+  /** One photo that fits no row clearly: the rows it may be, best first. */
+  close: z.array(z.string()).optional(),
+});
+export type CatalogPhotoResult = z.infer<typeof CatalogPhotoResult>;
 
 /** Merchant edits: every field optional; a price edit replaces the printed price. */
 export const CatalogImportItemPatch = z

@@ -57,6 +57,8 @@ export const NOTE_TEXT: Record<string, (note: { page?: number; text?: string; co
   ROWS_UNCHANGED: (note) => `${note.count ?? ""} مطابق لما عندك، فلا يحتاج تحديثًا.`,
   ROWS_UNKNOWN: (note) => `${note.count ?? ""} صف لا يطابق أي منتج عندك وليس فيه ما يكفي لمنتج جديد، فلم أستخدمه.`,
   ROWS_REPEATED: (note) => `${note.count ?? ""} صف مكرر لمنتج ورد قبله في الملف؛ أخذت الأول.`,
+  PHOTOS_UNMATCHED: (note) => `${note.count ?? ""} صورة لا يطابق اسمها باركود أو رمز أي منتج: ${note.text ?? ""}.`,
+  PHOTO_LINKS_FAILED: (note) => `${note.count ?? ""} رابط صورة لم يفتح لي صورة؛ أضف صورها بنفسك.`,
   OCR_PAGES: (note) => `قرأت ${note.count ?? ""} صفحة ممسوحة ضوئيًا (${note.text ?? ""}) بالتعرّف على النص؛ راجع أسماءها وأسعارها قبل النشر.`,
 };
 

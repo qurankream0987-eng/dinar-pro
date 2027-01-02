@@ -3,7 +3,8 @@ import { pdfReadEnabled } from "./lib/pdf-read/flag";
 import { noteOpsSignal } from "./lib/ops-watch";
 import { additionalAppOrigins } from "./lib/deployment-configuration";
 import { SHEET_IMPORT_TYPES } from "@workspace/api-zod/catalog-import";
-import { catalogImportEnabled, sheetImportEnabled } from "./lib/catalog-import/flag";
+import { PHOTO_TYPES, ZIP_TYPE } from "./lib/catalog-import/photos";
+import { catalogImportEnabled, sheetImportEnabled, sheetPhotosEnabled } from "./lib/catalog-import/flag";
 import { acceptanceGate } from "./lib/acceptance-gate";
 import express, { type Express, type Request } from "express";
 import { installWhopBillingFromEnv, whopWebhookHandler } from "./lib/billing/whop";
@@ -250,6 +251,10 @@ app.use((req, res, next) => {
       ((catalogImportEnabled() && req.path === "/api/catalog-imports") || req.path === "/api/catalog/documents" ||
         // «جاسم يقرأ PDF»: a PDF read into the user's own conversation (DINAR_PDF_READ).
         (pdfReadEnabled() && /^\/api\/ai\/conversations\/[^/]+\/documents$/u.test(req.path)));
+    // Photos for a file under review, alone or in a ZIP; the route bounds and checks them (DINAR_SHEET_PHOTOS).
+    const catalogPhotoUpload =
+      req.method === "POST" && sheetPhotosEnabled() &&
+      (contentType === ZIP_TYPE ? /^\/api\/catalog-imports(?:\/[^/]+\/photos)?$/u.test(req.path) : Object.hasOwn(PHOTO_TYPES, contentType ?? "") && /^\/api\/catalog-imports\/[^/]+\/photos$/u.test(req.path));
     // The file itself, on its way to its signed storage URL (lib/upload-relay.ts bounds it).
     const relayedUpload = req.method === "PUT" && req.path === UPLOAD_RELAY_PATH && UPLOAD_RELAY_TYPES.has(contentType ?? "");
     // RFC 8058 unsubscribe POSTs carry a signed token in the URL. The signature is
@@ -266,7 +271,7 @@ app.use((req, res, next) => {
         (!normalizedOrigin || !allowedOrigins.has(normalizedOrigin)) &&
         !emailUnsubscribePost) ||
       (req.headers["sec-fetch-site"] === "cross-site" && !emailUnsubscribePost) ||
-      (!req.is("application/json") && !voiceTranscriptionUpload && !catalogPdfUpload && !relayedUpload && !emailUnsubscribePost && !signedWebhook)
+      (!req.is("application/json") && !voiceTranscriptionUpload && !catalogPdfUpload && !catalogPhotoUpload && !relayedUpload && !emailUnsubscribePost && !signedWebhook)
     ) {
       res.status(403).json({ error: "طلب غير مسموح" });
       return;
