@@ -430,6 +430,34 @@ test("JBC-13 the seller sets the cloud line in conversation; the card and the bi
   assert.equal(after?.rulesVersion, before?.rulesVersion, "a draft's question edit and the cloud line bump no version");
   const refused = await turn(seller, conv, "نص السحابة: كلمني على 0791234567");
   assert.equal(refused.bird.card.invite.text, "مصباح بنص السعر للفائزين!", "a contact number is refused, the line stays");
+  process.env.DINAR_BIRD_CLOUD_CHECK = "on";
+  const insult = await turn(seller, conv, "نص السحابة: يلا يا ابن الكلب اربح");
+  assert.equal(insult.bird.card.invite.text, "مصباح بنص السعر للفائزين!", "an insult is refused in code, the line stays");
+  assert.match(insult.raw, /كلمة لا تصلح لإعلان/u);
+  const unsure = await turn(seller, conv, "نص السحابة: طعام كلاب ببلاش");
+  assert.equal(unsure.bird.card.invite.text, "مصباح بنص السعر للفائزين!", "with no model to ask, a doubtful line is not taken");
+  const fine = await turn(seller, conv, "نص السحابة: تعال اربح مصباحًا معنا");
+  assert.equal(fine.bird.card.invite.text, "تعال اربح مصباحًا معنا");
+  delete process.env.DINAR_BIRD_CLOUD_CHECK;
   const reset = await turn(seller, conv, "رجّع نص السحابة الأصلي");
   assert.equal(reset.bird.card.invite.own, false);
+});
+
+test("JBC-14 the cloud line check: code for the clear ones, the model only for a doubtful word", async () => {
+  const { cloudLineRefusal, judgeCloudLine } = await import("../src/lib/ads/bird-cloud-check");
+  for (const line of ["تعال اربح معنا", "عطر الكرز بنص السعر", "دمية هدية لكل فائز", "كسوة العيد وصلت", "زبدة بلدية طازجة", "أدمن على قهوتنا", "نيكون كاميرا لأول فائز", "مخدة قطن هدية"]) assert.equal(judgeCloudLine(line), "FINE", line);
+  for (const line of ["يا ابن الكلب", "ش ر م و ط", "شررررموطة", "يلعن ابوك", "fuck you", "مسدس حقيقي هدية"]) assert.equal(judgeCloudLine(line), "REFUSED", line);
+  for (const line of ["طعام كلاب مجاني", "مين الغبي اللي ما بيشارك", "لحم بقرة طازج"]) assert.equal(judgeCloudLine(line), "DOUBTFUL", line);
+  const asked: string[] = [];
+  const check = (text: string, answer: boolean | null) => cloudLineRefusal({ text, marketId: "JO", actorId: seller.id }, async (said) => { asked.push(said); return answer; });
+  assert.equal(await check("طعام كلاب مجاني", false), null, "off: as before");
+  process.env.DINAR_BIRD_CLOUD_CHECK = "on";
+  assert.equal(await check("تعال اربح معنا", false), null);
+  assert.ok(await check("يا ابن الكلب", true));
+  assert.deepEqual(asked, [], "a clear line costs no call");
+  assert.equal(await check("طعام كلاب مجاني", true), null);
+  assert.ok(await check("مين الغبي اللي ما بيشارك", false));
+  assert.ok(await check("طعام كلاب مجاني", null));
+  assert.equal(asked.length, 3);
+  delete process.env.DINAR_BIRD_CLOUD_CHECK;
 });

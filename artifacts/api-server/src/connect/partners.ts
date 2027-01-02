@@ -76,6 +76,7 @@ import {
   type ConnectDns,
 } from "./network";
 import { connectError, validateExternalUrl } from "./provider-registry";
+import { applySupplierPrices, batchRows, supplierSyncEnabled } from "./supplier-sync";
 export type ConnectMarket = Awaited<ReturnType<typeof marketFor>>;
 export type ConnectActor = { id: string; role?: string };
 export type ConnectTx = ProviderTransaction;
@@ -318,6 +319,7 @@ export async function partnerView(
     status: access.partner.status,
     revision: access.partner.revision,
     businessVerificationStatus: access.business.verificationStatus,
+    ...(supplierSyncEnabled() ? { priceFile: true as const } : {}),
     participationMode: access.partner.participationMode as ConnectParticipationMode,
     participationModeChangedAt: access.partner.participationModeChangedAt?.toISOString() ?? null,
     participation: connectParticipationCapabilities({
@@ -1564,7 +1566,7 @@ export async function importConnectOwnerCatalog(
   market: ConnectMarket,
   integrationId: string,
   raw: unknown,
-  sourceSnapshot?: { revision: number; endpointUrl: string; siteId: string; oauthGrantId?: string; oauthGrantExpiresAt?: string; websiteObservation?: WebsiteObservation },
+  sourceSnapshot?: { /** A price file (supplier-sync.ts): no catalog items, only prices for the owner's own listings. */ priceFile?: { rows: Parameters<typeof applySupplierPrices>[1]["rows"]; fileId: string }; revision: number; endpointUrl: string; siteId: string; oauthGrantId?: string; oauthGrantExpiresAt?: string; websiteObservation?: WebsiteObservation },
 ) {
   return db.transaction(async (tx) => {
     const { partnerId } = await lockOwnedConnectIntegration(
@@ -1622,7 +1624,13 @@ export async function importConnectOwnerCatalog(
       const items = observation.items.map(item => ({ ...item, sourceCheckedAt: observation.observedAt, sourceVersion: (versions.get(item.externalId) ?? 0) + 1 }));
       return importBatch(tx, ready, { batchId, items }, market, actorId, { observationDigest: digest, observedAt: observation.observedAt, hiddenCount: hidden.length });
     }
-    return importBatch(tx, ready, raw, market, actorId);
+    const prices = (rows: Parameters<typeof applySupplierPrices>[1]["rows"]) =>
+      applySupplierPrices(tx, { ownerId: actorId, partnerId, integrationId, market: market as never, rows });
+    if (sourceSnapshot?.priceFile)
+      return ConnectCatalogReceiptSchema.parse({ batchId: `prices-${sourceSnapshot.priceFile.fileId}`, accepted: 0, duplicate: false, internalListingsCreated: 0, prices: await prices(sourceSnapshot.priceFile.rows) });
+    const receipt = await importBatch(tx, ready, raw, market, actorId);
+    const rows = supplierSyncEnabled() ? batchRows(ConnectCatalogBatch.parse(raw)) : [];
+    return rows.length ? { ...receipt, prices: await prices(rows) } : receipt;
   });
 }
 /**

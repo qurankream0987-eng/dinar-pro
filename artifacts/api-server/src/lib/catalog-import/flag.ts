@@ -12,3 +12,12 @@ export function catalogImportEnabled() {
 export function sheetImportEnabled() {
   return catalogImportEnabled() && process.env.DINAR_SHEET_IMPORT === "true";
 }
+
+/** A file of prices or quantities updates the products the supplier already has, after one tap; off by default. */
+export const sheetUpdateEnabled = () => sheetImportEnabled() && process.env.DINAR_SHEET_UPDATE === "true";
+/** Photos for a file's products: a ZIP, a column of links, or the phone; off by default. */
+export const sheetPhotosEnabled = () => sheetImportEnabled() && process.env.DINAR_SHEET_PHOTOS === "true";
+/** One barcode is one product: a new supplier of it starts from the photo and description already shown; off by default. */
+export const sharedProductEnabled = () => sheetImportEnabled() && process.env.DINAR_SHARED_PRODUCT === "true";
+/** The ready Excel file to fill in; off by default. */
+export const sheetTemplateEnabled = () => sheetImportEnabled() && process.env.DINAR_SHEET_TEMPLATE === "true";

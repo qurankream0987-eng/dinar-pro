@@ -52,6 +52,7 @@ import {
 import { foldArabicLetters, normalizeDigits } from "../../ai/arabic-normalization";
 import { AD_WALLET_PAYMENT_KEY, adWalletUsable, lockedAccount, readAdWallet, walletCopy } from "./ad-wallet";
 import { listingsStoppedByReview } from "./ad-review-store";
+import { birdCloudCheckOn, cloudLineRefusal } from "./bird-cloud-check";
 import { BIRD_PRICING_POLICY, BirdPricingError, durationLabel, formatJod, quoteBirdPrice, type BirdPriceQuote } from "./bird-pricing";
 import { birdChargeFor, birdFxRateFor, BIRD_FX_LOCK_MS, formatMoneyLabel, freshLock, rateLabel, type BirdCharge, type BirdPriceLock } from "./bird-fx";
 
@@ -413,6 +414,13 @@ async function lockedOwnCampaign(tx: Tx, actorId: string, id: string): Promise<C
  * an older question is judged by the version that was shown.
  */
 export async function updateBirdCampaign(input: { actorId: string; id: string; patch: BirdDraftPatch }) {
+  // Checked before the campaign is locked: a doubtful line may wait for the model.
+  const line = input.patch.invite && birdCloudCheckOn() ? cleanBirdInvite(input.patch.invite) : undefined;
+  if (line) {
+    const [own] = await db.select({ marketId: birdCampaigns.marketId }).from(birdCampaigns).where(and(eq(birdCampaigns.id, input.id), eq(birdCampaigns.sellerId, input.actorId)));
+    const refusal = own ? await cloudLineRefusal({ text: line, marketId: own.marketId, actorId: input.actorId }) : null;
+    if (refusal) throw new BirdError(400, "CLOUD_LINE_REFUSED", refusal);
+  }
   return db.transaction(async (tx: Tx) => {
     const current = await lockedOwnCampaign(tx, input.actorId, input.id);
     if (current.status === "CANCELLED" || current.status === "ENDED") throw new BirdError(409, "CLOSED", "هذه الحملة منتهية أو ملغاة ولا تُعدّل.");

@@ -66,7 +66,7 @@ import {
 } from "./auth-rate-limiter";
 import { newEmailVerificationCode, sendResendEmail } from "./resend-email";
 import { renderVerificationEmail } from "./resend-notifications";
-import { catalogImportEnabled, sheetImportEnabled } from "./catalog-import/flag";
+import { catalogImportEnabled, sheetImportEnabled, sheetPhotosEnabled } from "./catalog-import/flag";
 import { withPriceViewer } from "./trader-prices";
 import { pdfReadEnabled } from "./pdf-read/flag";
 import { commerceMode, directOrdersEnabled } from "./commerce-mode";
@@ -301,6 +301,7 @@ router.get("/auth/me", async (req, res): Promise<void> => {
     // G-13: whether the client may offer PDF catalog upload (DINAR_CATALOG_IMPORT, off by default).
     catalogImport: catalogImportEnabled(),
     sheetImport: sheetImportEnabled(),
+    sheetPhotos: sheetPhotosEnabled(),
     // «جاسم يقرأ PDF»: whether the composer offers PDF files to read and ask about (DINAR_PDF_READ).
     pdfRead: pdfReadEnabled(),
     // G-16: CONTACT_FIRST (1.0 default) hides order-only entries such as «طلباتي».

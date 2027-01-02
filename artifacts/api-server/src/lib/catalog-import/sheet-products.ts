@@ -8,7 +8,7 @@ import type { Sheet } from "./sheet-reader";
 
 /** What a wholesale row states beyond a retail product. Amounts are as printed, in the row's currency. */
 export type TradeTerms = { tiers?: { minQuantity: number; unitPrice: string }[]; minOrder?: number; stock?: number; barcode?: string; sku?: string; unit?: string };
-export type SheetProduct = { id: string; name: string; description?: string; section?: string; price?: ExtractedPrice; issues: IssueCode[]; source: { page: number; lines: string[] }; trade?: TradeTerms };
+export type SheetProduct = { id: string; name: string; description?: string; section?: string; price?: ExtractedPrice; issues: IssueCode[]; source: { page: number; lines: string[] }; trade?: TradeTerms; /** The row's picture link, as written. */ photoUrl?: string; /** The description is the row's own words, not its columns put together. */ described?: boolean };
 export type SheetNote = { code: "COLUMNS_IGNORED" | "ROWS_SKIPPED" | "WHOLESALE_NO_QUANTITY"; page?: number; text?: string; count?: number };
 export type SheetProducts =
   | { ok: true; items: SheetProduct[]; notes: SheetNote[] }
@@ -16,7 +16,7 @@ export type SheetProducts =
 
 export const SHEET_MAX_PRODUCTS = 500;
 
-type Field = "name" | "description" | "section" | "brand" | "pack" | "unit" | "price" | "wholesale" | "wholesaleFrom" | "minOrder" | "stock" | "barcode" | "sku" | "currency" | "cost" | "serial";
+type Field = "name" | "description" | "section" | "brand" | "pack" | "unit" | "price" | "wholesale" | "wholesaleFrom" | "minOrder" | "stock" | "barcode" | "sku" | "currency" | "cost" | "serial" | "photo";
 const list = (words: string) => new Set(words.split("|"));
 const HEADINGS: [Field, Set<string>][] = [
   ["cost", list("سعر التكلفه|التكلفه|الكلفه|سعر الكلفه|سعر الشراء|cost|cost price|purchase price|buying price")],
@@ -34,6 +34,7 @@ const HEADINGS: [Field, Set<string>][] = [
   ["barcode", list("الباركود|باركود|barcode|bar code|ean|gtin|upc")],
   ["sku", list("رمز الصنف|رمز المنتج|كود الصنف|كود المنتج|الرمز|الكود|كود|رقم الصنف|sku|code|item code|product code|item no")],
   ["currency", list("العمله|عمله|currency")],
+  ["photo", list("رابط الصوره|رابط الصور|الصوره|صوره|صور|رابط صوره المنتج|image|image url|image link|photo|photo url|picture|picture url")],
   ["serial", list("م|ت|رقم|الرقم|تسلسل|no|serial|sn")],
 ];
 /** Any heading about what the supplier pays is private, whatever else it says. */
@@ -96,7 +97,12 @@ const whole = (cell: string) => {
   return match ? Number(match[1]) : undefined;
 };
 
-export function sheetProducts(sheets: Sheet[]): SheetProducts {
+/**
+ * `codes`: a file may also name its products by barcode or code alone and state only a price or only a
+ * stock (DINAR_SHEET_UPDATE). The caller matches those rows to products that exist; a row without a name
+ * is never a new product.
+ */
+export function sheetProducts(sheets: Sheet[], { codes = false, photos = false, max = SHEET_MAX_PRODUCTS }: { codes?: boolean; photos?: boolean; max?: number } = {}): SheetProducts {
   const items: SheetProduct[] = [];
   const notes: SheetNote[] = [];
   let over = 0;
@@ -108,7 +114,9 @@ export function sheetProducts(sheets: Sheet[]): SheetProducts {
     let columns: Column[] = [];
     for (let i = 0; i < Math.min(sheet.rows.length, 20); i++) {
       const read = columnsOf(sheet.rows[i]!);
-      if ((has(read, "name") || has(read, "description")) && (has(read, "price") || has(read, "wholesale"))) {
+      const named = has(read, "name") || has(read, "description");
+      const priced = has(read, "price") || has(read, "wholesale");
+      if ((named && priced) || (codes && (named || has(read, "barcode") || has(read, "sku")) && (priced || has(read, "stock")))) {
         at = i;
         columns = read;
         break;
@@ -119,33 +127,35 @@ export function sheetProducts(sheets: Sheet[]): SheetProducts {
     const first = (field: Field) => columns.find((column) => "field" in column && column.field === field);
     const prices = columns.filter((column) => "field" in column && column.field === "price");
     if (prices.length > 1) return { ok: false, code: "SHEET_TWO_PRICES", columns: prices.map((column) => column.heading) };
-    const nameColumn = (first("name") ?? first("description"))!;
-    const priceColumn = (prices[0] ?? first("wholesale"))!;
+    const nameColumn = first("name") ?? first("description");
+    const priceColumn = prices[0] ?? first("wholesale");
     const wholesale = prices[0] ? first("wholesale") : undefined;
     const from = first("wholesaleFrom");
     const tiers = columns.filter((column): column is Column & { tier: number } => "tier" in column);
-    const ignored = columns.filter((column) => "unknown" in column).map((column) => column.heading.slice(0, 40));
+    const picture = photos ? first("photo") : undefined;
+    const ignored = columns.filter((column) => "unknown" in column || (!photos && "field" in column && column.field === "photo")).map((column) => column.heading.slice(0, 40));
     if (ignored.length) notes.push({ code: "COLUMNS_IGNORED", page, text: ignored.slice(0, 12).join("، ") });
-    const stated = headingCurrency(priceColumn.heading);
+    const stated = priceColumn && headingCurrency(priceColumn.heading);
     // What was not used, a cost above all, is not copied into the review either.
-    const dropped = new Set(columns.filter((column) => "unknown" in column || ("field" in column && column.field === "cost")).map((column) => column.index));
+    const dropped = new Set(columns.filter((column) => "unknown" in column || ("field" in column && (column.field === "cost" || column.field === "photo"))).map((column) => column.index));
     let section = "";
     let noQuantity = 0;
     for (const row of sheet.rows.slice(at + 1)) {
       const cell = (column: Column | undefined) => (column ? (row[column.index] ?? "") : "");
       const filled = row.filter(Boolean);
       const name = cell(nameColumn);
-      if (!filled.length || !name || TOTAL.test(normal(name))) continue;
-      if (filled.length === 1) {
+      const coded = codes && Boolean(cell(first("barcode")) || cell(first("sku")));
+      if (!filled.length || (!name && !coded) || TOTAL.test(normal(name))) continue;
+      if (filled.length === 1 && name) {
         section = name; // a title across the table, such as «مشروبات»
         continue;
       }
-      if (items.length >= SHEET_MAX_PRODUCTS) {
+      if (items.length >= max) {
         over++;
         continue;
       }
       const currency = (cell(first("currency")) && currencyOf(cell(first("currency")))) || stated;
-      const { price, issue } = amountOf(cell(priceColumn), currency);
+      const { price, issue } = priceColumn ? amountOf(cell(priceColumn), currency) : {};
       const trade: TradeTerms = {};
       const steps: { minQuantity: number; unitPrice: string }[] = [];
       const step = (minQuantity: number | undefined, value: string) => {
@@ -167,7 +177,7 @@ export function sheetProducts(sheets: Sheet[]): SheetProducts {
       if (cell(first("unit"))) trade.unit = cell(first("unit")).slice(0, 40);
       const pack = cell(first("pack"));
       const full = (pack && !normal(name).includes(normal(pack)) ? `${name} ${pack}` : name).slice(0, 120);
-      const written = nameColumn === first("description") ? "" : cell(first("description"));
+      const written = nameColumn && nameColumn === first("description") ? "" : cell(first("description"));
       const brand = cell(first("brand"));
       // Only what the row says: a seller's own words, or its columns side by side.
       const description = written.length >= 10 ? written : [full, written, brand && `العلامة: ${brand}`, trade.unit && `وحدة البيع: ${trade.unit}`].filter(Boolean).join(" · ");
@@ -180,6 +190,8 @@ export function sheetProducts(sheets: Sheet[]): SheetProducts {
         issues: issue ? [issue] : [],
         source: { page, lines: [row.filter((value, index) => value && !dropped.has(index)).join(" | ").slice(0, 300)] },
         ...(Object.keys(trade).length ? { trade } : {}),
+        ...(cell(picture) ? { photoUrl: cell(picture) } : {}),
+        ...(written.length >= 10 ? { described: true } : {}),
       });
     }
     if (noQuantity) notes.push({ code: "WHOLESALE_NO_QUANTITY", page, count: noQuantity });

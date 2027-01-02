@@ -12,7 +12,7 @@ export type SheetReadFailure = "SHEET_OLD_FORMAT" | "SHEET_MALFORMED" | "SHEET_T
 export type Sheet = { name: string; rows: string[][] };
 export type SheetRead = { ok: true; sheets: Sheet[] } | { ok: false; code: SheetReadFailure };
 
-class Refused extends Error {
+export class Refused extends Error {
   constructor(readonly code: SheetReadFailure) {
     super(code);
   }
@@ -20,7 +20,8 @@ class Refused extends Error {
 
 // ─── The zip container ──────────────────────────────────────────────────────────────────────────
 
-function unzip(bytes: Buffer) {
+/** A ZIP's names and, one at a time, its files' bytes; the unpacked size is bounded. Also used for a ZIP of photos. */
+export function openZip(bytes: Buffer, limits: { maxPartBytes: number; maxTotalBytes: number } = SHEET_LIMITS) {
   const from = Math.max(0, bytes.length - 65_557);
   const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
   if (end < from || end + 22 > bytes.length) throw new Refused("SHEET_MALFORMED");
@@ -35,7 +36,7 @@ function unzip(bytes: Buffer) {
     at += 46 + nameLength + bytes.readUInt16LE(at + 30) + bytes.readUInt16LE(at + 32);
   }
   let total = 0;
-  return (name: string): string | undefined => {
+  const read = (name: string): Buffer | undefined => {
     const entry = entries.get(name);
     if (!entry) return undefined;
     const { offset, size, method } = entry;
@@ -46,15 +47,16 @@ function unzip(bytes: Buffer) {
     if (method === 0) data = packed;
     else if (method === 8) {
       try {
-        data = inflateRawSync(packed, { maxOutputLength: SHEET_LIMITS.maxPartBytes });
+        data = inflateRawSync(packed, { maxOutputLength: limits.maxPartBytes });
       } catch (error) {
         throw new Refused((error as { code?: string }).code === "ERR_BUFFER_TOO_LARGE" ? "SHEET_TOO_LARGE" : "SHEET_MALFORMED");
       }
     } else throw new Refused("SHEET_MALFORMED");
     total += data.length;
-    if (data.length > SHEET_LIMITS.maxPartBytes || total > SHEET_LIMITS.maxTotalBytes) throw new Refused("SHEET_TOO_LARGE");
-    return data.toString("utf8");
+    if (data.length > limits.maxPartBytes || total > limits.maxTotalBytes) throw new Refused("SHEET_TOO_LARGE");
+    return data;
   };
+  return { names: [...entries.keys()], read };
 }
 
 // ─── The few XML shapes a workbook uses ─────────────────────────────────────────────────────────
@@ -117,7 +119,8 @@ const numberText = (raw: string) => {
 };
 
 function readXlsx(bytes: Buffer): Sheet[] {
-  const part = unzip(bytes);
+  const zip = openZip(bytes);
+  const part = (name: string) => zip.read(name)?.toString("utf8");
   const workbook = part("xl/workbook.xml");
   const rels = part("xl/_rels/workbook.xml.rels");
   if (!workbook || !rels) throw new Refused("SHEET_MALFORMED");

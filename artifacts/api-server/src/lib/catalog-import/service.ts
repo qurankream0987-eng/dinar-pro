@@ -14,12 +14,13 @@
  *           candidate stays in review and the report carries the authority's own message.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, desc, eq, ne, sql } from "drizzle-orm";
 import { db, catalogImports, conversations, messages, aiUiBlocks, offers, users } from "@workspace/db";
 import { decimalToMinor, currencyScale, minorToDecimal } from "@workspace/global";
 import {
   CATALOG_IMPORT_DESCRIPTION_MIN,
   CATALOG_IMPORT_SURFACE,
+  PHOTO_ZIP_TYPE,
   SHEET_IMPORT_TYPES,
   CatalogImportEvent,
   type CatalogImportBlocker,
@@ -29,6 +30,7 @@ import {
   type CatalogImportReport,
   type CatalogImportTrade,
   type CatalogImportView,
+  type CatalogPhotoResult,
 } from "@workspace/api-zod/catalog-import";
 import { MAX_OPTION_DELTA_MINOR } from "@workspace/api-zod/product-options";
 import { ObjectStorageService } from "../objectStorage";
@@ -45,6 +47,15 @@ import { extractProducts, looksLikeInvoice, type ExtractedItem } from "./extract
 import { readSheet, type SheetReadFailure } from "./sheet-reader";
 import { sheetProducts } from "./sheet-products";
 import { wholesaleTermsProblem } from "../offer-metadata";
+import { sharedProductEnabled, sheetPhotosEnabled, sheetUpdateEnabled } from "./flag";
+import { PHOTO_LIMITS, PHOTO_TYPES, READ_LABEL, cleanPhoto, fillCatalogPhotos, itemByPhotoName, itemsByPrintedWords, keepPhoto, openPhotoZip, photoLink, photoPending, placeZipPhotos, printedOn, sharedProducts, wantsPhoto, type PhotoZip } from "./photos";
+import { Refused } from "./sheet-reader";
+import { createVisualAnalyzer, visionModel, type VisualAnalyzer } from "../../ai/visual-search";
+import { reserveAiUsage, settleAiUsage } from "../ai-usage";
+import type { AiCallRecord } from "../ai-spend";
+import { rasterType } from "../../connect/store-photo";
+import { applyListingChange, changeOf, isLarge, knownListing, listingFinder, updateView, type KnownListing } from "./updates";
+import type { marketFor } from "../markets";
 import { catalogPhotoSnapshotPath, publishIntentPath, resolvePublishIntents } from "./retention";
 import { logger } from "../logger";
 
@@ -53,7 +64,7 @@ type Row = typeof catalogImports.$inferSelect;
 export type StoredItem = {
   id: string;
   /** SAVED = a draft from the earlier version of this feature; PUBLISHED = live listing. */
-  state: "PENDING" | "REMOVED" | "SAVED" | "PUBLISHED";
+  state: "PENDING" | "REMOVED" | "SAVED" | "PUBLISHED" | "UPDATED";
   name: string;
   description?: string;
   section?: string;
@@ -72,12 +83,19 @@ export type StoredItem = {
   edited: boolean;
   duplicate?: { kind: "EXISTING"; listingId: string; title: string } | { kind: "IN_FILE"; itemId: string };
   listingId?: string;
+  /** The merchant's own product this row updates, as it was when the file was read. */
+  current?: KnownListing;
+  /** Waiting photos (photos.ts): the row's own link, or the listing of the same barcode to copy from. */
+  photoUrl?: string;
+  sharedFrom?: string;
+  /** Something here came from another supplier's listing of the same barcode. */
+  shared?: true;
 };
 
 const failure = (status: number, code: string, message: string) => Object.assign(new Error(message), { status, code, expose: true });
 
 /** Merchant-facing explanation of each reading failure (honest about what was not done). */
-const READ_FAILURES: Record<PdfReadFailure | SheetReadFailure | "SHEET_NO_HEADINGS" | "SHEET_TWO_PRICES" | "NOT_PDF" | "TOO_LARGE" | "NO_TEXT" | "NO_PRODUCTS" | "INVOICE", [number, string]> = {
+const READ_FAILURES: Record<PdfReadFailure | SheetReadFailure | "SHEET_NO_HEADINGS" | "SHEET_TWO_PRICES" | "SHEET_NOTHING_NEW" | "SHEET_UNKNOWN_CODES" | "ZIP_TOO_LARGE" | "ZIP_NO_SHEET" | "ZIP_TWO_SHEETS" | "NOT_PDF" | "TOO_LARGE" | "NO_TEXT" | "NO_PRODUCTS" | "INVOICE", [number, string]> = {
   NOT_PDF: [415, "الملف ليس PDF. أرسل ملف PDF لقائمة منتجاتك."],
   TOO_LARGE: [413, "حجم الملف أكبر من 10 ميغابايت. قسّمه إلى ملفات أصغر وأرسلها واحدًا واحدًا."],
   PDF_ENCRYPTED: [422, "الملف محمي بكلمة مرور، فلا أستطيع قراءته. أرسل نسخة غير محمية منه. لا ترسل كلمة المرور في المحادثة."],
@@ -92,6 +110,11 @@ const READ_FAILURES: Record<PdfReadFailure | SheetReadFailure | "SHEET_NO_HEADIN
   SHEET_MALFORMED: [422, "تعذرت قراءة الملف: يبدو تالفًا أو ليس Excel أو CSV سليمًا. احفظه من جديد بصيغة xlsx وأرسله."],
   SHEET_TOO_LARGE: [422, "الملف أكبر من أن أقرأه دفعة واحدة. قسّمه إلى ملفات أصغر وأرسلها واحدًا واحدًا."],
   SHEET_NO_HEADINGS: [422, "لم أجد صف العناوين. اجعل أول صف في الجدول أسماء الأعمدة، وفيها «اسم الصنف» و«السعر» على الأقل."],
+  SHEET_NOTHING_NEW: [422, "الأسعار والكميات في الملف مطابقة لمنتجاتك، فلا شيء لتحديثه."],
+  SHEET_UNKNOWN_CODES: [422, "لم أجد بين منتجاتك ما يطابق رموز هذا الملف. لإضافة منتجات جديدة أرسل ملفًا فيه «اسم الصنف» و«السعر»."],
+  ZIP_TOO_LARGE: [413, "الملف المضغوط أكبر من 40 ميغابايت. قسّم الصور على ملفين."],
+  ZIP_NO_SHEET: [422, "في الملف المضغوط صور بلا قائمة أسعار. أرسل ملف Excel أولًا ثم الصور، أو ضعهما معًا."],
+  ZIP_TWO_SHEETS: [422, "في الملف المضغوط أكثر من قائمة أسعار. أبقِ واحدة."],
   SHEET_TWO_PRICES: [422, "في الملف أكثر من عمود سعر، ولا أختار عنك. أبقِ عمودًا واحدًا باسم «السعر»، وسمِّ أسعار الكميات مثل «سعر 10+»."],
   NO_PRODUCTS: [422, "قرأتُ الملف لكن لم أجد فيه منتجات بأسعار أو أسماء واضحة، ولم أختلق شيئًا. أرسل قائمة فيها اسم كل منتج وسعره."],
 };
@@ -111,8 +134,8 @@ const normalizeTitle = (text: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
-type FileKind = "PDF" | "XLSX" | "CSV";
-const SOURCE_TYPE: Record<FileKind, string> = { PDF: "application/pdf", XLSX: SHEET_IMPORT_TYPES[0], CSV: SHEET_IMPORT_TYPES[1] };
+type FileKind = "PDF" | "XLSX" | "CSV" | "ZIP";
+const SOURCE_TYPE: Record<FileKind, string> = { PDF: "application/pdf", XLSX: SHEET_IMPORT_TYPES[0], CSV: SHEET_IMPORT_TYPES[1], ZIP: PHOTO_ZIP_TYPE };
 const sourcePath = (ownerId: string, importId: string, kind: FileKind) => `/objects/catalog-imports/${ownerId}/${importId}/source.${kind.toLowerCase()}`;
 const imagePath = (ownerId: string, importId: string, itemId: string) => `/objects/catalog-imports/${ownerId}/${importId}/${itemId}.png`;
 
@@ -219,14 +242,16 @@ export function catalogImportView(row: Row, market: Market): CatalogImportView {
     ...(item.price ? { price: item.price } : {}),
     options: item.options,
     hasImage: Boolean(item.imagePath),
+    ...(photoPending(item) ? { photoPending: true } : {}),
+    ...(item.shared ? { shared: true } : {}),
     ...(item.trade ? { trade: item.trade } : {}),
     ...(item.category ? { category: item.category } : {}),
     ...(item.area ? { area: item.area } : {}),
     ...(item.fulfilmentType ? { fulfilmentType: item.fulfilmentType } : {}),
     source: item.source,
     edited: item.edited,
-    blockers: item.state === "PENDING" ? blockersOf(item, market) : [],
-    ...(item.duplicate ? { duplicate: item.duplicate } : {}),
+    blockers: item.state === "PENDING" && !item.current ? blockersOf(item, market) : [],
+    ...(item.current ? { update: updateView(item, item.current, market.currencyCode) } : item.duplicate ? { duplicate: item.duplicate } : {}),
     ...(item.listingId ? { listingId: item.listingId } : {}),
   }));
   return {
@@ -238,6 +263,7 @@ export function catalogImportView(row: Row, market: Market): CatalogImportView {
     marketCurrency: market.currencyCode,
     notes: row.notes as CatalogImportView["notes"],
     items,
+    ...(sheetPhotosEnabled() ? { photos: true } : {}),
     ...(row.result ? { lastReport: row.result as CatalogImportReport } : {}),
   };
 }
@@ -251,7 +277,10 @@ async function ownedImport(id: string, ownerId: string, marketId: string, tx: an
 }
 
 export async function getCatalogImport(input: { id: string; ownerId: string; market: Market }) {
-  return catalogImportView(await ownedImport(input.id, input.ownerId, input.market.id), input.market);
+  const row = await ownedImport(input.id, input.ownerId, input.market.id);
+  // Reading goes on after the card is shown, and resumes here after a restart.
+  if (row.status === "REVIEW" && (row.items as StoredItem[]).some(photoPending)) void fillCatalogPhotos(row.id);
+  return catalogImportView(row, input.market);
 }
 
 export async function catalogImportItemImage(input: { id: string; itemId: string; ownerId: string; market: Market }) {
@@ -260,7 +289,7 @@ export async function catalogImportItemImage(input: { id: string; itemId: string
   if (!item?.imagePath) throw failure(404, "CATALOG_IMAGE_NOT_FOUND", "لا توجد صورة لهذا المنتج");
   const file = await new ObjectStorageService().getObjectEntityFile(item.imagePath);
   const [bytes] = await file.download();
-  return bytes as Buffer;
+  return { bytes: bytes as Buffer, type: rasterType(bytes as Buffer) ?? "image/png" };
 }
 
 // ─── Create ─────────────────────────────────────────────────────────────────────────────────────
@@ -299,12 +328,46 @@ function itemsFrom(extracted: (ExtractedItem & { trade?: CatalogImportTrade })[]
   });
 }
 
+/**
+ * Rows that name a product the merchant already has become updates of it (updates.ts). A row that already
+ * agrees with its product, or that gives only a code no product has, is counted in the notes and not shown.
+ */
+function sortUpdates(items: StoredItem[], known: KnownListing[], market: Market) {
+  const counts = { ROWS_UNCHANGED: 0, ROWS_UNKNOWN: 0, ROWS_REPEATED: 0 };
+  const find = listingFinder(known, normalizeTitle);
+  const taken = new Set<string>();
+  const kept = items.filter((item) => {
+    const match = find({ name: item.name, barcode: item.trade?.barcode, sku: item.trade?.sku });
+    if (!match) {
+      // A new product needs at least a name and something about its price.
+      if (item.name && (item.price || item.issues.length)) return true;
+      counts.ROWS_UNKNOWN++;
+      return false;
+    }
+    if (taken.has(match.listingId)) {
+      counts.ROWS_REPEATED++;
+      return false;
+    }
+    taken.add(match.listingId);
+    const { change, problem } = changeOf(item, match, market.currencyCode);
+    if (!problem && !Object.keys(change).length) {
+      counts.ROWS_UNCHANGED++;
+      return false;
+    }
+    item.current = match;
+    item.name ||= match.title.slice(0, 120);
+    delete item.duplicate;
+    return true;
+  });
+  return { items: kept, counts };
+}
+
 type ReadProducts = { extraction: { items: (ExtractedItem & { trade?: CatalogImportTrade })[]; notes: { code: string; page?: number; text?: string; count?: number }[] }; images: (ref: { page: number; index: number }) => Buffer | undefined; pageCount: number };
 
 function readSheetProducts(bytes: Buffer, kind: "XLSX" | "CSV"): ReadProducts {
   const read = readSheet(bytes, kind);
   if (!read.ok) throw readFailure(read.code);
-  const found = sheetProducts(read.sheets);
+  const found = sheetProducts(read.sheets, { codes: sheetUpdateEnabled(), photos: sheetPhotosEnabled() });
   if (!found.ok) throw readFailure(found.code);
   return { extraction: { items: found.items.map((item) => ({ ...item, options: [] })), notes: found.notes }, images: () => undefined, pageCount: read.sheets.length };
 }
@@ -342,11 +405,30 @@ async function readPdfProducts(bytes: Buffer, ocrPort?: OcrPort): Promise<ReadPr
  * merchant says so (SET_CURRENCY); here an item keeps exactly what its line printed.
  */
 export async function createCatalogImport(input: { ownerId: string; market: Market; conversationId?: string; fileName: string; bytes: Buffer; kind?: FileKind; /** Tests only: a local OCR port. */ ocrPort?: OcrPort }) {
-  const { ownerId, market, bytes } = input;
+  const { ownerId, market } = input;
+  let { bytes } = input;
+  let kind = input.kind ?? "PDF";
+  let sentName = input.fileName;
+  let photos: PhotoZip["photos"] = [];
+  if (kind === "ZIP") {
+    if (bytes.length > PHOTO_LIMITS.zipBytes) throw readFailure("ZIP_TOO_LARGE");
+    const zip = readZip(bytes);
+    if (zip.sheets > 1) throw readFailure("ZIP_TWO_SHEETS");
+    if (!zip.sheet) {
+      // Photos alone belong to the file the merchant is reviewing now.
+      const [open] = await db.select().from(catalogImports).where(and(eq(catalogImports.ownerUserId, ownerId), eq(catalogImports.marketId, market.id), eq(catalogImports.status, "REVIEW"))).orderBy(desc(catalogImports.createdAt)).limit(1);
+      if (!open || !zip.photos.length) throw readFailure("ZIP_NO_SHEET");
+      const { view } = await addCatalogPhotos({ id: open.id, ownerId, market, bytes, type: PHOTO_ZIP_TYPE, fileName: input.fileName });
+      return { view, created: false };
+    }
+    // From here on it is the price list; only the list is kept as the source file.
+    ({ bytes, kind } = zip.sheet);
+    sentName = zip.sheet.name;
+    photos = zip.photos;
+  }
   if (bytes.length > PDF_LIMITS.maxBytes) throw readFailure("TOO_LARGE");
-  const kind = input.kind ?? "PDF";
   if (kind === "PDF" && (bytes.length < 8 || bytes.subarray(0, 5).toString("latin1") !== "%PDF-")) throw readFailure("NOT_PDF");
-  const fileName = (input.fileName.normalize("NFKC").replace(/[\u0000-\u001f\u007f/\\]+/g, " ").trim() || `catalog.${kind.toLowerCase()}`).slice(0, 255);
+  const fileName = (sentName.normalize("NFKC").replace(/[\u0000-\u001f\u007f/\\]+/g, " ").trim() || `catalog.${kind.toLowerCase()}`).slice(0, 255);
   if (input.conversationId) {
     const [conversation] = await db.select().from(conversations).where(eq(conversations.id, input.conversationId));
     if (!conversation || conversation.kind !== "AI" || conversation.ownerUserId !== ownerId || conversation.marketId !== market.id)
@@ -381,18 +463,31 @@ export async function createCatalogImport(input: { ownerId: string; market: Mark
   const { extraction, images, pageCount } = kind === "PDF" ? await readPdfProducts(bytes, input.ocrPort) : readSheetProducts(bytes, kind);
 
   const existing = await db
-    .select({ id: offers.id, data: offers.data })
+    .select({ id: offers.id, data: offers.data, status: offers.status, unitPriceMinor: offers.unitPriceMinor, inventoryMode: offers.inventoryMode, availableQuantity: offers.availableQuantity })
     .from(offers)
     .where(and(eq(offers.sellerId, ownerId), eq(offers.marketId, market.id), ne(offers.status, "ARCHIVED")))
     .limit(2000);
-  const items = itemsFrom(
+  let items = itemsFrom(
     extraction.items.slice(0, 500),
     existing.map((row) => ({ id: row.id, title: String(row.data?.title ?? ""), barcode: (row.data as { catalogImport?: { barcode?: string } })?.catalogImport?.barcode })).filter((row) => row.title),
   );
+  if (kind !== "PDF" && sheetUpdateEnabled()) {
+    const sorted = sortUpdates(items, existing.filter((row) => ["DRAFT", "PUBLISHED", "PAUSED"].includes(row.status)).map(knownListing), market);
+    items = sorted.items;
+    for (const [code, count] of Object.entries(sorted.counts)) if (count) extraction.notes.push({ code, count });
+    if (!items.length) throw readFailure(sorted.counts.ROWS_UNCHANGED ? "SHEET_NOTHING_NEW" : "SHEET_UNKNOWN_CODES");
+  }
+  if (kind !== "PDF") await readyPhotos(items, extraction.items, market, ownerId);
   const id = randomUUID();
   const storage = new ObjectStorageService();
   const written: string[] = [];
   try {
+    if (photos.length) {
+      const { placed, unmatched } = await placeZipPhotos(items, photos, { ownerId, importId: id });
+      written.push(...placed.values());
+      for (const item of items) if (placed.has(item.id)) setPhoto(item, placed.get(item.id)!);
+      if (unmatched.length) extraction.notes.push(unmatchedNote(unmatched));
+    }
     await storage.saveObjectEntityFromBuffer(sourcePath(ownerId, id, kind), bytes, SOURCE_TYPE[kind]);
     written.push(sourcePath(ownerId, id, kind));
     for (const item of items) {
@@ -425,6 +520,7 @@ export async function createCatalogImport(input: { ownerId: string; market: Mark
       if (input.conversationId) await writeConversation(tx, input.conversationId, view, fileName);
       return view;
     });
+    if (items.some(photoPending)) void fillCatalogPhotos(id);
     return { view, created: true };
   } catch (error) {
     // Nothing half-made stays behind: the stored copies go when the import is not recorded.
@@ -435,6 +531,126 @@ export async function createCatalogImport(input: { ownerId: string; market: Mark
     }
     throw error;
   }
+}
+
+function readZip(bytes: Buffer): PhotoZip {
+  try {
+    return openPhotoZip(bytes);
+  } catch (error) {
+    throw error instanceof Refused ? readFailure(error.code) : error;
+  }
+}
+
+function setPhoto(item: StoredItem, path: string) {
+  item.imagePath = path;
+  delete item.photoUrl;
+  delete item.sharedFrom;
+}
+const unmatchedNote = (names: string[]) => ({ code: "PHOTOS_UNMATCHED", count: names.length, text: names.slice(0, 5).join("، ") });
+
+/**
+ * Marks where each new product's photo will come from: its row's own link, else the same barcode at another
+ * supplier (sharedProducts). What the file itself states always wins: only a description it did not give,
+ * and the category as a starting choice, are taken from there.
+ */
+async function readyPhotos(items: StoredItem[], rows: { id: string; photoUrl?: string; described?: boolean }[], market: Market, ownerId: string) {
+  const fresh = items.filter(wantsPhoto);
+  const rowOf = new Map(rows.map((row) => [row.id, row]));
+  if (sheetPhotosEnabled())
+    for (const item of fresh) {
+      const url = photoLink(rowOf.get(item.id)?.photoUrl ?? "");
+      if (url) item.photoUrl = url;
+    }
+  if (!sharedProductEnabled()) return;
+  const known = await sharedProducts(market as Awaited<ReturnType<typeof marketFor>>, ownerId, fresh.flatMap((item) => item.trade?.barcode ?? []));
+  const categories = new Map<string, StoredItem["category"]>();
+  for (const item of fresh) {
+    const same = item.trade?.barcode ? known.get(item.trade.barcode) : undefined;
+    if (!same) continue;
+    item.sharedFrom = same.listingId;
+    item.shared = true;
+    if (!rowOf.get(item.id)?.described && same.description.length >= CATALOG_IMPORT_DESCRIPTION_MIN) item.description = same.description.slice(0, 2000);
+    if (!same.categoryId) continue;
+    if (!categories.has(same.categoryId)) {
+      const category = await resolveMarketplaceCategory(same.categoryId, undefined);
+      categories.set(same.categoryId, category ? { id: category.id, label: category.label } : undefined);
+    }
+    const category = categories.get(same.categoryId);
+    if (category) item.category = category;
+  }
+}
+
+/**
+ * Photos for a file under review (DINAR_SHEET_PHOTOS): a ZIP, or one photo from the phone. One photo is
+ * placed by the product the merchant chose, by its name, or by the barcode their phone read on it; only
+ * when none says is the configured vision model asked what is printed on the package, once.
+ */
+export async function addCatalogPhotos(input: { id: string; ownerId: string; market: Market; bytes: Buffer; type: string; fileName: string; itemId?: string; code?: string; analyzer?: VisualAnalyzer }): Promise<CatalogPhotoResult> {
+  const { ownerId, market, bytes } = input;
+  const row = await ownedImport(input.id, ownerId, market.id);
+  if (row.status !== "REVIEW") throw failure(409, "CATALOG_IMPORT_CLOSED", "انتهت مراجعة هذا الملف");
+  const items = row.items as StoredItem[];
+  let placed = new Map<string, string>();
+  let unmatched: string[] = [];
+  let close: string[] | undefined;
+  if (input.type === PHOTO_ZIP_TYPE) {
+    if (bytes.length > PHOTO_LIMITS.zipBytes) throw readFailure("ZIP_TOO_LARGE");
+    ({ placed, unmatched } = await placeZipPhotos(items, readZip(bytes).photos, { ownerId, importId: row.id }));
+  } else {
+    const photo = cleanPhoto(bytes);
+    if (!photo) throw failure(415, "CATALOG_PHOTO_INVALID", "الصورة غير صالحة أو أكبر من 5 ميغابايت. أرسلها بصيغة JPG أو PNG أو WebP.");
+    const without = items.filter(wantsPhoto);
+    const named = input.code ? itemByPhotoName(without, `${input.code}.jpg`) : undefined;
+    let item = input.itemId ? items.find((one) => one.id === input.itemId && one.state === "PENDING" && !one.current) : named ?? itemByPhotoName(without, input.fileName);
+    if (!item && !input.itemId && without.length) {
+      const printed = await readPrinted({ ownerId, market, importId: row.id, photo, analyzer: input.analyzer });
+      const found = printed ? itemsByPrintedWords(without, printed) : { close: [] };
+      item = found.match;
+      close = found.close.map((one) => one.id);
+    }
+    if (item) placed.set(item.id, await keepPhoto(ownerId, row.id, item.id, photo));
+    else unmatched = [input.fileName.slice(0, 60)];
+  }
+  const dropped: string[] = [];
+  const view = await db.transaction(async (tx) => {
+    const now = await ownedImport(row.id, ownerId, market.id, tx, true);
+    const next = structuredClone(now.items as StoredItem[]);
+    for (const [itemId, path] of placed) {
+      const item = next.find((one) => one.id === itemId);
+      const takes = item && now.status === "REVIEW" && item.state === "PENDING" && (!item.imagePath || input.itemId === itemId);
+      if (!takes) {
+        if (item?.imagePath !== path) dropped.push(path);
+        placed.delete(itemId);
+        continue;
+      }
+      if (item.imagePath && item.imagePath !== path) dropped.push(item.imagePath);
+      setPhoto(item, path);
+    }
+    const notes = (now.notes as { code: string }[]).filter((note) => note.code !== "PHOTOS_UNMATCHED");
+    if (input.type === PHOTO_ZIP_TYPE && unmatched.length) notes.push(unmatchedNote(unmatched));
+    // The revision stays: a photo never makes the card the merchant is editing stale.
+    const [updated] = await tx.update(catalogImports).set({ items: next, notes, updatedAt: new Date() }).where(eq(catalogImports.id, row.id)).returning();
+    return catalogImportView(updated!, market);
+  });
+  if (dropped.length) await removeObjects(dropped);
+  return { view, placed: [...placed.keys()].map((itemId) => ({ itemId, name: view.items.find((item) => item.id === itemId)!.name })), unmatched, ...(close ? { close } : {}) };
+}
+
+/** What the vision model reads on the package, on the merchant's own image allowance; undefined when it cannot. */
+async function readPrinted(input: { ownerId: string; market: Market; importId: string; photo: { bytes: Buffer; type: string }; analyzer?: VisualAnalyzer }): Promise<string | undefined> {
+  const calls: AiCallRecord[] = [];
+  const expectedModel = input.analyzer ? undefined : visionModel();
+  if (!input.analyzer && !expectedModel) return undefined;
+  const hash = createHash("sha256").update(input.photo.bytes).digest("hex").slice(0, 32);
+  const reserved = expectedModel
+    ? await reserveAiUsage({ owner: { kind: "USER", userId: input.ownerId, market: input.market as Awaited<ReturnType<typeof marketFor>> }, resource: "IMAGE_UNDERSTANDING", idempotencyKey: `catalog-photo:${input.importId}:${hash}`, expectedModel }).catch(() => undefined)
+    : undefined;
+  if (expectedModel && !reserved?.ok) return undefined;
+  const analyzer = input.analyzer ?? createVisualAnalyzer(process.env, fetch, (call) => calls.push(call));
+  const read = await analyzer.analyze({ contentType: input.photo.type, bytes: input.photo.bytes }, READ_LABEL, "SEARCH").catch(() => ({ status: "FAILED" as const, reason: "ANALYZER_ERROR" }));
+  if (reserved?.ok)
+    await settleAiUsage(reserved.reservation.id, { outcome: read.status === "ANALYZED" ? "SUCCESS" : "PROVIDER_FAILED", providerCalls: calls.length, calls }).catch((error) => logger.error({ err: error, event: "vision_usage_settlement_failed" }, "Catalog photo usage settlement failed"));
+  return read.status === "ANALYZED" ? printedOn(read.analysis) : undefined;
 }
 
 async function removeObjects(paths: string[]) {
@@ -450,7 +666,19 @@ async function removeObjects(paths: string[]) {
 }
 
 export function summaryText(view: CatalogImportView) {
-  const pending = view.items.filter((item) => item.state === "PENDING");
+  const updates = view.items.filter((item) => item.update);
+  const pending = view.items.filter((item) => item.state === "PENDING" && !item.update);
+  if (updates.length) {
+    const prices = updates.filter((item) => item.update!.price).length;
+    const out = updates.filter((item) => item.update!.stock?.to === 0).length;
+    const same = view.notes.find((note) => note.code === "ROWS_UNCHANGED")?.count ?? 0;
+    const said = [prices && `${prices} يتغير سعره`, out && `${out} نفد`, same && `${same} بلا تغيير`].filter(Boolean).join("، ");
+    return [
+      `قرأتُ «${view.fileName}»: فيه ${updates.length} من منتجاتك يحتاج تحديثًا${said ? ` (${said})` : ""}.`,
+      "راجع الأرقام قبل وبعد ثم اضغط «حدّث الكل». لن يتغير شيء قبل ذلك.",
+      pending.length ? `وفيه ${pending.length} ليس عندك، تجده تحتها كمنتجات جديدة للمراجعة.` : "",
+    ].filter(Boolean).join(" ");
+  }
   const ready = pending.filter((item) => !item.blockers.length).length;
   const unclear = pending.length - ready;
   const duplicates = pending.filter((item) => item.duplicate).length;
@@ -523,6 +751,7 @@ export async function applyCatalogImportEvent(input: { id: string; ownerId: stri
       const item = items.find((candidate) => candidate.id === itemId);
       if (!item) throw failure(404, "CATALOG_ITEM_NOT_FOUND", "المنتج غير موجود في هذا الملف");
       if (item.state === "SAVED") throw failure(409, "CATALOG_ITEM_SAVED", "حُفظ هذا المنتج مسودة؛ عدّله من منتجاتك");
+      if (item.state === "UPDATED") throw failure(409, "CATALOG_ITEM_UPDATED", "حُدّث هذا المنتج؛ عدّله من منتجاتك");
       if (item.state === "PUBLISHED") throw failure(409, "CATALOG_ITEM_PUBLISHED", "نُشر هذا المنتج؛ عدّله من منتجاتك");
       return item;
     };
@@ -558,6 +787,7 @@ export async function applyCatalogImportEvent(input: { id: string; ownerId: stri
         }
         if (patch.removeImage && item.imagePath) {
           removeAfter.push(item.imagePath);
+          delete item.sharedFrom;
           delete item.imagePath;
         }
         item.edited = true;
@@ -567,7 +797,7 @@ export async function applyCatalogImportEvent(input: { id: string; ownerId: stri
         const { defaults } = event;
         const chosen = defaults.categoryId ? await category(defaults.categoryId) : undefined;
         for (const item of items) {
-          if (item.state !== "PENDING") continue;
+          if (item.state !== "PENDING" || item.current) continue;
           if (chosen) item.category = chosen;
           if (defaults.area) item.area = defaults.area;
           if (defaults.fulfilmentType) item.fulfilmentType = defaults.fulfilmentType;
@@ -601,6 +831,11 @@ export async function applyCatalogImportEvent(input: { id: string; ownerId: stri
         if (!items.some((item) => item.state === "SAVED" || item.state === "PUBLISHED")) removeAfter.push(row.sourceObjectPath);
         for (const item of items) if (item.imagePath && item.state !== "SAVED" && item.state !== "PUBLISHED") removeAfter.push(item.imagePath);
         break;
+      case "APPLY_UPDATES": {
+        report = await applyUpdates(tx, { items, market, ownerId, itemIds: event.itemIds });
+        if (items.every((item) => item.state !== "PENDING")) status = "SAVED";
+        break;
+      }
       case "APPROVE": {
         report = await approve(tx, { row, items, market, ownerId, itemIds: event.itemIds, sharePhone: event.sharePhone === true, intents });
         if (items.every((item) => item.state !== "PENDING")) status = "SAVED";
@@ -626,10 +861,36 @@ export async function applyCatalogImportEvent(input: { id: string; ownerId: stri
   return result;
 }
 
+/** The one tap on a price-update file: each product in its own savepoint, through the ordinary listing edit. */
+async function applyUpdates(tx: any, input: { items: StoredItem[]; market: Market; ownerId: string; itemIds: "ALL" | string[] }): Promise<CatalogImportReport> {
+  const report: CatalogImportReport = { published: [], saved: [], updated: [], skipped: [] };
+  const all = input.itemIds === "ALL";
+  for (const item of input.items) {
+    if (!item.current || item.state !== "PENDING" || (!all && !input.itemIds.includes(item.id))) continue;
+    const { change, problem } = changeOf(item, item.current, input.market.currencyCode);
+    if (problem || (all && isLarge(item.current.priceMinor, change.priceMinor))) {
+      report.skipped.push({ itemId: item.id, name: item.name, reasons: [problem ?? "LARGE_CHANGE"] });
+      continue;
+    }
+    try {
+      await tx.transaction((one: any) => applyListingChange(one, { listingId: item.current!.listingId, ownerId: input.ownerId, market: input.market as Awaited<ReturnType<typeof marketFor>>, change }));
+    } catch (error) {
+      const refusal = error as { status?: number; message?: string };
+      const message = refusal?.status && refusal.status < 500 && refusal.message ? refusal.message.slice(0, 300) : undefined;
+      report.skipped.push({ itemId: item.id, name: item.name, reasons: [message ? "UPDATE_REFUSED" : "UPDATE_FAILED"], ...(message ? { message } : {}) });
+      continue;
+    }
+    item.state = "UPDATED";
+    item.listingId = item.current.listingId;
+    report.updated!.push({ itemId: item.id, listingId: item.listingId, title: item.current.title });
+  }
+  return report;
+}
+
 async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: Market; ownerId: string; itemIds: "ALL_VALID" | string[]; sharePhone: boolean; intents: string[] }): Promise<CatalogImportReport> {
   const { items, market, ownerId, row } = input;
   const all = input.itemIds === "ALL_VALID";
-  const requested = all ? items.filter((item) => item.state === "PENDING").map((item) => item.id) : [...new Set(input.itemIds)];
+  const requested = all ? items.filter((item) => item.state === "PENDING" && !item.current).map((item) => item.id) : [...new Set(input.itemIds)];
   const report: CatalogImportReport = { published: [], saved: [], skipped: [] };
   currencyScale(market.currencyCode);
   // The listing authority takes the account row itself (as the seller form and the conversation do).
@@ -641,8 +902,8 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: 
       report.skipped.push({ itemId, name: "", reasons: ["NOT_FOUND"] });
       continue;
     }
-    if (item.state !== "PENDING") {
-      report.skipped.push({ itemId, name: item.name, reasons: [item.state === "PUBLISHED" ? "ALREADY_PUBLISHED" : item.state === "SAVED" ? "ALREADY_SAVED" : "REMOVED"] });
+    if (item.state !== "PENDING" || item.current) {
+      report.skipped.push({ itemId, name: item.name, reasons: [item.state === "UPDATED" || item.current ? "POSSIBLE_DUPLICATE" : item.state === "PUBLISHED" ? "ALREADY_PUBLISHED" : item.state === "SAVED" ? "ALREADY_SAVED" : "REMOVED"] });
       continue;
     }
     const blockers = blockersOf(item, market);
@@ -667,13 +928,15 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: 
       try {
         const storage = new ObjectStorageService();
         const file = await storage.getObjectEntityFile(item.imagePath);
-        const [bytes] = await file.download();
+        const [bytes] = (await file.download()) as [Buffer];
+        const type = rasterType(bytes) ?? "image/png";
+        const sealed = catalogPhotoSnapshotPath(ownerId, listingId, PHOTO_TYPES[type]);
         // The publication authority makes this photo public inside the savepoint, before the approval
         // commits. The intent is written first, so a rollback (or a crash) can always find and remove it.
         const intent = publishIntentPath(ownerId, row.id, listingId);
-        await storage.saveObjectEntityFromBuffer(intent, Buffer.from(catalogPhotoSnapshotPath(ownerId, listingId)), "text/plain");
+        await storage.saveObjectEntityFromBuffer(intent, Buffer.from(sealed), "text/plain");
         input.intents.push(intent);
-        photo = await createPrivateListingPhotoSnapshot(ownerId, "image/png", bytes as Buffer, catalogPhotoSnapshotPath(ownerId, listingId));
+        photo = await createPrivateListingPhotoSnapshot(ownerId, type, bytes, sealed);
       } catch {
         photo = undefined; // Kept as a draft; the report says the image was not kept.
       }

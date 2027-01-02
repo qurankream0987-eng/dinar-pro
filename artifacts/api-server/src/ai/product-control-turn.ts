@@ -14,6 +14,7 @@
  */
 import { decideRideStep } from "./ride-turn";
 import { executeSupplyOrderTurn } from "./supply-order-turn";
+import { executeSheetTemplateTurn } from "./sheet-template-turn";
 import { executeBulkCompareTurn } from "./bulk-compare-turn";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
@@ -440,6 +441,8 @@ export async function executeProductControlTurn(input: Input): Promise<Turn | nu
     return (await decide(actor, decision)) ?? (await decideOrderStep(actor, decision)) ?? (await decideDeliveryStep(actor, decision)) ?? (await decideRideStep(actor, decision));
   }
 
+  const template = executeSheetTemplateTurn(text);
+  if (template) return template;
   // Bulk price comparison across suppliers (DINAR_BULK_COMPARE): search and arithmetic in code, no model.
   const bulk = await executeBulkCompareTurn({ message: actor.message ?? text, market: actor.market, actorId: actor.actorId });
   if (bulk) return bulk;

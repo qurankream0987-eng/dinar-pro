@@ -2803,6 +2803,81 @@ await test("site proof renewal rejects stale DNS and revocation atomically retir
   const deniedNew = await call(`/connect/partners/${partner.id}/integrations`, owner, { siteId: proof.id, kind: "API", name: "ربط بعد الإلغاء", mode: "SIMULATION_ONLY", capabilities: ["CATALOG_READ", "CATALOG_IMPORT"], allowedPathPrefixes: ["/products/"] });
   assert.equal(deniedNew.response.status, 409, deniedNew.text);
 });
+await test("a supplier's own price file or catalog keeps their listings' prices and stock, by code only, and leaves what looks wrong", async () => {
+  const owned = (await pool.query("select b.owner_user_id, p.market_id from connect_partners p join business_profiles b on b.id=p.business_id where p.id=$1", [partner.id])).rows[0];
+  const mine = async (id: string) => (await pool.query("select unit_price_minor price, inventory_mode mode, available_quantity stock, status from offers where id=$1", [id])).rows[0];
+  const currency = (await pool.query("select currency_code c from markets where id=$1", [owned.market_id])).rows[0].c;
+  const columns = (await pool.query("select column_name c from information_schema.columns where table_name='offers' and table_schema='public' and is_generated='NEVER'")).rows.map((row) => row.c as string);
+  const stranger = (await pool.query("select id from users where id<>$1 limit 1", [owned.owner_user_id])).rows[0].id;
+  const [model] = (await pool.query("select id from offers where market_id=$1 and status='PUBLISHED' and unit_price_minor is not null and inventory_mode='LIMITED' limit 1", [owned.market_id])).rows;
+  assert.ok(model, "a published listing to copy");
+  const make = async (title: string, trace: object, seller = owned.owner_user_id) => {
+    const id = randomUUID();
+    const own: Record<string, string> = { id: "$1", seller_id: "$2", unit_price_minor: "4000", data: "(data - 'wholesaleTiers' - 'minOrderQuantity' - 'imageUrl' - 'imageUrls') || jsonb_build_object('title', $3::text, 'catalogImport', $4::jsonb)" };
+    await pool.query(`insert into offers (${columns.map((c) => `"${c}"`).join(",")}) select ${columns.map((c) => own[c] ?? `"${c}"`).join(",")} from offers where id=$5`, [id, seller, title, JSON.stringify(trace), model.id]);
+    return id;
+  };
+  const rice = await make("أرز المزامنة", { barcode: "6251111111114" });
+  const oil = await make("زيت المزامنة", { sku: "OIL-1" });
+  const tea = await make("شاي المزامنة", { barcode: "6251111111121" });
+  const other = await make("أرز المزامنة", { barcode: "6251111111114" }, stranger);
+  const created = await call(`/connect/partners/${partner.id}/integrations`, owner, { siteId: site.id, kind: "FEED", name: "ملف أسعار المورد", endpointUrl: "https://catalog.partner.example/prices.csv", capabilities: ["CATALOG_READ", "CATALOG_IMPORT"], mode: "SIMULATION_ONLY", allowedPathPrefixes: ["/products/"] });
+  assert.equal(created.response.status, 201, created.text);
+  const approved = await call(`/admin/connect/integrations/${created.data.id}/review`, admin, { decision: "APPROVE", expectedRevision: created.data.revision, reason: "Reviewed the supplier price file" });
+  assert.equal(approved.response.status, 200, approved.text);
+  let answer: () => Response = () => new Response("");
+  app.locals.connectNetwork = new ConnectNetwork({ dns: app.locals.connectDns, transport: async () => answer() });
+  const sync = async () => {
+    await pool.query("delete from auth_rate_limit_buckets");
+    return call(`/connect/integrations/${created.data.id}/sync`, owner, { confirm: true, expectedRevision: approved.data.revision });
+  };
+  const csv = (rows: string) => () => new Response(`باركود,رمز الصنف,اسم الصنف,السعر (${currency}),المخزون\n${rows}`, { headers: { "content-type": "text/csv; charset=utf-8" } });
+  const notes = async () => (await pool.query("select m.body from messages m join conversations c on c.id=m.conversation_id where c.owner_user_id=$1 and m.metadata->>'kind'='SUPPLIER_PRICES_HELD' order by m.created_at", [owned.owner_user_id])).rows.map((row) => row.body as string);
+  const before = (await pool.query("select count(*)::int n from offers")).rows[0].n;
+  try {
+    answer = csv("6251111111114,,x,4.500,30\n");
+    const off = await sync();
+    assert.equal(off.response.status, 502, "off: a file is not a catalog");
+    assert.equal((await mine(rice)).price, 4000);
+
+    process.env.DINAR_CONNECT_SUPPLIER_SYNC = "true";
+    const file = "6251111111114,,x,4.500,30\n,OIL-1,x,40.000,5\n6251111111121,,x,4.000,0\n,,أرز المزامنة,1.000,1\n,NEW-9,صنف جديد,2.000,8\n";
+    answer = csv(file);
+    const first = await sync();
+    assert.equal(first.response.status, 200, first.text);
+    assert.deepEqual(first.data.prices, { updated: 2, unchanged: 0, held: 1, unknown: 2 });
+    assert.deepEqual(await mine(rice), { price: 4500, mode: "LIMITED", stock: 30, status: "PUBLISHED" });
+    assert.equal((await mine(oil)).price, 4000, "ten times the price is left for the supplier");
+    assert.equal((await mine(tea)).status, "PAUSED", "no stock left");
+    assert.equal((await mine(other)).price, 4000, "another seller's listing with the same barcode");
+    assert.equal((await pool.query("select count(*)::int n from offers")).rows[0].n, before, "nothing new is published");
+    const told = await notes();
+    assert.equal(told.length, 1);
+    assert.match(told[0]!, /زيت المزامنة/);
+    const again = await sync();
+    assert.deepEqual(again.data.prices, { updated: 0, unchanged: 2, held: 1, unknown: 2 });
+    assert.equal((await notes()).length, 1, "the same question is not asked twice");
+
+    const category = (await pool.query("select category_id from connect_offers limit 1")).rows[0].category_id;
+    const scale = (await pool.query("select minor_unit_scale s from markets where id=$1", [owned.market_id])).rows[0].s;
+    const item = (externalId: string, amountMinor: number, trade?: object) => ({ externalId, kind: "PRODUCT", title: "منتج المورد", description: "", categoryId: category, price: { amountMinor, currency, minorUnitScale: scale }, availability: "AVAILABLE", targetPath: "/products/x", sourceVersion: 1, sourceCheckedAt: new Date().toISOString(), attributes: [], ...(trade ? { trade } : {}) });
+    answer = () => Response.json({ batchId: "supplier-json-1", items: [item("rice", 4600, { barcode: "6251111111114", stock: 12 }), item("tea", 4000, { barcode: "6251111111121", stock: 3 }), item("plain", 9000)] });
+    const json = await sync();
+    assert.equal(json.response.status, 200, json.text);
+    assert.deepEqual(json.data.prices, { updated: 1, unchanged: 0, held: 1, unknown: 0 });
+    assert.deepEqual(await mine(rice), { price: 4600, mode: "LIMITED", stock: 12, status: "PUBLISHED" });
+    assert.equal((await mine(tea)).status, "PAUSED", "back in stock, but never back on show without a real photo");
+    assert.match((await notes()).at(-1)!, /شاي المزامنة.*صورة حقيقية/);
+
+    answer = () => new Response("<html>login</html>", { headers: { "content-type": "text/html" } });
+    assert.equal((await sync()).response.status, 502);
+    assert.equal((await mine(rice)).price, 4600, "a page that is not a price file changes nothing");
+  } finally {
+    delete process.env.DINAR_CONNECT_SUPPLIER_SYNC;
+    delete app.locals.connectNetwork;
+    await pool.query("update offers set status='ARCHIVED' where id = any($1)", [[rice, oil, tea, other]]);
+  }
+});
 await test("approved feed pulls reuse authoritative catalog ingestion and recheck revocation after network completion", async () => {
   const created = await call(`/connect/partners/${partner.id}/integrations`, owner, { siteId: site.id, kind: "FEED", name: "تغذية JSON للقراءة", endpointUrl: "https://catalog.partner.example/catalog.json", capabilities: ["CATALOG_READ", "CATALOG_IMPORT"], mode: "SIMULATION_ONLY", allowedPathPrefixes: ["/products/"] });
   assert.equal(created.response.status,201,created.text);

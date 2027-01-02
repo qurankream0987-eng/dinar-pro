@@ -1354,6 +1354,8 @@ export const ProductControlPayload = z.discriminatedUnion("view", [
     options: z.array(z.object({ label: z.string().min(1).max(60), message: z.string().min(1).max(120) }).strict()).max(6).optional(),
     /** The combined order this notice opens; the card reads it from the server (GET /supply-orders/:id). */
     supplyOrder: z.string().uuid().optional(),
+    /** A file of Jassim's own the reader can download (DINAR_SHEET_TEMPLATE). */
+    download: z.object({ href: z.literal("/api/catalog-imports/template"), label: z.string().min(1).max(40) }).strict().optional(),
   }).strict(),
 ]);
 export type ProductControlPayload = z.infer<typeof ProductControlPayload>;

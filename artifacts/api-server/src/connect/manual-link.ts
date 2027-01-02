@@ -198,6 +198,20 @@ export async function createManualRequest(integration: { id: string; partnerId: 
   });
 }
 
+/** Where Jassim speaks to a business owner: their latest conversation in that market, or a new one. */
+export async function ownerConversation(tx: any, input: { ownerId: string; marketId: string; title: string }): Promise<string> {
+  const [latest] = await tx
+    .select({ id: conversations.id })
+    .from(conversations)
+    .where(and(eq(conversations.ownerUserId, input.ownerId), eq(conversations.marketId, input.marketId), eq(conversations.kind, "AI")))
+    .orderBy(desc(conversations.updatedAt))
+    .limit(1);
+  if (latest) return latest.id;
+  const id = randomUUID();
+  await tx.insert(conversations).values({ id, orderId: null, ownerUserId: input.ownerId, marketId: input.marketId, kind: "AI", title: input.title });
+  return id;
+}
+
 /** The owner's card: in their latest conversation with Jassim in the business's market (one is opened if none). */
 async function tellOwner(tx: any, partnerId: string, link: { id: string; link: string; expiresAt: string }, details: Record<string, unknown>) {
   const [owner] = await tx
@@ -206,17 +220,7 @@ async function tellOwner(tx: any, partnerId: string, link: { id: string; link: s
     .innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId))
     .where(eq(connectPartners.id, partnerId));
   if (!owner) return;
-  const [latest] = await tx
-    .select({ id: conversations.id })
-    .from(conversations)
-    .where(and(eq(conversations.ownerUserId, owner.ownerUserId), eq(conversations.marketId, owner.marketId), eq(conversations.kind, "AI")))
-    .orderBy(desc(conversations.updatedAt))
-    .limit(1);
-  let conversationId = latest?.id as string | undefined;
-  if (!conversationId) {
-    conversationId = randomUUID();
-    await tx.insert(conversations).values({ id: conversationId, orderId: null, ownerUserId: owner.ownerUserId, marketId: owner.marketId, kind: "AI", title: "طلبات جاسم كونكت" });
-  }
+  const conversationId = await ownerConversation(tx, { ownerId: owner.ownerUserId, marketId: owner.marketId, title: "طلبات جاسم كونكت" });
   const quantity = typeof details.quantity === "number" ? ` × ${details.quantity}` : "";
   const facts = [
     details.pickup ? `من: ${details.pickup}` : "",
