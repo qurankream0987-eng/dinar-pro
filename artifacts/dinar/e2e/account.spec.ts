@@ -36,8 +36,11 @@ async function photo(page: import("@playwright/test").Page) {
   return { name: "table.jpg", mimeType: "image/jpeg", buffer: Buffer.from(data, "base64") };
 }
 
-test("حساب: يشتري منتجًا حتى زر الإرسال", async ({ jassim }) => {
-  await jassim.say("ابي كرسي مكتب");
+test("حساب: يشتري منتجًا حتى زر الإرسال", async ({ jassim, page }) => {
+  // Production holds only what its sellers listed: the journey asks for one of those, as the visitor's search does.
+  const listed = PRODUCTION ? ((await (await page.request.get("/api/listings")).json()) as { title: string }[]) : [];
+  test.skip(PRODUCTION && !listed.length, "nothing is for sale on this site yet");
+  await jassim.say(PRODUCTION ? `ابحث عن ${listed[0]!.title}` : "ابي كرسي مكتب");
   const answer = await jassim.say("بدي أشتري الأول");
   // An account with an order already open for it sees that order, and can ask for another.
   const another = answer.getByTestId("direct-order-another");
