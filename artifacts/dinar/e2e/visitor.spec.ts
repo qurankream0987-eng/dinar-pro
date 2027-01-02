@@ -1,5 +1,6 @@
 /** What someone without an account can do, and where they are asked to open one. */
 import { expect, test } from "./jassim";
+import { PRODUCTION } from "./site";
 
 test("زائر مستعجل: يرسل قبل اكتمال الصفحة", async ({ jassim }) => {
   await jassim.open({ hurried: true });
@@ -18,7 +19,10 @@ test.describe(() => {
   });
 
   test("زائر: يبحث عن منتج ويفتح صفحته ثم يطلب الشراء", async ({ jassim, page }) => {
-    const results = await jassim.say("ابي كرسي مكتب");
+    // What is for sale on production changes: the newest product's own name is asked for.
+    const listed = PRODUCTION ? ((await (await page.request.get("/api/listings")).json()) as { title: string }[]) : [];
+    test.skip(PRODUCTION && !listed.length, "nothing is for sale on this site yet");
+    const results = await jassim.say(PRODUCTION ? `ابحث عن ${listed[0]!.title}` : "ابي كرسي مكتب");
     const product = results.locator('[data-testid^="card-listing"]').first();
     await expect(product).toBeVisible();
     await expect(product).toContainText(/\d/);

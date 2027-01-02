@@ -111,6 +111,8 @@ await test("JW-02 everyday sentences reach the command that exists", () => {
     ["كم سعر الإعلان الجانبي؟", "ما فائدة الإعلان الجانبي"],
     ["عندي شركة توصيل وبدي أنضم", "سجل شركة توصيل"],
     ["بدي ألغي طلبي", "الغ طلبي"],
+    ["شو في طلبات توصيل؟", "اعرض لي طلبات توصيل"],
+    ["ورجيني طلبات التوصيل", "اعرض لي طلبات توصيل"],
     ["بدي أشتكي على بائع", "افتح لي شكوى على الطلب"],
     ["شو وضع طلبي كسائق", "حالة تسجيلي كسائق"],
   ] as const) assert.equal(journeyCommand(said), command, said);
@@ -151,6 +153,10 @@ await test("JW-04 five journeys in everyday words, no model", async () => {
   const supplier = await talk("مورد الكلام");
   assert.match(await supplier("أنا مورد وبدي أبيع جملة على جاسم"), /أهلًا بك موردًا/u);
   assert.match(await supplier("بدي أرفع قائمة منتجاتي"), /ملف Excel جاهز/u);
+
+  process.env.DINAR_CHAT_FULL_CONTROL = "true";
+  assert.match(await supplier("بدي ألغي طلبي"), /لا يوجد طلب يمكن إلغاؤه الآن/u);
+  delete process.env.DINAR_CHAT_FULL_CONTROL;
 
   const driver = await talk("سائق الكلام");
   for (const said of ["بدي أشتغل سائق توصيل", "سيارة", "عمان"]) await driver(said);

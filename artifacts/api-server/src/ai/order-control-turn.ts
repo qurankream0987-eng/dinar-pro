@@ -130,6 +130,13 @@ async function otherReviewWaiting(conversationId: string) {
   return query?.kind === "ACTION" && query.status === "PENDING" && query.action !== "ORDER_STEP" && Boolean(latest?.expiresAt && latest.expiresAt.getTime() > Date.now());
 }
 
+/** «الغ طلبي» that no adapter took: the answer is known without a model. */
+export async function nothingToCancelTurn(input: Pick<Input, "actorId" | "market">, text: string): Promise<Turn | null> {
+  const request = fullControlEnabled() ? orderStepRequest(text) : undefined;
+  if (request?.step !== "CANCEL" || request.ref || (await candidates(input.actorId, "CANCEL", input.market.id)).length) return null;
+  return notice("لا يوجد طلب يمكن إلغاؤه الآن", ["تلغي الطلب بنفسك قبل أن يقبله البائع. إن قبله، فاتفق معه من «طلباتي»."], "INFO", [{ label: "طلباتي", message: "طلباتي" }]);
+}
+
 export async function executeOrderControlTurn(input: Input, text: string, env: NodeJS.ProcessEnv = process.env): Promise<Turn | null> {
   if (!fullControlEnabled(env)) return null;
   const request = orderStepRequest(text.replace(/^(?:جاسم|يا\s+جاسم)\s+/u, ""));
