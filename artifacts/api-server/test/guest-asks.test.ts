@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { normalizeSearch } from "../src/ai/search-context";
-import { guestAccountAsk, guestDeliveryAsk, guestJobAsk, guestPlansAsk } from "../src/lib/guest-asks";
+import { guestAccountAsk, guestAdvertiseAsk, guestDeliveryAsk, guestJobAsk, guestPlansAsk } from "../src/lib/guest-asks";
 
 const read = (message: string) => normalizeSearch(message);
 
@@ -17,6 +17,8 @@ test("GA-02 a job ask is read as one, and a how-to is not", () => {
 
 test("GA-03 a question about the plans is read as one, and the visitor's own plan is not", () => {
   for (const m of ["شو الباقات والأسعار عندكم؟", "كم سعر الاشتراك", "ما هي خطط جاسم"]) assert.equal(guestPlansAsk(read(m)), true, m);
+  for (const m of ["أريد أعمل إعلان لمنتجي", "بدي أعمل إعلان ممول لمنتجاتي", "أريد أعلن عن منتجي", "بدي أروج لمحلي"]) assert.equal(guestAdvertiseAsk(read(m)), true, m);
+  for (const m of ["أريد إعلان كرسي", "بدي لوحة إعلانات", "كيف أعمل إعلان ممول؟", "ابحث عن منتجي المفضل", "أعلن عن كرسي بسعر 20"]) assert.equal(guestAdvertiseAsk(read(m)), false, m);
   for (const m of ["جدد اشتراكي", "اشتراكي انتهى", "باقتي"]) assert.equal(guestPlansAsk(read(m)), false, m);
 });
 
