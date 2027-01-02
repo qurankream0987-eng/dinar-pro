@@ -38,9 +38,18 @@ export async function extractAmbiguousTopics(text: string, gateway: Conversation
   } catch { return done(signal.aborted ? "TIMEOUT" : "FAILED"); }
 }
 
-/** Only words the fixed rules read nothing from are worth a model call. */
-export const needsModelReading = (text: string) =>
-  safeMemoryText(text) && !extractDeterministic(text).length && !/لصديقي|ليس لي|مو لي|for .*friend|not for me/i.test(text);
+/** Words that say something about the person's own likes; an order, a price or a question about a product has none. */
+const ABOUT_ONESELF =
+  /(?:^|\s)(?:و)?(?:بحب|احب|حاب|بعشق|اعشق|عاشق|مغرم|بموت في|يعجبني|بعجبني|عاجبني|تعجبني|مهتم|مهتمه|بهتم|اهتم|اهتمامي|اهتماماتي|هوايتي|هواياتي|هوايه|شغوف|مولع|متابع|بتابع|اتابع|اشجع|بشجع|مشجع|امارس|بمارس|العب|بلعب|اجمع|بجمع|اتعلم|بتعلم|ادرس|بدرس|تخصصي|شغلي|اشتغل|بشتغل|اعمل في|بكره|اكره|ما بحب|ما يعجبني|دايما|دائما|عادتي|متعود|i(?:'m| am)? (?:love|like|enjoy|hate|play|collect|study|into|interested)|my hobby|hobbies)(?=\s|$)/iu;
+const foldWords = (text: string) => text.toLowerCase().replace(/[\u064b-\u0652\u0640]/gu, "").replace(/[أإآ]/gu, "ا").replace(/ة/gu, "ه").replace(/ى/gu, "ي").replace(/[؟?!.،,؛:]/gu, " ").replace(/\s+/gu, " ").trim();
+
+/**
+ * Only words the fixed rules read nothing from are worth a model call. DINAR_INTEREST_READ=stated asks the model
+ * only when the person says something about themselves: before, nearly every message paid for a second call
+ * that found nothing in «كم سعر التوصيل».
+ */
+export const needsModelReading = (text: string, env: NodeJS.ProcessEnv = process.env) =>
+  (env.DINAR_INTEREST_READ !== "stated" || ABOUT_ONESELF.test(foldWords(text))) && safeMemoryText(text) && !extractDeterministic(text).length && !/لصديقي|ليس لي|مو لي|for .*friend|not for me/i.test(text);
 
 /** The sole memory authority. Identity is supplied by the authenticated runtime, never AI. */
 export class PersonalContextService {

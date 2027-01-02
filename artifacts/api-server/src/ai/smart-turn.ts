@@ -103,6 +103,7 @@ import { logger } from "../lib/logger";
 import { normalizeSearch } from "./search-context";
 import { isMarketingRequest, sellerListingFacts, unsupportedCopyClaims } from "./seller-management";
 import { relevantTools } from "./lean-tools";
+import { isSmallTalk, shortSmallTalkOn } from "./small-talk";
 import { executeModelTool, modelToolDefinitions, ToolRejectedError, type ToolResult } from "./tool-registry";
 import { MODEL_CAPABILITY_TOOL_NAMES, modelRolesForActor } from "./model-capability-tools";
 
@@ -2521,7 +2522,7 @@ export async function executeModelFallback(
         ? await modelRolesForActor(input.actorId, input.market.id)
         : [];
     // DINAR_LEAN_GREETING: «مرحبا» and «شكرا» need no tool list and no memory; both are paid input.
-    const bareGreeting = process.env.DINAR_LEAN_GREETING === "on" && isGreetingOrThanks(input.message);
+    const bareGreeting = (process.env.DINAR_LEAN_GREETING === "on" && isGreetingOrThanks(input.message)) || (shortSmallTalkOn() && isSmallTalk(input.message));
     let availableTools =
       // Structural injection defence: a turn that carries web page text offers the model no tools,
       // so nothing written in a page can lead to a read, a cart change or any other action.

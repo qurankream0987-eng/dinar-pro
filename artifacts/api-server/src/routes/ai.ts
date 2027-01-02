@@ -184,6 +184,9 @@ import { GUEST_ACCOUNT_NOTE, GUEST_DELIVERY_NOTE, GUEST_JOB_NOTE, GUEST_SELL_NOT
 import { executeAiConversationTurn } from "../ai/conversation-runtime";
 import { claimsCompletedAction, claimsUsersCompletedAction, enforceModelAuthority, MODEL_CLAIM_WITHHELD, receiptIdsOf, receiptsForTurn, receiptViews, receiptViewsByIds } from "../ai/action-receipts";
 import { runInTurn } from "../ai/turn-context";
+import { logger } from "../lib/logger";
+import { callLedgerFields, startCallLedger } from "../ai/call-ledger";
+import { cachedGuestAnswer, guestAnswerKey, keepGuestAnswer } from "../ai/guest-answer-cache";
 import { noteOpsSignal } from "../lib/ops-watch";
 import { withTurnReadMemo } from "../lib/turn-read-memo";
 import {
@@ -995,6 +998,12 @@ function guestDraftSink(res: any): (text: string) => void {
 }
 
 function sendGuestPreview(res: any, value: unknown) {
+  const reply = value as { requiresAuth?: boolean; blocks?: { type?: string; payload?: { surface?: string; listings?: unknown[] } }[] };
+  const block = reply.blocks?.[0];
+  logger.info({
+    event: "dinar_ai_turn", audience: "GUEST", status: "completed", replyKind: block?.payload?.surface ?? block?.type ?? "TEXT", resultCount: block?.payload?.listings?.length ?? 0,
+    ...(reply.requiresAuth ? { requiresAuth: true } : {}), ...(res.locals?.guestAnswerReused ? { answerReused: true } : {}), ...callLedgerFields(),
+  }, "JassimAI visitor turn completed");
   return res.json(GuestAiPreviewResponse.parse(value));
 }
 
@@ -1263,6 +1272,7 @@ router.post(
 
 router.post("/ai/preview", async (req, res) => {
   if (!enabled()) throw fail(404, "هذه الميزة غير متاحة");
+  startCallLedger();
   let rateDecision: Awaited<ReturnType<typeof consumeRateLimit>>;
   try {
     rateDecision = await consumeRateLimit(
@@ -1584,6 +1594,13 @@ router.post("/ai/preview", async (req, res) => {
   };
 
   guestModelTurn: if (generalTurn) {
+    // The same general question from another visitor: the answer is written already (guest-answer-cache.ts).
+    const answerKey = guestAnswerKey({ message, marketId: market.id, firstMessage: !history.length && !earlierUserTopics.length && !resourceIds?.length && !previous && !previousState && !sellDraft, effort: reasoningEffort });
+    const written = cachedGuestAnswer(answerKey);
+    if (written) {
+      res.locals.guestAnswerReused = true;
+      return sendGuestPreview(res, { body: written, blocks: [] });
+    }
     // G1: guests have their own small allowance keyed by an HMAC of the client address; it is
     // never merged into an account after sign-in (the account starts its own FREE allowance).
     const guestOwner = { kind: "GUEST" as const, guestKey: guestKeyFor(req, res), market };
@@ -1720,9 +1737,12 @@ router.post("/ai/preview", async (req, res) => {
         blocks: [],
       });
     } else {
+      const withheld = (turn.goal === "BUY" || turn.goal === "SELL" || turn.goal === "NEGOTIATE") ? claimsCompletedAction(turn.conversationalReply) : claimsUsersCompletedAction(turn.conversationalReply);
+      // Only a complete, general answer is kept for the next visitor; a market task is always answered anew.
+      if (!withheld && !outcome.replyFiltered && outcome.modelCall.calls?.at(-1)?.outcome === "SUCCESS" && (!turn.goal || turn.goal === "GENERAL") && turn.responseKind === "CONVERSATIONAL_RESPONSE") keepGuestAnswer(answerKey, turn.conversationalReply);
       return sendGuestPreview(res, {
         // A guest has no ledger at all: model text that reports a commercial outcome is withheld.
-        body: ((turn.goal === "BUY" || turn.goal === "SELL" || turn.goal === "NEGOTIATE") ? claimsCompletedAction(turn.conversationalReply) : claimsUsersCompletedAction(turn.conversationalReply))
+        body: withheld
           ? MODEL_CLAIM_WITHHELD
           : turn.conversationalReply + (await guestRemainingNote(guestOwner)),
         blocks: [],
@@ -2926,6 +2946,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
   const modelPreference = input.modelPreference ?? "DEFAULT";
   const turnMetadata = { imageObjectPaths, modelPreference, ...(videoObjectPaths.length ? { videoObjectPaths } : {}), ...(locationDigest ? { locationDigest } : {}), ...(input.fromCard ? { fromCard: input.fromCard } : {}) };
   const turnId = randomUUID();
+  startCallLedger();
   // Phase 8: how long the user waited, kept with the message so reports need no extra table.
   const turnStartedAt = Date.now();
   let firstTextAt: number | undefined;
@@ -3424,6 +3445,10 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
           actionReceipts: await receiptViews({ actorId: req.actor!.id, conversationId: conversation.id }, actionReceipts.map((item) => item.actionId)),
         },
       });
+      req.log.info(
+        { event: "dinar_ai_turn", audience: "USER", conversationId: conversation.id, turnId, toolName, replyKind: toolResult.surface, status: "completed", ...callLedgerFields() },
+        "JassimAI turn completed",
+      );
       res.end();
       return;
     }
@@ -3730,9 +3755,12 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         event: "dinar_ai_turn",
         conversationId: conversation.id,
         turnId,
+        audience: "USER",
         toolName,
+        replyKind: toolResult.kind,
         resultCount: resourceIds.length,
         status: "completed",
+        ...callLedgerFields(),
       },
       "JassimAI turn completed",
     );
@@ -3770,8 +3798,10 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         conversationId: conversation.id,
         turnId,
         toolName,
+        audience: "USER",
         status: "failed",
         code,
+        ...callLedgerFields(),
         ...safeTurnFailureMetadata(error),
       },
       "JassimAI turn failed",
