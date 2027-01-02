@@ -62,4 +62,6 @@ Thumbs.db
 **/.test-build/
 **/test-results/
 **/playwright-report/
+artifacts/dinar/e2e/results/
+artifacts/dinar/e2e/pictures/
 /generated-artifacts/

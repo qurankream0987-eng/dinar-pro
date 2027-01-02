@@ -15,6 +15,7 @@
  * model never writes a number, a price or a status. Detection is deliberately narrow so ordinary
  * conversation keeps reaching the model.
  */
+import { directOrderRequestTurn } from "./direct-order-turn";
 import { commerceMode } from "../lib/commerce-mode";
 import { acceptedPaymentsLabel, NO_PAYMENT_DECLARED_TEXT, OUTSIDE_JASSIM_TEXT, type AcceptedPayments } from "../lib/accepted-payments";
 import { randomUUID } from "node:crypto";
@@ -28,9 +29,11 @@ import { normalizeSearch } from "./search-context";
 import { resolveReference } from "./action-foundation";
 import type { ToolResult } from "./tool-registry";
 import type { marketFor } from "../lib/markets";
+import { myPlaceEnabled, savedPlace } from "../lib/my-place";
+import type { Point } from "./places";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
-type Turn = { tool: string; version: number; result: ToolResult };
+export type Turn = { tool: string; version: number; result: ToolResult };
 
 const TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const testKey = (id: string) => id.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) || "x";
@@ -80,7 +83,7 @@ export async function sellerContactTurn(input: { conversationId: string; market:
     return notice(code === "OWN_LISTING" ? "هذا عرضك؛ لا تحتاج إلى التواصل مع نفسك." : "هذا العرض لم يعد متاحًا للتواصل. لم أعرض أي رقم.");
   }
   const surface = sellerContactSurface(contact, input.market);
-  const resultSetId = await storeSet(input.conversationId, input.market.id, "SELLER_CONTACT", [contact.listingId]);
+  const resultSetId = await storeSet(input.conversationId, input.market.id, "SELLER_CONTACT", [contact.listingId], asksDriver(contact) ? { askedDriver: true } : {});
   const price = contact.unitPrice ? `${contact.unitPrice} ${contact.currency}` : "غير معلن";
   return {
     tool: "contactSeller",
@@ -94,7 +97,7 @@ export async function sellerContactTurn(input: { conversationId: string; market:
       displaySurface: surface,
       query: { kind: "SELLER_CONTACT", listingId: contact.listingId },
       listings: [],
-      prompt: `رقم ${contact.sellerName} لعرض «${contact.title}»: ${contact.phones.map((phone) => phone.display).join("، ")}. السعر المعلن: ${price}. ${paymentSectionText(contact.acceptedPayments)} ${CONTACT_FIRST_NOTE}`,
+      prompt: `رقم ${contact.sellerName} لعرض «${contact.title}»: ${contact.phones.map((phone) => phone.display).join("، ")}. السعر المعلن: ${price}. ${paymentSectionText(contact.acceptedPayments)} ${CONTACT_FIRST_NOTE}${asksDriver(contact) ? " تريد سائقًا يوصله لك؟" : ""}`,
     },
   };
 }
@@ -105,6 +108,9 @@ export function paymentSectionText(accepted: AcceptedPayments | undefined): stri
   const note = accepted.note ? ` معلومة شاركها البائع: ${accepted.note}.` : "";
   return `الدفع والتواصل مع البائع: يقبل البائع ${acceptedPaymentsLabel(accepted)}.${note} ${OUTSIDE_JASSIM_TEXT}`;
 }
+
+/** «تريد سائقًا؟» is asked for a thing that can be carried, not for a service or a digital item. */
+const asksDriver = (contact: { carried: boolean }) => myPlaceEnabled() && contact.carried;
 
 export function sellerContactSurface(contact: Awaited<ReturnType<typeof revealSellerContact>>, market: Market): ComposedSurface {
   const [primary, ...more] = contact.phones;
@@ -125,7 +131,9 @@ export function sellerContactSurface(contact: Awaited<ReturnType<typeof revealSe
     if (section.type !== "actions") return section;
     const extra: SurfaceAction[] = [
       { kind: "SEND", label: "راسل البائع عبر جاسم", message: "اسأل البائع هل ما زال متوفرًا", emphasis: "SECONDARY", icon: "SEND", testId: `contact-message-${testKey(contact.listingId)}`, actionId: "MESSAGE_SELLER" },
-      { kind: "SEND", label: "ابحث عن مندوب توصيل", message: "ابحث عن مندوب توصيل", emphasis: "QUIET", icon: "TRUCK", testId: `contact-drivers-${testKey(contact.listingId)}`, actionId: "FIND_DRIVER" },
+      ...(asksDriver(contact)
+        ? [{ kind: "SEND" as const, label: "نعم، أريد سائقًا", message: "نعم، أريد سائقًا لهذا العرض", emphasis: "SECONDARY" as const, icon: "TRUCK" as const, testId: `contact-driver-yes-${testKey(contact.listingId)}`, actionId: "FIND_DRIVER" }]
+        : [{ kind: "SEND" as const, label: "ابحث عن مندوب توصيل", message: "ابحث عن مندوب توصيل", emphasis: "QUIET" as const, icon: "TRUCK" as const, testId: `contact-drivers-${testKey(contact.listingId)}`, actionId: "FIND_DRIVER" }]),
     ];
     return { ...section, items: [...section.items, ...extra] };
   });
@@ -159,8 +167,8 @@ export async function contactSellerRequestTurn(input: { conversationId: string; 
 
 // ─── Drivers ────────────────────────────────────────────────────────────────
 
-export async function driverDirectoryTurn(input: { conversationId: string; market: Market; city?: string }): Promise<Turn> {
-  const drivers = await searchAvailableDrivers(input.market, input.city ? { city: input.city } : {});
+export async function driverDirectoryTurn(input: { conversationId: string; market: Market; city?: string; near?: Point; exclude?: string }): Promise<Turn> {
+  const drivers = await searchAvailableDrivers(input.market, { ...(input.city ? { city: input.city } : {}), ...(input.near ? { near: input.near } : {}), ...(input.exclude ? { exclude: input.exclude } : {}) });
   const header = { type: "header" as const, title: "مندوبو توصيل متاحون الآن", icon: "TRUCK" as const, source: "سائقون مسجّلون في جاسم" };
   const limits = { type: "notice" as const, tone: "INFO" as const, text: "تتفق مع المندوب مباشرة على السعر والموعد. جاسم لا يُسند الطلب ولا يتتبع الشحنة ولا يضمن التسليم.", testId: "driver-directory-limits" };
   if (!drivers.length) {
@@ -313,7 +321,9 @@ export async function executeContactFirstTurn(input: { conversationId: string; m
   const answered = await saleAnswerTurn(input);
   if (answered) return answered;
   if (isSaleConfirmationListRequest(input.message)) return saleConfirmationListTurn(input);
-  if (isDriverSearchRequest(input.message)) return driverDirectoryTurn(input);
+  if (isDriverSearchRequest(input.message)) return driverDirectoryTurn({ ...input, near: await savedPlace(input.actorId) });
+  const buying = await directOrderRequestTurn(input);
+  if (buying) return buying;
   // In the dormant CHECKOUT mode an order keeps its own consented-contact path (ORDER surface).
   if (commerceMode() === "CONTACT_FIRST" && isContactSellerRequest(input.message)) return contactSellerRequestTurn(input);
   return null;

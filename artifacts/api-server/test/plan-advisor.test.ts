@@ -109,7 +109,7 @@ await test("PA-2 approved quotas and an active Go: Free→Go with the server pri
 await test("PA-3 Go→Pro only when Pro is active and actually gives more", async () => {
   await setPolicy({ approved: true, goActive: true, proActive: true });
   assert.equal((await recommendPlanForRefusal(refusal("BUSINESS_GO"), market))?.targetTier, "BUSINESS_PRO");
-  assert.equal((await recommendPlanForRefusal(refusal("BUSINESS_GO", "TOKEN_ALLOWANCE_EXHAUSTED"), market))?.limits.at(-1)?.label, "معالجة الذكاء (الرموز)");
+  assert.equal((await recommendPlanForRefusal(refusal("BUSINESS_GO", "TOKEN_ALLOWANCE_EXHAUSTED"), market))?.limits.at(-1)?.label, "استخدام الذكاء");
   await setPolicy({ approved: true, goActive: true, proActive: true, proSameAsGo: true });
   assert.equal(await recommendPlanForRefusal(refusal("BUSINESS_GO"), market), null, "Pro with the same allowance is not a solution");
 });

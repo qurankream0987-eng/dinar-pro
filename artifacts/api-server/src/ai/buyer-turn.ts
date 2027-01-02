@@ -21,10 +21,11 @@ import { composeSearchPage, publishedListingCities, searchMarketplaceListings, s
 /** How many organic results a conversational search shows; the labelled ad unit is extra. */
 const ORGANIC_PAGE = 24;
 import { parseMinorUnits } from "../lib/market-pricing";
-import { boundedItemRelaxation, isDescriptiveOnly, itemTokens, textMatchesToken } from "../lib/arabic-search-terms";
+import { boundedItemRelaxation, isDescriptiveOnly, itemTokens, textMatchesToken, titleTier } from "../lib/arabic-search-terms";
 import { storedSponsoredIds } from "../lib/recommendations";
 import { complementListings, complementNote, directResultIds } from "../lib/complements";
-import { CONTACT_FIRST_MESSAGE, cartDealsEnabled, commerceMode } from "../lib/commerce-mode";
+import { directOrderTurn } from "./direct-order-turn";
+import { cartDealsEnabled, commerceMode, directOrdersEnabled, purchaseNotice } from "../lib/commerce-mode";
 import { CART_DEALS_HINT, openCartDeals, cartDealsTurnText, isCartDealsRequest } from "../lib/cart-deals";
 import { sellerContactTurn } from "./contact-first-turns";
 import { normalizeSearch } from "./search-context";
@@ -163,7 +164,7 @@ const CANCEL = /^(?:لا|كلا|الغاء|الغ|الغي|تراجع|لا شك�
  * «اشتريه», «اطلبها لي», «خذه الحين», «باخذها»: an acquisition verb whose object is a pronoun.
  * It names the listing already in view and nothing else; it is never a search query.
  */
-const PRONOUN_PURCHASE = /^(?:(?:طيب|طب|خلاص|خلص|تمام|اوكي|يلا)\s+)?(?:اشتريه|اشتريها|اشتريهم|بشتريه|بشتريها|نشتريه|نشتريها|اطلبه|اطلبها|اطلبهم|اطلبلي اياه|اطلبلي اياها|خذه|خذها|اخذه|اخذها|باخذه|باخذها|ناخذه|ناخذها)(?:\s+(?:لي|الان|الحين|هلا|هلق|هسا|هسه|اليوم))*$/u;
+export const PRONOUN_PURCHASE = /^(?:(?:طيب|طب|خلاص|خلص|تمام|اوكي|يلا)\s+)?(?:(?:انا\s+)?(?:بدي|ابي|ابغي|اريد|حاب|حابب|ودي|عاوز|عايز|بحب|ممكن)\s+(?:ان\s+)?)?(?:اشتريه|اشتريها|اشتريهم|بشتريه|بشتريها|نشتريه|نشتريها|اطلبه|اطلبها|اطلبهم|اطلبلي اياه|اطلبلي اياها|خذه|خذها|اخذه|اخذها|اياه|اياها|احجزه|احجزها|باخذه|باخذها|ناخذه|ناخذها)(?:\s+(?:لي|الان|الحين|هلا|هلق|هسا|هسه|اليوم))*$/u;
 /**
  * «كم سعر 3 قطع منه؟», «كم بكلف 3 وجبات؟», «ترجمة 7 صفحات كم؟», «10 حصص بكم؟»: the total for a
  * stated quantity of the listing in view. Computed by the server from the persisted price in
@@ -191,7 +192,7 @@ const ORDINAL_TOKENS: Record<string, number> = {
 
 /** Every position named in "قارن الأول والثالث" / "قارن الأول بالثاني" / "قارن 1 و 3", in order. */
 /** «أول اثنين», «اول ثلاثة», «الأولين»: the first N results on screen. */
-const FIRST_N = /(?:^|\s)(?:ال)?(?:اول|اولى|اولي)\s+(اثنين|ثنين|اثنان|ثنتين|2|ثلاث|ثلاثه|ثلاثة|3|اربع|اربعه|اربعة|4)(?=\s|$)|(?:^|\s)(?:ال)?اولين(?=\s|$)/u;
+const FIRST_N = /(?:^|\s)(?:ال)?(?:اول|اولى|اولي)\s+(عرضين|منتجين|خيارين|نتيجتين|واحدين|اثنين|ثنين|اثنان|ثنتين|2|ثلاث|ثلاثه|ثلاثة|3|اربع|اربعه|اربعة|4)(?=\s|$)|(?:^|\s)(?:ال)?اولين(?=\s|$)/u;
 const FIRST_N_COUNT: Record<string, number> = { اثنين: 2, ثنين: 2, اثنان: 2, ثنتين: 2, "2": 2, ثلاث: 3, ثلاثه: 3, ثلاثة: 3, "3": 3, اربع: 4, اربعه: 4, اربعة: 4, "4": 4 };
 function positionsIn(text: string): number[] {
   const first = text.match(FIRST_N);
@@ -319,7 +320,10 @@ export function rankListings(listings: ListingRecord[], state: BuyerState): { or
     reasons[listing.id] = why.slice(0, 4);
     return { listing, score, price };
   });
+  const asked = itemTokens(normalizeSearch(state.search).split(/\s+/u).filter(Boolean));
   scored.sort((a, b) => {
+    const tier = titleTier(normalizeSearch(a.listing.title), asked) - titleTier(normalizeSearch(b.listing.title), asked);
+    if (tier) return tier;
     if (state.ranking === "CHEAPEST") {
       if (a.price !== b.price) return a.price === null ? 1 : b.price === null ? -1 : a.price - b.price;
     } else if (b.score !== a.score) return b.score - a.score;
@@ -379,14 +383,14 @@ export async function runBuyerSearch(market: Market, state: BuyerState): Promise
     const relaxed = await boundedItemRelaxation(state.search, normalizeSearch, async (query) => matchesPreferences(await search(query)));
     if (relaxed) { matching = relaxed.listings; broadenedFrom = relaxed.dropped; }
   }
-  let widenedCategory:string|undefined;
+  let namedProductMissing=false;
   if (!matching.length && state.categoryId) {
     const category=(await listMarketplaceCategories()).find(row=>row.id===state.categoryId);
     const words=itemTokens(normalizeSearch(state.search).split(/\s+/u));
     const aliases=(category?.aliases??[]).map(normalizeSearch);
     if(words.length===1 && aliases.includes(words[0]!)) {
-      matching=matchesPreferences(await search(""));
-      if(matching.length){broadenedFrom=words;widenedCategory=category!.label;}
+      // The product itself is not on sale («هاتف»): other things of its category are no answer to it.
+      namedProductMissing=true;
     }
   }
   if (!matching.length && state.relaxed?.length) {
@@ -403,7 +407,7 @@ export async function runBuyerSearch(market: Market, state: BuyerState): Promise
   }
   // Phase 2: still nothing by words — the nearest listings by meaning, under the same conditions.
   let nearMeaning = false;
-  if (!matching.length && state.search) {
+  if (!matching.length && state.search && !namedProductMissing) {
     const ids = await nearestByMeaning(market.id, state.search);
     if (ids.length)
       matching = matchesPreferences(await searchMarketplaceListings(market, { search: "", allowedIds: ids, conversational: true, filters, sponsoredPlacement: false, limit: ORGANIC_PAGE,
@@ -445,9 +449,11 @@ export async function runBuyerSearch(market: Market, state: BuyerState): Promise
     state.targetPrice && !state.maxPrice ? `حول ${state.targetPrice} ${market.currencyCode}` : "",
   ].filter(Boolean);
   const message = [
-    widenedCategory ? `لم أجد اسم «${state.search}» في النص؛ هذه عروض فئة «${widenedCategory}» التي تطابق الشروط، وقد تتضمن أنواعًا أخرى. ` : broadenedFrom?.length ? `خففت كلمات الوصف «${broadenedFrom.join("، ")}» فقط؛ بقيت شروط السعر والحالة واللون والمقاس كما طلبتها.` : "",
+    broadenedFrom?.length ? `خففت كلمات الوصف «${broadenedFrom.join("، ")}» فقط؛ بقيت شروط السعر والحالة واللون والمقاس كما طلبتها.` : "",
     nearMeaning ? "لم أجد عروضًا تطابق كلماتك، وهذه أقرب النتائج في المعنى ضمن شروطك؛ قد لا تكون ما تريده تمامًا." : directCount
       ? `وجدت ${countAr(directCount, { one: "عرضًا واحدًا", two: "عرضين", few: "عروض", many: "عرضًا" })} داخل جاسم${notes.length ? ` (${notes.join("، ")})` : ""}.`
+      : namedProductMissing && !notes.length
+        ? `لا يوجد «${state.search}» معروض داخل جاسم الآن.`
       : `لم أجد عروضًا مطابقة داخل جاسم${notes.length ? ` (${notes.join("، ")})` : ""}. جرّب إزالة أحد الشروط.`,
     RANKING_TEXT[state.ranking],
     state.ranking !== "DEFAULT" ? "العروض الممولة لا تحصل على أي أفضلية في هذا الترتيب." : "",
@@ -694,6 +700,8 @@ async function purchaseReview(input: { conversationId: string; market: Market; a
     return notice(/(?:^|\s)(?:هذا|هذه|هذي)(?:\s|$)/u.test(normalizeBuyerText(input.message))
       ? "أي عرض تقصد؟ اختر من النتائج الظاهرة، مثل «أبي الأول» أو «الثاني»."
       : "هذا الرقم غير موجود في النتائج الحالية. اختر عرضًا ظاهرًا في القائمة.");
+  // Direct orders: «أبي هذا» opens the one order card (or the seller's contact when it cannot be ordered).
+  if (directOrdersEnabled()) return directOrderTurn({ conversationId: input.conversationId, market: input.market, actorId: input.actorId, listingId: reference.resourceId });
   // Contact-first release: «أبي هذا» opens the seller's contact, never a cart or checkout review.
   if (commerceMode() === "CONTACT_FIRST" && !cartDealsEnabled())
     return sellerContactTurn({ conversationId: input.conversationId, market: input.market, actorId: input.actorId, listingId: reference.resourceId });
@@ -1482,7 +1490,7 @@ export async function executePurchaseTurn(input: {
       const outcome = await openCartDeals({ actorId: input.actorId, market: input.market, conversationId: input.conversationId });
       return notice(cartDealsTurnText(outcome));
     }
-    if (PAY.test(said)) return notice(cartDealsEnabled() ? `${CONTACT_FIRST_MESSAGE} ${CART_DEALS_HINT}` : CONTACT_FIRST_MESSAGE);
+    if (PAY.test(said)) return notice(cartDealsEnabled() ? `${purchaseNotice()} ${CART_DEALS_HINT}` : purchaseNotice());
     const [newest] = await db.select().from(aiResultSets)
       .where(and(eq(aiResultSets.conversationId, input.conversationId), eq(aiResultSets.marketId, input.market.id)))
       .orderBy(desc(aiResultSets.createdAt)).limit(1);
@@ -1490,7 +1498,7 @@ export async function executePurchaseTurn(input: {
     // The item review keeps its own «نعم»/«إلغاء» (executeBuyerTurn adds to the cart).
     if (open && cartDealsEnabled() && open.action === "ADD_TO_CART")
       return CONFIRM.test(said) || CANCEL.test(said) ? null : notice(CART_DEALS_HINT);
-    return open ? notice(CONTACT_FIRST_MESSAGE) : null;
+    return open ? notice(purchaseNotice()) : null;
   }
   const actorId = input.actorId;
   const context = { conversationId: input.conversationId, market: input.market, actorId };

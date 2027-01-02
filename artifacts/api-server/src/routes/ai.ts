@@ -1,8 +1,14 @@
+import { withPriceViewer } from "../lib/trader-prices";
+import { withoutEndedTrialLinks } from "../lib/trial-accounts";
+import { recordListingView } from "../lib/listing-views";
+import { quickSellEnabled, sellerBrand } from "../ai/quick-sell";
 import { countAr } from "../lib/arabic-count";
+import { warm, warmWordingEnabled } from "../lib/warm-wording";
+import { fittingOfferLine } from "../lib/fitting-offers";
 import { unifiedConnectCards } from "../connect/conversation";
 import type { ListingEditExtractor } from "../ai/listing-edit-extraction";
 import { CountryLegalReadinessError } from "../lib/country-legal-readiness";
-import { withReplyDraftSink } from "../ai/reply-draft-stream";
+import { replyDraftSender, withReplyDraftSink } from "../ai/reply-draft-stream";
 import { cancelTurn, runCancellableTurn, TurnCancelledError } from "../ai/turn-cancel";
 import { refreshMerchantPolicyPayload } from "../ai/merchant-policy-turn";
 import { withSpokenTurn } from "../ai/conversation-guidance";
@@ -53,12 +59,15 @@ import {
 import { ConversationDraft, guestDraftBlockPayload, guestDraftPayload, isGeneralRequest, listingDraft, resumableDraftPayload } from "../ai/listing-draft";
 import { draftFieldEdit } from "../ai/draft-field-edit";
 import { isPublishDraftRequest } from "../ai/draft-actions";
+import { lookingFor } from "../ai/spoken-commands";
+import { tellAboutResult } from "../ai/arabic-normalization";
 import { contextualQuery, normalizeSearch, resultPosition } from "../ai/search-context";
-import { addToCartIntent, authIntentMode, surfaceIntent } from "../ai/intent";
+import { accountNeed, addToCartIntent, authIntentMode, wantsJassimPlan, surfaceIntent } from "../ai/intent";
 import { parseStructuredSearch } from "../ai/search-query";
 import {
   hasExplicitMarketplaceSearchIntent,
   isVagueRequest,
+  ASKS_ADVICE,
 } from "../ai/marketplace-intent";
 import { SearchStateInput } from "../ai/search-state";
 import {
@@ -71,14 +80,19 @@ import {
   refreshDeliveryPayload,
   storableDeliveryPayload,
 } from "../ai/delivery-turn";
-import { guestComparison, refreshPurchaseReview } from "../ai/buyer-turn";
+import { guestComparison, normalizeBuyerText, PRONOUN_PURCHASE, refreshPurchaseReview } from "../ai/buyer-turn";
 import {
   applyPromotionAction,
   promotionStateExpiry,
   refreshPromotionPayload,
 } from "../ai/promotion-turn";
 import { driverStateExpiry, refreshDriverPayload } from "../ai/driver-turn";
-import { pendingActionLapsed } from "../ai/action-foundation";
+import { parseCommandNumbers, pendingActionLapsed } from "../ai/action-foundation";
+import { guestStoreLinkMessage } from "../ai/connect-store-link-turn";
+import { connectJoinIntent, connectJoinTurn } from "../ai/connect-merchant-turn";
+import { connectEnabled } from "../connect/access-gate";
+import { buysShownItem } from "../ai/direct-order-turn";
+import { boundedItemRelaxation, isDescriptiveOnly, isRequestOnly, itemTokens } from "../lib/arabic-search-terms";
 import { executeListingFactQuestion } from "../ai/listing-fact-question";
 import { refreshBusinessPayload, type BusinessPayload } from "../ai/business-turn";
 import { recordSellerEmployeeDraftBindingTx } from "../lib/business-delegations";
@@ -149,6 +163,9 @@ import {
 } from "../lib/auth-rate-limiter";
 import {
   GUEST_MARKET_COOKIE,
+  marketStarted,
+  publicMarkets,
+  guestDefaultIsOwnerSet,
   isMarketAvailable,
   marketFor,
 } from "../lib/markets";
@@ -163,9 +180,13 @@ import {
 } from "../lib/marketplace-categories";
 import { findCardAddReceipt } from "../lib/marketplace-cart";
 import { taskPlanNotice } from "../ai/task-plan";
+import { GUEST_ACCOUNT_NOTE, GUEST_ADVERTISE_NOTE, guestAdvertiseAsk, GUEST_DELIVERY_NOTE, GUEST_JOB_NOTE, GUEST_SELL_NOTE, GUEST_WHOLESALE_NOTE, guestAccountAsk, guestDeliveryAsk, guestJobAsk, guestJourneyAnswer, guestPlansAsk, guestPlansText, guestWholesaleAsk } from "../lib/guest-asks";
 import { executeAiConversationTurn } from "../ai/conversation-runtime";
 import { claimsCompletedAction, claimsUsersCompletedAction, enforceModelAuthority, MODEL_CLAIM_WITHHELD, receiptIdsOf, receiptsForTurn, receiptViews, receiptViewsByIds } from "../ai/action-receipts";
 import { runInTurn } from "../ai/turn-context";
+import { logger } from "../lib/logger";
+import { callLedgerFields, startCallLedger, turnCost } from "../ai/call-ledger";
+import { cachedGuestAnswer, guestAnswerKey, keepGuestAnswer } from "../ai/guest-answer-cache";
 import { noteOpsSignal } from "../lib/ops-watch";
 import { withTurnReadMemo } from "../lib/turn-read-memo";
 import {
@@ -182,6 +203,7 @@ import {
   ToolRejectedError,
 } from "../ai/tool-registry";
 import { validateListingPhotoPathsForOwner } from "../lib/listing-photos";
+import { SEARCH_WEB_TOOL } from "../ai/web-research";
 import { commerceStateExpiry, refreshCommercePayload } from "../ai/commerce-turn";
 import { afterOrganicSearch } from "../lib/demand-rescue";
 import { mintAttributionToken, recordConversationEngagement } from "../lib/promotion-attribution";
@@ -320,6 +342,7 @@ const SurfaceBlock = z.object({
           beforeValue: z.string(),
           afterValue: z.string(),
           status: z.enum(["PENDING", "CONFIRMED", "CANCELLED", "EXPIRED"]),
+          offer: z.object({ durationMs: z.number().int().positive(), note: z.string().max(300).optional() }).strict().optional(),
         })
         .strict()
         .optional(),
@@ -328,6 +351,7 @@ const SurfaceBlock = z.object({
     // «إلغاء المسودة»: the draft this cancelled card closed (draft-actions conversationDrafts).
     cancelledDraftId: z.string().max(80).optional(),
     draftReview: z.record(z.string(), z.unknown()).optional(),
+    quotaOffer: z.object({ offers: z.array(z.record(z.string(), z.unknown())).max(3), upgrades: z.array(z.string().max(20)).max(2) }).strict().optional(),
     // Multi-product sale (listing-draft.ts splitMultiProductSale): server state for «المنتج التالي».
     saleBatch: z
       .object({
@@ -346,6 +370,9 @@ const SurfaceBlock = z.object({
     publicBasket: z.literal(true).optional(),
     // Connect pick (DINAR_CONNECT_PICK): each card offers «اختر هذا», sent as «اختر رقم N».
     connectPick: z.literal(true).optional(),
+    // Store card (DINAR_CONNECT_STORE_CARD): «اشترِ من الموقع» sends «اشترِ من الموقع رقم N»; the answer is the store's own card.
+    connectStoreCard: z.literal(true).optional(),
+    connectStoreView: z.literal(true).optional(),
     // Business AI: one connected-store tool use (read data is untrusted; a write is a confirmation card).
     connectToolResult: z.record(z.string(), z.unknown()).optional(),
     connectWorkflow: z.record(z.string(), z.unknown()).optional(),
@@ -389,6 +416,7 @@ const SurfaceBlock = z.object({
     promotion: z.record(z.string(), z.unknown()).optional(),
     // Jassim Ads: the conversational campaign card (draft, price from the catalog, honesty state).
     adsCampaign: z.record(z.string(), z.unknown()).optional(),
+    adsCard: z.record(z.string(), z.unknown()).optional(),
     driver: z.record(z.string(), z.unknown()).optional(),
     provider: z.record(z.string(), z.unknown()).optional(),
     advice: z.record(z.string(), z.unknown()).optional(),
@@ -470,7 +498,11 @@ function requestData<T extends z.ZodTypeAny>(
   return parsed.data;
 }
 
+const LAST_EVENTS = new Set(["complete", "result", "error"]);
 function send(res: any, value: unknown) {
+  // The page ignores an event it does not know; only the live journeys read this one.
+  const cost = LAST_EVENTS.has((value as { type?: string }).type ?? "") ? turnCost() : undefined;
+  if (cost) res.write(`data: ${JSON.stringify({ type: "cost", ...cost })}\n\n`);
   res.write(`data: ${JSON.stringify(value)}\n\n`);
 }
 
@@ -664,6 +696,28 @@ async function freshBlocksForConversation(
         resourceIds: set?.resourceIds,
         expiresAt: set?.expiresAt,
       });
+    }
+  }
+  // Jassim Ads cards stored in ai_result_sets: refresh viewer preferences from live account rows.
+  const adsBlocks = surfaceBlocks.filter((item) => item.block.payload.adsCard || item.block.payload.adsCampaign);
+  if (adsBlocks.length) {
+    const sets = await db
+      .select()
+      .from(aiResultSets)
+      .where(
+        and(
+          eq(aiResultSets.conversationId, conversationId),
+          eq(aiResultSets.marketId, market.id),
+          inArray(aiResultSets.id, adsBlocks.map((item) => item.block.payload.resultSetId)),
+        ),
+      );
+    const byId = new Map(sets.map((set) => [set.id, set]));
+    for (const item of adsBlocks) {
+      const q = (byId.get(item.block.payload.resultSetId)?.query ?? null) as { kind?: string; ownerId?: string } | null;
+      if (q?.kind === "ADS_PREFERENCES" && q.ownerId === actorId) {
+        const { preferenceCardFor } = await import("../lib/ad-preferences-store");
+        item.block.payload.adsCard = (await preferenceCardFor(actorId, market.id)) as unknown as Record<string, unknown>;
+      }
     }
   }
   // Commercial blocks (balance, reviews, campaigns, Market Pulse) are rebuilt from live state.
@@ -925,7 +979,37 @@ async function attributeEngagement(req: any, conversationId: string, market: Awa
   }
 }
 
+/**
+ * The first words of a visitor's answer turn the reply into an event stream; whatever the route then
+ * answers (the reply, a refusal, an error) is its last event. Before the first word it stays plain JSON.
+ */
+function guestDraftSink(res: any): (text: string) => void {
+  const sendDraft = replyDraftSender((event) => send(res, event));
+  let open = false;
+  return (text) => {
+    if (res.writableEnded || res.destroyed) return;
+    if (!open) {
+      open = true;
+      res.set({ "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" });
+      res.flushHeaders();
+      res.json = (result: unknown) => {
+        send(res, { type: "result", status: res.statusCode, result });
+        return res.end();
+      };
+    }
+    sendDraft(text);
+  };
+}
+
 function sendGuestPreview(res: any, value: unknown) {
+  const reply = value as { requiresAuth?: boolean; blocks?: { type?: string; payload?: { surface?: string; listings?: unknown[] } }[] };
+  const block = reply.blocks?.[0];
+  logger.info({
+    event: "dinar_ai_turn", audience: "GUEST", status: "completed", replyKind: block?.payload?.surface ?? block?.type ?? "TEXT", resultCount: block?.payload?.listings?.length ?? 0,
+    ...(reply.requiresAuth ? { requiresAuth: true } : {}), ...(res.locals?.guestAnswerReused ? { answerReused: true } : {}), ...callLedgerFields(),
+  }, "JassimAI visitor turn completed");
+  const cost = res.headersSent ? undefined : turnCost();
+  if (cost) res.setHeader("X-Jassim-Cost", JSON.stringify(cost));
   return res.json(GuestAiPreviewResponse.parse(value));
 }
 
@@ -938,7 +1022,7 @@ const GUEST_SELL_REQUEST =
 const GUEST_BUY_INTENT =
   /(?:^|\s)(?:ابي|ابغى|اريد|بدي|احتاج)\s*(?:ان\s*)?(?:اشتري|شراء|اطلب)|(?:^|\s)(?:اشتري|شراء|اطلب)(?=\s|$)/u;
 const GUEST_NEGOTIATION_OFFER_INTENT =
-  /^(?:ارسل|ارسله|قدم)\s+(?:العرض|عرض|عرضي|عرضا)(?:\s|$)|(?:^|\s)(?:قله|قلها|قول\s+له|قول\s+لها)\s*(?:اعطيه|أعطيه|اعطيها|أعطيها|اعرض\s+عليه|أعرض\s+عليه)\s*\d+(?:[.,]\d+)?|(?:^|\s)(?:اعطيه|أعطيه|اعطيها|أعطيها)\s*\d+(?:[.,]\d+)?/u;
+  /^(?:اطلب|اطلب\s+لي)\s+(?:تسعير[هة]|(?:اخر|افضل)\s+سعر)(?:\s|$)|^(?:ارسل|ارسله|قدم)\s+(?:العرض|عرض|عرضي|عرضا)(?:\s|$)|(?:^|\s)(?:قله|قلها|قول\s+له|قول\s+لها)\s*(?:اعطيه|أعطيه|اعطيها|أعطيها|اعرض\s+عليه|أعرض\s+عليه)\s*\d+(?:[.,]\d+)?|(?:^|\s)(?:اعطيه|أعطيه|اعطيها|أعطيها)\s*\d+(?:[.,]\d+)?/u;
 const GUEST_PRIVATE_SURFACES = new Set([
   "ORDERS",
   "ORDER",
@@ -979,6 +1063,12 @@ function guestKeyFor(req: Request, res: Response): string {
 
 /** Guest policy v2: one address may start a bounded number of guest model replies per UTC day. */
 const guestClientIp = (req: Request) => normalizeClientIp(req.ip || req.socket.remoteAddress || "");
+
+/** DINAR_SEARCH_BASIC_MODE (off by default): see searchInsteadOfRefusing in the guest preview. */
+export const searchBasicModeEnabled = (env: NodeJS.ProcessEnv = process.env) => env.DINAR_SEARCH_BASIC_MODE?.trim().toLowerCase() === "true";
+/** Request verbs a sentence may open with; they never name the item («جيب لي…», «ساعدني أختار…»). */
+const BASIC_MODE_LEAD_WORDS = /^(?:جيب|جيبلي|ساعدني|اختار|اختر|بدي|ابي|ابغى|اريد|لاقي|دور|دورلي|شوف|اعطيني|عطيني|ورني|وريني)$/u;
+export const BASIC_MODE_NOTE = "انتهت ردودي الذكية لك اليوم، فبحثت في السوق بكلماتك. سجّل مجانًا لتحصل على ردود أكثر.\n\n";
 
 export const GUEST_DAY_EXHAUSTED_MESSAGE =
   "انتهت ردودك المجانية لهذا اليوم. البحث في السوق وتصفح العروض والتواصل مع البائعين متاحة بلا حد، وتتجدد الردود غدًا. سجّل مجانًا لتحصل على ردود أكثر.";
@@ -1188,6 +1278,7 @@ router.post(
 
 router.post("/ai/preview", async (req, res) => {
   if (!enabled()) throw fail(404, "هذه الميزة غير متاحة");
+  startCallLedger();
   let rateDecision: Awaited<ReturnType<typeof consumeRateLimit>>;
   try {
     rateDecision = await consumeRateLimit(
@@ -1209,7 +1300,7 @@ router.post("/ai/preview", async (req, res) => {
   }
 
   const {
-    message,
+    message: said,
     marketId,
     reasoningEffort,
     history = [],
@@ -1246,11 +1337,18 @@ router.post("/ai/preview", async (req, res) => {
       .strict(),
     req.body,
   );
+  // «احكيلي أكثر عن الأول» after a search is «تفاصيل الأول»: the result shown, never a name to look for.
+  const message = (resourceIds && tellAboutResult(said)) || lookingFor(said) || said;
   const market = await marketFor(req);
   if (market.id !== marketId)
     throw fail(409, "تغيّر السوق؛ لم أستخدم سياق المحادثة السابق.");
-  const marketAvailable = isMarketAvailable(market);
-  const surface = surfaceIntent(message);
+  // A visitor in a market Jassim has not started in picks a started one, as in a closed market.
+  const marketAvailable = isMarketAvailable(market) && (await marketStarted(market.id));
+  // A visitor who asks to subscribe signs up first; the plans belong to an account.
+  const wantsPlan = wantsJassimPlan(message);
+  // «رصيد إعلاناتي انتهى»: what is left belongs to an account, so a visitor signs in.
+  const needsAccount = !wantsPlan && Boolean(accountNeed(message));
+  const surface = wantsPlan || needsAccount ? "AUTH" : surfaceIntent(message);
   const explicitGuestSell =
     surface === "SELL" ||
     GUEST_SELL_REQUEST.test(normalizeSearch(message));
@@ -1274,10 +1372,66 @@ router.post("/ai/preview", async (req, res) => {
     surface === "CHECKOUT" ||
     hasExplicitMarketplaceSearchIntent(message) ||
     GUEST_BUY_INTENT.test(normalizeSearch(message)));
-  if (!req.actor && !req.cookies?.[GUEST_MARKET_COOKIE] && marketBoundIntent)
+  // One open market leaves nothing to choose, and an owner-set default that is open answers at once
+  // (its name is on the results); otherwise the visitor picks one.
+  const marketUnchosen = !req.actor && !req.cookies?.[GUEST_MARKET_COOKIE];
+  const answersInDefault = marketAvailable && guestDefaultIsOwnerSet();
+  if (marketUnchosen && marketBoundIntent && !answersInDefault && (!marketAvailable || (await publicMarkets()).filter((row) => isMarketAvailable(row) && row.started !== false).length > 1))
     return sendGuestPreview(res, marketSelectionPreview(market, true));
   if (!marketAvailable && marketBoundIntent)
     return sendGuestPreview(res, marketSelectionPreview(market));
+  // «اشتري العرض 3», «قدّم عرض سعر على الإعلان رقم 3»: one of the listings shown. Its id travels with
+  // the sign-in card, so the same request continues on the same listing after signing in.
+  const chosenOrdinal = parseCommandNumbers(message).ordinal;
+  const chosenId = resourceIds?.length ? (chosenOrdinal !== undefined ? resourceIds[chosenOrdinal - 1] : resourceIds.length === 1 ? resourceIds[0] : undefined) : undefined;
+  // «بدي أشتريها»: the thing on screen, whatever the wording; «ها» is never a word to search for.
+  const buysThatOne = PRONOUN_PURCHASE.test(normalizeBuyerText(message));
+  const buysShown = !req.actor && marketAvailable && (buysThatOne || buysShownItem(message));
+  const [chosen] = chosenId && (buysShown || GUEST_NEGOTIATION_OFFER_INTENT.test(normalizeSearch(message)))
+    ? await searchMarketplaceListings(market, { allowedIds: [chosenId], limit: 1 })
+    : [];
+  const chosenContext = chosen ? { resourceIds: [chosen.id] } : {};
+  if (buysShown && (resourceIds?.length || chosenOrdinal !== undefined || buysThatOne))
+    return sendGuestPreview(res, chosen
+      ? {
+          body: `لطلب «${chosen.title}» أنشئ حسابك المجاني أو سجّل دخولك من البطاقة. بعدها أفتح لك بطاقة الطلب نفسه لتراجعه وتؤكده؛ لم يُرسل شيء بعد.`,
+          requiresAuth: true,
+          blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH", authMode: "REGISTER", ...chosenContext } }],
+        }
+      : {
+          body: resourceIds?.length ? `أي عرض تريد؟ اكتب رقمه من 1 إلى ${resourceIds.length}، مثل «اشتري العرض 1».` : "لا أرى نتائج أمامك لأختار منها. ابحث عن المنتج أولًا، ثم اضغط زر الطلب على بطاقته.",
+          blocks: [],
+        });
+  // «اربط متجري https://…» from a visitor: the sign-up card with its button, and the link continues after it.
+  const storeLink = req.actor ? undefined : guestStoreLinkMessage(message, history.filter((entry) => entry.actor === "USER").map((entry) => entry.body));
+  if (storeLink)
+    return sendGuestPreview(res, {
+      body: storeLink,
+      requiresAuth: true,
+      blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH", authMode: "REGISTER" } }],
+    });
+  // «اربط متجري», «أريد جاسم كونكت»: the owner's store, never a product to search for.
+  if (!req.actor && connectEnabled() && connectJoinIntent(message)) {
+    const joined = (await connectJoinTurn({ market, message })).result as { prompt?: unknown };
+    return sendGuestPreview(res, {
+      body: String(joined.prompt ?? ""),
+      requiresAuth: true,
+      blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH", authMode: "REGISTER" } }],
+    });
+  }
+  // A delivery, a job or the plans from a visitor: read in code before the product search (lib/guest-asks.ts).
+  if (!req.actor) {
+    const said = normalizeSearch(message);
+    const registerCard = [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH", authMode: "REGISTER" } }];
+    const journey = guestJourneyAnswer(message);
+    if (journey) return sendGuestPreview(res, { ...journey, blocks: journey.requiresAuth ? registerCard : [] });
+    if (guestWholesaleAsk(message)) return sendGuestPreview(res, { body: GUEST_WHOLESALE_NOTE, requiresAuth: true, blocks: registerCard });
+    if (guestPlansAsk(said)) return sendGuestPreview(res, { body: await guestPlansText(market), requiresAuth: true, blocks: registerCard });
+    if (guestAdvertiseAsk(said)) return sendGuestPreview(res, { body: GUEST_ADVERTISE_NOTE, requiresAuth: true, blocks: registerCard });
+    if (guestDeliveryAsk(said)) return sendGuestPreview(res, { body: GUEST_DELIVERY_NOTE, requiresAuth: true, blocks: registerCard });
+    if (guestJobAsk(said)) return sendGuestPreview(res, { body: GUEST_JOB_NOTE, requiresAuth: true, blocks: registerCard });
+    if (guestAccountAsk(message)) return sendGuestPreview(res, { body: GUEST_ACCOUNT_NOTE, requiresAuth: true, blocks: registerCard });
+  }
   if (!req.actor && GUEST_NEGOTIATION_OFFER_INTENT.test(normalizeSearch(message)))
     return sendGuestPreview(res, {
       body: "عرض السعر يصل إلى البائع باسمك، لذلك يحتاج حسابًا. أنشئ حسابك المجاني أو سجّل دخولك؛ لن يُرسل أي عرض قبل مراجعتك للمبلغ.",
@@ -1290,6 +1444,8 @@ router.post("/ai/preview", async (req, res) => {
             resultSetId: randomUUID(),
             listings: [],
             surface: "AUTH",
+            authMode: "REGISTER",
+            ...chosenContext,
           },
         },
       ],
@@ -1302,12 +1458,24 @@ router.post("/ai/preview", async (req, res) => {
   const refinesSearch =
     resultPosition(message) !== undefined ||
     parseStructuredSearch(message, previousState ?? { search: previous ?? "", filters: [] }) !== undefined;
+  // «حذاء رياضي», «هاتف»: a visitor who types only a product gets the listings themselves, with no model call.
+  // «رخيصة» orders the results; it is not a word to look for.
+  const bareWords = itemTokens(normalizeSearch(message).replace(/[؟?!.،,]/gu, " ").split(/\s+/u).filter((word) => word && !/^رخيص[هة]?$/u.test(word)));
+  const bareProduct =
+    !guestSurface && !sellerAdviceQuestion && marketAvailable && !/[؟?]/u.test(message) &&
+    bareWords.length > 0 && bareWords.length <= 4 &&
+    !isRequestOnly(bareWords) && !isVagueRequest(message) &&
+    !GUEST_SELLER_INTENT.test(normalizeSearch(message)) &&
+    ((await listMarketplaceCategories()).some((category) => bareWords.length === 1 && category.aliases.some((alias) => normalizeSearch(alias) === bareWords[0])) ||
+      (!isDescriptiveOnly(bareWords) && (await searchMarketplaceListings(market, { search: bareWords.join(" "), conversational: true, sponsoredPlacement: false, limit: 1 })).length > 0));
   const generalTurn =
     sellerAdviceQuestion ||
-    (!guestSurface &&
+    (!guestSurface && !bareProduct &&
       !hasExplicitMarketplaceSearchIntent(message) &&
       (!hasSearchContext ||
         GUEST_SELLER_INTENT.test(normalizeSearch(message)) ||
+        // «شو بتنصحني لابتوب للدراسة»: advice, not words to look for; «شو أفضل واحد فيهم» is about the results.
+        (ASKS_ADVICE.test(message) && !/(?:فيهم|منهم|بينهم|هدول|هذول|هؤلاء)/u.test(message)) ||
         (isGeneralRequest(message) && !refinesSearch)));
   let modelSearchQuery: string | undefined;
 
@@ -1329,10 +1497,14 @@ router.post("/ai/preview", async (req, res) => {
     const sideQuestion = guestDraftOpen && guestSurface !== "SELL" && OPEN_GUEST_SELLER_QUESTION.test(message) && !draftFieldEdit(message);
     if (!sideQuestion) {
       const drafted = await listingDraft("", message, guestSurface === "SELL" ? "SELL" : undefined, [], undefined, undefined, { previous: guestDraft });
+      // Selling needs an account (owner decision 2027-01-01): a new sale keeps the guest's facts in the
+      // draft, but the answer is the sign-up button, not the next question (the price type had no buttons).
+      const signUpFirst = !guestDraftOpen;
       if (drafted?.kind === "SURFACE" && drafted.draft)
         return sendGuestPreview(res, {
-          body: String(drafted.prompt ?? ""),
-          blocks: [{
+          body: signUpFirst ? GUEST_SELL_NOTE : String(drafted.prompt ?? ""),
+          ...(signUpFirst ? { requiresAuth: true } : {}),
+          blocks: [...(signUpFirst ? [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH", authMode: "REGISTER" } }] : []), {
             type: "SURFACE",
             version: 1,
             payload: {
@@ -1364,7 +1536,7 @@ router.post("/ai/preview", async (req, res) => {
         return sendGuestPreview(res, {
           body: prompt,
           requiresAuth: true,
-          blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH" } }],
+          blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH", authMode: "REGISTER" } }],
         });
       return sendGuestPreview(res, {
         body: prompt,
@@ -1377,10 +1549,14 @@ router.post("/ai/preview", async (req, res) => {
 
   if (guestSurface && !sellerAdviceQuestion) {
     const privateSurface = GUEST_PRIVATE_SURFACES.has(guestSurface);
-    const authMode = guestSurface === "AUTH" ? (authIntentMode(message) ?? "LOGIN") : undefined;
+    const authMode = guestSurface === "AUTH" ? (wantsPlan ? "REGISTER" : authIntentMode(message) ?? "LOGIN") : undefined;
     return sendGuestPreview(res, {
       body:
-        authMode === "REGISTER"
+        wantsPlan
+          ? "للاشتراك في Go أو Pro أنشئ حسابك أولًا من البطاقة أدناه، أو سجّل دخولك إن كان لديك حساب. بعدها قل «أريد أن أشترك» لأعرض لك الباقات."
+          : needsAccount
+          ? "حصتك واشتراكك محفوظان في حسابك. سجّل دخولك من البطاقة أدناه، ثم أعد سؤالك لأعرض المتبقي وما يمكنك شراؤه."
+          : authMode === "REGISTER"
           ? "أنشئ حسابك من البطاقة أدناه، وستبقى محادثتك كما هي."
           : authMode === "LOGIN"
           ? "سجّل دخولك من البطاقة أدناه، وستتابع من حيث توقفت."
@@ -1408,7 +1584,32 @@ router.post("/ai/preview", async (req, res) => {
     });
   }
 
-  if (generalTurn) {
+  // Phase 1 basic mode (DINAR_SEARCH_BASIC_MODE, off by default): a visitor whose free replies are spent, or who
+  // finds no model with room, still gets the market searched with their own words instead of only a refusal,
+  // when those words name something that is on sale. No model is asked and nothing is counted.
+  let basicModeNote = "";
+  let basicModeQuery: string | undefined;
+  const searchInsteadOfRefusing = async (): Promise<boolean> => {
+    if (!searchBasicModeEnabled() || !marketAvailable || sellerAdviceQuestion || GUEST_SELLER_INTENT.test(normalizeSearch(message))) return false;
+    if (!bareWords.length || isRequestOnly(bareWords) || isDescriptiveOnly(bareWords)) return false;
+    // The whole wording first, else the item it opens with («لابتوب» in «بدي لابتوب للبرمجة بسعر مناسب»).
+    const probe = async (search: string) => (await searchMarketplaceListings(market, { search, conversational: true, sponsoredPlacement: false, limit: 1 }).catch(() => [])).length > 0;
+    const head = bareWords.find((word) => !BASIC_MODE_LEAD_WORDS.test(word) && [...word].length >= 3);
+    const query = (await probe(bareWords.join(" "))) ? bareWords.join(" ") : head && !isDescriptiveOnly([head]) && (await probe(head)) ? head : undefined;
+    if (!query) return false;
+    basicModeQuery = query;
+    basicModeNote = BASIC_MODE_NOTE;
+    return true;
+  };
+
+  guestModelTurn: if (generalTurn) {
+    // The same general question from another visitor: the answer is written already (guest-answer-cache.ts).
+    const answerKey = guestAnswerKey({ message, marketId: market.id, firstMessage: !history.length && !earlierUserTopics.length && !resourceIds?.length && !previous && !previousState && !sellDraft, effort: reasoningEffort });
+    const written = cachedGuestAnswer(answerKey);
+    if (written) {
+      res.locals.guestAnswerReused = true;
+      return sendGuestPreview(res, { body: written, blocks: [] });
+    }
     // G1: guests have their own small allowance keyed by an HMAC of the client address; it is
     // never merged into an account after sign-in (the account starts its own FREE allowance).
     const guestOwner = { kind: "GUEST" as const, guestKey: guestKeyFor(req, res), market };
@@ -1422,8 +1623,10 @@ router.post("/ai/preview", async (req, res) => {
         body: "في وضع الضيف تتوفر النماذج المجانية فقط. لم أرسل طلبًا إلى نموذج مدفوع ولم يُخصم شيء.",
         blocks: [],
       });
-    if (prepared.kind === "NO_CAPACITY")
+    if (prepared.kind === "NO_CAPACITY") {
+      if (await searchInsteadOfRefusing()) break guestModelTurn;
       return sendGuestPreview(res, { body: NO_CAPACITY_MESSAGE, blocks: [] });
+    }
     if (prepared.kind === "FREE_MODEL_REFUSED")
       return sendGuestPreview(res, {
         body: "لم يُعتمد نموذج مجاني ثابت من OpenRouter لهذا الطلب؛ لم أرسل أي طلب إلى مزود آخر.",
@@ -1440,6 +1643,8 @@ router.post("/ai/preview", async (req, res) => {
         : {}),
     });
     if (!reserved.ok) {
+      if ((reserved.reason === "USER_ALLOWANCE_EXHAUSTED" || reserved.reason === "TOKEN_ALLOWANCE_EXHAUSTED") && (await searchInsteadOfRefusing()))
+        break guestModelTurn;
       // Plan advisor: Guest→Free as one card at most once a day; the refusal text is unchanged.
       const planRecommendation = await planCardForRefusal(reserved, guestOwner);
       return sendGuestPreview(res, {
@@ -1451,14 +1656,14 @@ router.post("/ai/preview", async (req, res) => {
     }
     if (await guestAddressDayLimited(guestClientIp(req))) {
       await releaseAiUsage(reserved.reservation.id).catch(() => undefined);
+      if (await searchInsteadOfRefusing()) break guestModelTurn;
       return sendGuestPreview(res, { body: GUEST_DAY_EXHAUSTED_MESSAGE, blocks: [] });
     }
     let outcome: Awaited<ReturnType<typeof executeGuestModelTurn>>;
     try {
-      outcome = await executeGuestModelTurn(
-        { market, message, history, earlierUserTopics, reasoningEffort },
-        prepared,
-      );
+      const answer = () => executeGuestModelTurn({ market, message, history, earlierUserTopics, reasoningEffort }, prepared);
+      // The model's writing is nearly all of the wait: a visitor whose app asks for it reads it as it comes.
+      outcome = await (String(req.headers.accept ?? "").includes("text/event-stream") ? withReplyDraftSink(guestDraftSink(res), answer) : answer());
     } catch (error) {
       await settleAiUsage(reserved.reservation.id, { outcome: "PROVIDER_FAILED", providerCalls: 1 }).catch(() => undefined);
       throw error;
@@ -1484,7 +1689,10 @@ router.post("/ai/preview", async (req, res) => {
     const turn = outcome.turn;
     const isSearchSuggestion =
       turn.suggestedAction === "SEARCH_LISTINGS" ||
-      turn.responseKind === "SEARCH_INTENT";
+      turn.responseKind === "SEARCH_INTENT" ||
+      // A short product phrase answered with a bare «تفضل»: the market is searched instead.
+      (turn.goal === "BUY" && bareWords.length <= 4 && bareWords.length > 0 && Boolean(turn.entities?.item?.trim()) &&
+        itemTokens(normalizeSearch(turn.entities!.item!).split(/\s+/u).filter(Boolean)).join(" ") === bareWords.join(" "));
     if (isSearchSuggestion) {
       if (!marketAvailable)
         return sendGuestPreview(res, marketSelectionPreview(market));
@@ -1538,9 +1746,12 @@ router.post("/ai/preview", async (req, res) => {
         blocks: [],
       });
     } else {
+      const withheld = (turn.goal === "BUY" || turn.goal === "SELL" || turn.goal === "NEGOTIATE") ? claimsCompletedAction(turn.conversationalReply) : claimsUsersCompletedAction(turn.conversationalReply);
+      // Only a complete, general answer is kept for the next visitor; a market task is always answered anew.
+      if (!withheld && !outcome.replyFiltered && outcome.modelCall.calls?.at(-1)?.outcome === "SUCCESS" && (!turn.goal || turn.goal === "GENERAL") && turn.responseKind === "CONVERSATIONAL_RESPONSE") keepGuestAnswer(answerKey, turn.conversationalReply);
       return sendGuestPreview(res, {
         // A guest has no ledger at all: model text that reports a commercial outcome is withheld.
-        body: ((turn.goal === "BUY" || turn.goal === "SELL" || turn.goal === "NEGOTIATE") ? claimsCompletedAction(turn.conversationalReply) : claimsUsersCompletedAction(turn.conversationalReply))
+        body: withheld
           ? MODEL_CLAIM_WITHHELD
           : turn.conversationalReply + (await guestRemainingNote(guestOwner)),
         blocks: [],
@@ -1559,8 +1770,10 @@ router.post("/ai/preview", async (req, res) => {
     search: previous ?? "",
     filters: [],
   };
+  // «رخيصة» asks for the cheapest first; it is never a word a listing must contain.
+  const searchMessage = message.replace(/(?:بسعر\s+)?رخيص(?:ة|ه)?(?=\s|$|[؟?!.،,])/u, "الأرخص");
   const structured = parseStructuredSearch(
-    message,
+    searchMessage,
     previousStructured,
     categories,
     { knownCities },
@@ -1583,6 +1796,11 @@ router.post("/ai/preview", async (req, res) => {
   }
   const reference =
     position === undefined ? undefined : resourceIds?.[position];
+  if (position !== undefined && resourceIds && !reference)
+    return sendGuestPreview(res, {
+      body: resourceIds.length ? `لا يوجد عرض رقم ${position + 1} في النتائج الظاهرة؛ اختر من 1 إلى ${resourceIds.length}.` : "لا توجد نتائج ظاهرة الآن لأفتح لك واحدة منها. اكتب ما تبحث عنه وأعرضه لك.",
+      blocks: [],
+    });
   const keepPrevious = Boolean(
     previousState && (query === previous || reference !== undefined),
   );
@@ -1620,14 +1838,33 @@ router.post("/ai/preview", async (req, res) => {
       categories.find((category) => category.id === activeSearchState.categoryId),
       activeSearchState.search,
     );
-    if (aliasWords.length) listings = await runPreview(remaining);
+    // «هاتف» with no phone on sale: the rest of the category is not an answer to it.
+    if (aliasWords.length && !isRequestOnly(normalizeSearch(remaining).split(/\s+/u).filter(Boolean))) listings = await runPreview(remaining);
   }
+  let dropped: string[] | undefined;
+  if (!listings.length && !reference) {
+    const relaxed = await boundedItemRelaxation(activeSearchState.search, normalizeSearch, runPreview);
+    if (relaxed) { listings = relaxed.listings; dropped = relaxed.dropped; }
+  }
+  // Basic mode: the words that found listings when the visitor's replies were spent, and which words they left out.
+  if (!listings.length && !reference && basicModeQuery) {
+    listings = await runPreview(basicModeQuery);
+    const kept = new Set(basicModeQuery.split(/\s+/u));
+    const left = bareWords.filter((word) => !kept.has(word) && !BASIC_MODE_LEAD_WORDS.test(word));
+    if (listings.length && left.length) dropped = left;
+  }
+  // A market with nothing published yet: say so, and point to the market picker (guest test 2027-01-01).
+  const emptyMarketNote = !listings.length && !reference && !(await searchMarketplaceListings(market, { limit: 1, sponsoredPlacement: false }).catch(() => [{}])).length
+    ? ` لا توجد عروض منشورة في سوق ${market.countryNameAr} بعد؛ غيّر السوق من القائمة الجانبية لترى الأسواق التي فيها عروض.`
+    : "";
   return sendGuestPreview(res, {
     query: reference ? previous : query,
     searchState: activeSearchState,
-    body: listings.length
-      ? `وجدت ${countAr(listings.length, { one: "نتيجة واحدة", two: "نتيجتين", few: "نتائج", many: "نتيجة" })} في سوقك.`
-      : "لم أجد عروضًا مطابقة في السوق الحالي. جرّب اسم المنتج ومواصفاته. سجّل الدخول لحفظ المحادثة ومتابعة البحث بسياقه.",
+    body: basicModeNote + (dropped
+      ? `لم أجد ما يذكر «${dropped.join(" ")}»، وهذه أقرب العروض لبقية طلبك.`
+      : listings.length
+      ? `وجدت ${countAr(listings.filter((listing) => !listing.isSponsored).length || listings.length, { one: "نتيجة واحدة", two: "نتيجتين", few: "نتائج", many: "نتيجة" })} في ${marketUnchosen ? `سوق ${market.countryNameAr}. لدولة أخرى غيّر السوق من القائمة الجانبية` : "سوقك"}.`
+      : `${activeSearchState.search ? `لا يوجد «${activeSearchState.search}» معروض` : "لا توجد عروض مطابقة"} في سوق ${market.countryNameAr} الآن.${emptyMarketNote || " جرّب اسمًا آخر أو وصفًا أقصر."} سجّل الدخول لحفظ المحادثة ومتابعة البحث بسياقه.`),
     blocks: [
       {
         type: "LISTING_RESULTS",
@@ -1913,6 +2150,19 @@ router.post("/ai/conversations/guest-handoff", requireAuth, async (req, res): Pr
     throw fail(400, "رسائل المحادثة غير صالحة");
 
   const safeMessages = sanitizeGuestHandoffMessages(input.messages);
+  // The visitor's search cards: ids only, read again from this market before anything is stored.
+  const replies = new Set(safeMessages.filter((message) => message.actor === "ASSISTANT").map((message) => message.id));
+  const handedCards = (input.cards ?? []).filter((card, index, all) => replies.has(card.messageId) && all.findIndex((other) => other.messageId === card.messageId) === index);
+  const liveIds = new Set(
+    handedCards.length
+      ? (await searchMarketplaceListings(market, { search: "", allowedIds: [...new Set(handedCards.flatMap((card) => card.resourceIds))], viewerId: req.actor!.id, limit: 144 })).map((listing) => listing.id)
+      : [],
+  );
+  const cards = handedCards.flatMap((card) => {
+    const resourceIds = [...new Set(card.resourceIds)].filter((id) => liveIds.has(id));
+    const searchState = SearchStateSchema.safeParse(card.searchState);
+    return resourceIds.length ? [{ messageId: card.messageId, resourceIds, ...(searchState.success ? { searchState: searchState.data } : {}) }] : [];
+  });
   const result = await db.transaction(async (tx) => {
     const [newConversation] = await tx
       .insert(conversations)
@@ -1999,6 +2249,32 @@ router.post("/ai/conversations/guest-handoff", requireAuth, async (req, res): Pr
           throw fail(409, "تعذر نقل الرسائل دون تكرار");
         importedRows = inserted;
 
+        for (const card of cards) {
+          const resultSetId = randomUUID();
+          // Earlier than anything this handoff adds after them: «الأول» means the listing the visitor chose, when there is one.
+          const createdAt = new Date(baseTime - 60_000 + inserted.findIndex((row) => row.id === card.messageId));
+          await tx.insert(aiResultSets).values({
+            id: resultSetId,
+            conversationId: conversation.id,
+            marketId: market.id,
+            messageId: card.messageId,
+            query: card.searchState ?? { search: "", filters: [] },
+            resourceIds: card.resourceIds,
+            expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+            createdAt,
+          });
+          await tx.insert(aiUiBlocks).values({
+            id: randomUUID(),
+            conversationId: conversation.id,
+            messageId: card.messageId,
+            blockType: "LISTING_RESULTS",
+            version: 1,
+            payload: { resultSetId, resourceIds: card.resourceIds, ...(card.searchState ? { searchState: card.searchState } : {}) },
+            ordinal: 0,
+            createdAt,
+          });
+        }
+
         const firstUserMessage = safeMessages.find(
           (message) => message.actor === "USER",
         );
@@ -2069,6 +2345,7 @@ router.post("/ai/conversations/guest-handoff", requireAuth, async (req, res): Pr
     }
 
     if (continuationListing) {
+      const continuationOrdinal = input.continuation ? parseCommandNumbers(input.continuation.body).ordinal : undefined;
       const [existingContext] = await tx
         .select()
         .from(aiResultSets)
@@ -2110,7 +2387,7 @@ router.post("/ai/conversations/guest-handoff", requireAuth, async (req, res): Pr
           conversationId: conversation.id,
           marketId: market.id,
           messageId: contextMessage!.id,
-          query: searchState,
+          query: { ...searchState, ...(continuationOrdinal ? { restoredOrdinal: continuationOrdinal } : {}) },
           resourceIds: [continuationListing.id],
           expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
         });
@@ -2142,6 +2419,14 @@ router.post("/ai/conversations/guest-handoff", requireAuth, async (req, res): Pr
       continuationStatus: handoffContinuationStatus(continuationRow),
     };
   });
+  const blocksByMessage = cards.length
+    ? await freshBlocksForConversation(
+        result.conversation.id,
+        market,
+        await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, result.conversation.id)).orderBy(aiUiBlocks.ordinal),
+        req.actor!.id,
+      )
+    : new Map<string, any[]>();
 
   res
     .status(result.created ? 201 : 200)
@@ -2153,7 +2438,7 @@ router.post("/ai/conversations/guest-handoff", requireAuth, async (req, res): Pr
           actor: row.actor,
           body: row.body,
           createdAt: row.createdAt.toISOString(),
-          blocks: [],
+          blocks: blocksByMessage.get(row.id) ?? [],
         })),
         continuationStatus: result.continuationStatus,
       }),
@@ -2264,11 +2549,12 @@ router.get("/ai/conversations/:id", requireAuth, async (req, res) => {
         return {
           id: row.id,
           actor: row.actor,
-          body: row.body,
+          body: row.actor === "ASSISTANT" ? withoutEndedTrialLinks(row.body, row.createdAt) : row.body,
           createdAt: row.createdAt.toISOString(),
           blocks: blocksByMessage.get(row.id) ?? [],
           ...(row.actor === "USER" && ["pending", "completed", "failed", "uncertain"].includes(String(row.metadata.turnStatus))
             ? { turnStatus: row.metadata.turnStatus } : {}),
+          ...(row.actor === "USER" && typeof row.metadata.fromCard === "string" ? { fromCard: row.metadata.fromCard } : {}),
           ...(row.actor === "ASSISTANT" && typeof row.metadata.replyToMessageId === "string"
             ? { replyToMessageId: row.metadata.replyToMessageId } : {}),
           ...(actionReceipts.length ? { actionReceipts } : {}),
@@ -2667,8 +2953,9 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
     : undefined;
   if (input.location && videoObjectPaths.length) throw fail(400, "لا يمكن إرسال فيديو مع الموقع في الرسالة نفسها");
   const modelPreference = input.modelPreference ?? "DEFAULT";
-  const turnMetadata = { imageObjectPaths, modelPreference, ...(videoObjectPaths.length ? { videoObjectPaths } : {}), ...(locationDigest ? { locationDigest } : {}) };
+  const turnMetadata = { imageObjectPaths, modelPreference, ...(videoObjectPaths.length ? { videoObjectPaths } : {}), ...(locationDigest ? { locationDigest } : {}), ...(input.fromCard ? { fromCard: input.fromCard } : {}) };
   const turnId = randomUUID();
+  startCallLedger();
   // Phase 8: how long the user waited, kept with the message so reports need no extra table.
   const turnStartedAt = Date.now();
   let firstTextAt: number | undefined;
@@ -2813,7 +3100,8 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
     // The card the user has in view, as its opaque reference; only a claim until resolveReference
     // checks it against this conversation, owner, market and the stored result set.
     const surfaceReference = parseCardReferenceToken(input.surfaceRef);
-    const runTurn = (turnMessage: string) => runInTurn(userMessageId, () => withTurnReadMemo(() => withTurnText(turnMessage, () => withSpokenTurn(input.spoken === true, () => executeAiConversationTurn(
+    // A business profile opened earlier in this request or call counts from this turn on.
+    const runTurn = (turnMessage: string) => withPriceViewer(req.actor!.id, () => runInTurn(userMessageId, () => withTurnReadMemo(() => withTurnText(turnMessage, () => withSpokenTurn(input.spoken === true, () => executeAiConversationTurn(
       {
         conversationId: conversation.id,
         currentMessageId: userMessageId,
@@ -2836,7 +3124,16 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         domainSearchProviders: req.app.locals.connectDomainProviders as DomainSearchProvider[] | undefined,
         onToolSelected(name) {
           toolName = name;
-          send(res, { type: "status", stage: ["searchListings", "getResource", "compareListings"].includes(name) ? "searching" : "understanding" });
+          send(res, { type: "status", stage: name === SEARCH_WEB_TOOL.name ? "searchingWeb" : ["searchListings", "getResource", "compareListings"].includes(name) ? "searching" : "understanding" });
+        },
+        // Advice about these offers takes seconds to write: the offers show now, the words come under them.
+        onAdviceResults(result) {
+          const block = ListingBlock.safeParse({
+            type: "LISTING_RESULTS",
+            version: 1,
+            payload: { resultSetId: result.resultSetId ?? randomUUID(), resourceIds: result.listings.map((listing) => listing.id), presentation: "RESULTS", listings: result.listings },
+          });
+          if (block.success) send(res, { type: "cards", block: block.data });
         },
         async onModelToolProgress(state) {
           const resumeCount =
@@ -2859,12 +3156,12 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
           ));
         },
       },
-    )))), surfaceReference ? { surface: surfaceReference } : undefined);
+    )))), surfaceReference ? { surface: surfaceReference } : undefined));
     // G-05: provisional reply text while the model writes; the validated final text replaces it.
-    let draftSeq = 0;
+    const sendDraft = replyDraftSender((event) => send(res, event));
     const draftTurn = (message: string) =>
       runCancellableTurn({ turnId: userMessageId, actorId: req.actor!.id, conversationId: conversation.id }, () =>
-        withReplyDraftSink((text) => (firstTextAt ??= Date.now(), send(res, { type: "draft", seq: ++draftSeq, text })), () => runTurn(message)));
+        withReplyDraftSink((text) => (firstTextAt ??= Date.now(), sendDraft(text)), () => runTurn(message)));
     let execution = await draftTurn(runtimeMessage);
     // Photo search: when the distinctive words find nothing, one broader read-only search.
     const broader = visualAnalysis ? visualFallbackTerms(visualAnalysis) : undefined;
@@ -2877,6 +3174,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
     const completedTurnMetadata = {
       turnStatus: "completed",
       ...(execution.taskPlan ? { taskPlan: execution.taskPlan } : {}),
+      ...(input.fromCard ? { fromCard: input.fromCard } : {}),
     };
     // Connect trial over without Go/Pro: told once, in the account's first reply after it ended.
     const connectNotice = await connectTrialEndedNotice(req.actor!.id, market).catch(() => null);
@@ -2902,7 +3200,10 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         draft: toolResult.draft,
         draftStep: toolResult.draftStep,
         cancelledDraftId: toolResult.cancelledDraftId,
-        draftReview: toolResult.draftReview,
+        ...(toolResult.quotaOffer ? { quotaOffer: toolResult.quotaOffer } : {}),
+        draftReview: toolResult.draftReview && toolResult.draftStep !== "published" && quickSellEnabled()
+          ? { ...toolResult.draftReview, brand: await sellerBrand(req.actor!.id, market.id) }
+          : toolResult.draftReview,
         saleBatch: toolResult.saleBatch,
         saleBatchItem: toolResult.saleBatchItem,
         cardPresentation: toolResult.cardPresentation,
@@ -2910,6 +3211,8 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         universalCards: toolResult.universalCards,
         ...((toolResult as { publicBasket?: unknown }).publicBasket === true ? { publicBasket: true as const } : {}),
         ...((toolResult as { connectPick?: unknown }).connectPick === true ? { connectPick: true as const } : {}),
+        ...((toolResult as { connectStoreCard?: unknown }).connectStoreCard === true ? { connectStoreCard: true as const } : {}),
+        ...((toolResult as { connectStoreView?: unknown }).connectStoreView === true ? { connectStoreView: true as const } : {}),
         connectToolResult: toolResult.connectToolResult,
         // Connect is hidden before launch (owner decision): no workflow card reaches the chat.
         ...(connectWorkflowCardEnabled() ? { connectWorkflow: toolResult.connectWorkflow } : {}),
@@ -2936,6 +3239,12 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
           (toolResult.query as { kind?: unknown; card?: unknown } | null)?.kind === "ADS_CAMPAIGN"
             ? (toolResult.query as { card?: unknown }).card
             : undefined,
+        adsCard:
+          ["ADS_PREFERENCES", "ADS_ADVICE", "ADS_SHELF", "ADS_GO_SELL"].includes(
+            String((toolResult.query as { kind?: unknown } | null)?.kind ?? ""),
+          )
+            ? (toolResult.query as { card?: unknown }).card
+            : undefined,
         commerce: toolResult.commerce,
         tutorial: toolResult.tutorial,
         driver: toolResult.driver,
@@ -2951,6 +3260,10 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         dealCard: toolResult.dealCard,
         merchantPolicy: toolResult.merchantPolicy,
       };
+      // Item 4 (DINAR_JASSIM_STORE_ADVICE): after an ordinary answer, at most one «قد يعجبك» card from
+      // Jassim's own stores, organic only (never an ad), and only when something matches the person's words.
+      const storeAdvice = await (await import("../lib/store-advice")).storeAdviceFor({ market, conversationId: conversation.id, message, actorId: req.actor?.id, result: toolResult });
+      if (storeAdvice) surfacePayload.displaySurface = storeAdvice.surface;
       const block = SurfaceBlock.parse({
         type: "SURFACE",
         version: 1,
@@ -2997,6 +3310,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
             // and a pending stop is remembered until the seller confirms or cancels it.
             metadata: {
               replyToMessageId: userMessageId,
+              ...(storeAdvice ? { storeAdvice: storeAdvice.record } : {}),
               ...(toolResult.inquiry ? { inquiryContent: true } : {}),
               ...(actionReceipts.length ? { actionReceipts } : {}),
               ...((toolResult.query as { taskSession?: unknown } | null)?.taskSession
@@ -3066,9 +3380,15 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
             toolResult.query?.kind === "ORDERS" ||
             toolResult.query?.kind === "CONNECT" ||
             toolResult.query?.kind === "CONNECT_PICK" ||
+            toolResult.query?.kind === "CONNECT_SERVICE" ||
             toolResult.query?.kind === "INQUIRY" ||
             toolResult.query?.kind === "DEAL_RECALL" ||
             toolResult.query?.kind === "CONTROL" ||
+            toolResult.query?.kind === "ADS_CAMPAIGN" ||
+            toolResult.query?.kind === "ADS_PREFERENCES" ||
+            toolResult.query?.kind === "ADS_ADVICE" ||
+            toolResult.query?.kind === "ADS_SHELF" ||
+            toolResult.query?.kind === "ADS_GO_SELL" ||
             SMART_STATE_KINDS.includes(String(toolResult.query?.kind))) &&
           toolResult.resultSetId &&
           // An answer that only discusses a pending action never becomes a newer step.
@@ -3088,7 +3408,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
               commerceStateExpiry(toolResult.query) ??
               driverStateExpiry(toolResult.query) ??
               // A pending Connect pick («اختر هذا») is kept 30 minutes.
-              (toolResult.query?.kind === "CONNECT_PICK" ? new Date(Date.now() + 30 * 60_000) : undefined) ??
+              (toolResult.query?.kind === "CONNECT_PICK" || toolResult.query?.kind === "CONNECT_SERVICE" ? new Date(Date.now() + 30 * 60_000) : undefined) ??
               (SMART_STATE_KINDS.includes(String(toolResult.query?.kind)) ? new Date(Date.now() + 24 * 60 * 60 * 1000) : undefined) ??
               new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
           });
@@ -3134,6 +3454,10 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
           actionReceipts: await receiptViews({ actorId: req.actor!.id, conversationId: conversation.id }, actionReceipts.map((item) => item.actionId)),
         },
       });
+      req.log.info(
+        { event: "dinar_ai_turn", audience: "USER", conversationId: conversation.id, turnId, toolName, replyKind: toolResult.surface, status: "completed", ...callLedgerFields() },
+        "JassimAI turn completed",
+      );
       res.end();
       return;
     }
@@ -3240,11 +3564,18 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
             ? `وجدت ${toolResult.listings.filter((listing) => !listing.isSponsored).length - toolResult.query.complements.length} ${toolResult.listings.filter((listing) => !listing.isSponsored).length - toolResult.query.complements.length === 1 ? "عرضًا منشورًا يطابق" : "عروض منشورة تطابق"} طلبك. ${toolResult.query.complementNote}`
           : toolResult.listings.length
             // P2: the count is the organic results; the labelled ad unit is not one of them.
-            ? `وجدت ${countAr(toolResult.listings.filter((listing) => !listing.isSponsored).length, { one: "عرضًا منشورًا واحدًا يطابق", two: "عرضين منشورين يطابقان", few: "عروض منشورة تطابق", many: "عرضًا منشورًا تطابق" })} طلبك. راجع التفاصيل الحالية من بطاقات العرض.`
+            ? warmWordingEnabled()
+              ? warm.searchFound(toolResult.listings.filter((listing) => !listing.isSponsored).length)
+              : `وجدت ${countAr(toolResult.listings.filter((listing) => !listing.isSponsored).length, { one: "عرضًا منشورًا واحدًا يطابق", two: "عرضين منشورين يطابقان", few: "عروض منشورة تطابق", many: "عرضًا منشورًا تطابق" })} طلبك. راجع التفاصيل الحالية من بطاقات العرض.`
+            : typeof toolResult.query.aboveBudget === "string"
+              ? `لا يوجد ما يطابق طلبك ضمن هذا السعر. الأقرب ${toolResult.query.aboveBudget}، وهو فوق الحد الذي ذكرته.`
             : searchState?.filters.length
-              ? "لم أجد عروضًا منشورة مطابقة في سوقك الحالي. جرّب إزالة أحد الشروط، مثل السعر أو المدينة، أو اكتب «امسح الفلاتر»."
-              : "لم أجد عروضًا منشورة مطابقة في سوقك الحالي. جرّب كلمات أخرى أو تصنيفًا أوسع."
-    ) + marketNote;
+              ? warmWordingEnabled() ? warm.searchEmptyFiltered : "لم أجد عروضًا منشورة مطابقة في سوقك الحالي. جرّب إزالة أحد الشروط، مثل السعر أو المدينة، أو اكتب «امسح الفلاتر»."
+              : warmWordingEnabled() ? warm.searchEmpty : "لم أجد عروضًا منشورة مطابقة في سوقك الحالي. جرّب كلمات أخرى أو تصنيفًا أوسع."
+    ) + marketNote + (toolResult.kind === "RESOURCE" && toolResult.listings.length === 1
+      // fitting-offers.ts: one extra offer only when the opened listing itself makes it fit.
+      ? await fittingOfferLine(market, toolResult.listings[0]!.id, req.actor!.id).then((line) => (line ? ` ${line}` : "")).catch(() => "")
+      : "");
     const organicCount = toolResult.listings.filter((listing) => !listing.isSponsored).length;
     const paidDemandCount = toolResult.listings.length - organicCount;
     const demandText =
@@ -3318,7 +3649,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
       ? SurfaceBlock.parse({
           type: "SURFACE",
           version: 1,
-          payload: { resultSetId: connectResultSetId, listings: [], surface: "CONNECT_RESULTS", universalCards: connectCards },
+          payload: { resultSetId: connectResultSetId, listings: [], surface: "CONNECT_RESULTS", universalCards: connectCards, ...(await import("../connect/store-card")).connectStoreCardFlag(connectCards) },
         })
       : null;
     if (connectBlock) blocks.push(connectBlock as never);
@@ -3414,8 +3745,12 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
       blocks,
     };
     // A paid placement the buyer opened from their own result set is a qualified engagement.
-    if (toolResult.kind === "RESOURCE")
+    if (toolResult.kind === "RESOURCE") {
       await attributeEngagement(req, conversation.id, market, resourceIds, "DETAIL_OPENED");
+      // The product opened in the conversation is a view of it, as on its own page.
+      for (const item of toolResult.listings.slice(0, 1))
+        await recordListingView({ listingId: item.id, sellerId: item.sellerId, actorId: req.actor!.id });
+    }
     send(res, { type: "delta", content: finalAssistantText });
     send(res, {
       type: "complete",
@@ -3429,9 +3764,12 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         event: "dinar_ai_turn",
         conversationId: conversation.id,
         turnId,
+        audience: "USER",
         toolName,
+        replyKind: toolResult.kind,
         resultCount: resourceIds.length,
         status: "completed",
+        ...callLedgerFields(),
       },
       "JassimAI turn completed",
     );
@@ -3469,8 +3807,10 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         conversationId: conversation.id,
         turnId,
         toolName,
+        audience: "USER",
         status: "failed",
         code,
+        ...callLedgerFields(),
         ...safeTurnFailureMetadata(error),
       },
       "JassimAI turn failed",

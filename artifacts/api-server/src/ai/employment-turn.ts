@@ -8,6 +8,9 @@
  * an explicit confirmation from the same actor must apply.
  */
 import { countAr } from "../lib/arabic-count";
+import { warm, warmWordingEnabled } from "../lib/warm-wording";
+import { jobFallback, jobFallbackEnabled } from "../lib/job-fallback";
+import { cvAttachEnabled, readCv, SHOW_CV_CONTACT } from "../lib/cv-reading";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -20,6 +23,7 @@ import {
   db,
   jobApplications,
   jobs,
+  messages,
   users,
 } from "@workspace/db";
 import type { marketFor } from "../lib/markets";
@@ -62,6 +66,7 @@ import {
   withdrawOwnApplication,
   type JobStatusAction,
 } from "../lib/employment";
+import { asksToPublishJob, journeyWordsOn } from "./journey-words";
 import { backIntent } from "./intent";
 import { findOrdinalMention, parseResultReference } from "./arabic-normalization";
 import {
@@ -477,6 +482,7 @@ export function parseProfileFacts(message: string): ProfileChanges {
   const contact = extractListingContactPhone(message);
   if (contact.phone) changes.contactPhone = contact.phone;
   if (/(?:احذف|امسح|شيل|اخف)\s+(?:رقم\s+)?(?:التواصل|رقمي|الرقم)/u.test(text)) changes.contactPhone = null;
+  if (/(?:احذف|امسح|شيل|اخف)\s+(?:بريدي|ايميلي|البريد|الايميل|الإيميل)/u.test(text)) changes.contactEmail = null;
   if (/(?:اجعل|خلي|اظهر|افتح)\s+(?:ملفي|سيرتي)?\s*(?:ظاهر|ظاهرا|مرئي|مرئيا|متاح|متاحا|عام|عاما)|اظهر\s+(?:ملفي|سيرتي)|ملفي\s+(?:ظاهر|مرئي)/u.test(text))
     changes.visibility = "DISCOVERABLE";
   if (/(?:اخف|اخفي|اجعل|خلي)\s+(?:ملفي|سيرتي)?\s*(?:خاص|خاصا|مخفي|مخفيا|سري)|اخف\s+(?:ملفي|سيرتي)|اوقف\s+(?:ظهور|اكتشاف)/u.test(text))
@@ -646,12 +652,18 @@ function draftView(draft: JobDraft, market: Market) {
   };
 }
 
+/** Half of «ما نوع الدوام ومكان العمل؟» was answered: only the other half is asked. */
+const restOfWorkQuestion = (draft: JobDraft) =>
+  !journeyWordsOn() ? undefined
+    : draft.employmentType && !draft.workplaceMode ? "وأين يكون العمل؟ في المكتب، أو عن بعد، أو هجين."
+      : draft.workplaceMode && !draft.employmentType ? "وما نوع الدوام؟ كامل أو جزئي." : undefined;
+
 function renderDraft(actorId: string, draft: JobDraft, market: Market, lead = ""): Rendered {
   const field = nextJobDraftField(draft);
   if (field)
     return {
       surface: "JOB_DRAFT",
-      prompt: `${lead}${JOB_FIELD_PROMPTS[field]}`.trim(),
+      prompt: `${lead}${(field === "employment" && restOfWorkQuestion(draft)) || JOB_FIELD_PROMPTS[field]}`.trim(),
       query: { kind: "EMPLOYMENT", ownerId: actorId, view: "JOB_DRAFT", draft },
       resourceIds: [],
       employment: { draft: draftView(draft, market), missingField: field },
@@ -683,11 +695,17 @@ async function renderJobResults(actorId: string, market: Market, state: JobSearc
     ...state.workplaceModes.map((mode) => WORKPLACE_LABELS[mode]),
     ...state.employmentTypes.map((type) => EMPLOYMENT_LABELS[type]),
   ];
+  // job-fallback.ts: an empty search asks for the CV, or names businesses in the same field.
+  const fallback = !rows.length && jobFallbackEnabled()
+    ? await jobFallback(market, { terms: state.terms, title: profile?.professionalTitle || undefined, hasProfile: Boolean(profile?.professionalTitle || profile?.skills?.length) })
+    : null;
   return {
     surface: "JOB_SEARCH_RESULTS",
-    prompt: rows.length
-      ? `وجدت ${countAr(rows.length, { one: "وظيفة واحدة", two: "وظيفتين", few: "وظائف", many: "وظيفة" })} في جاسم حسب طلبك.`
-      : "لم أجد وظائف منشورة في جاسم تطابق طلبك حاليًا. جرّب إزالة أحد الشروط.",
+    prompt: (warmWordingEnabled()
+      ? rows.length ? warm.jobsFound(rows.length) : warm.jobsEmpty
+      : rows.length
+        ? `وجدت ${countAr(rows.length, { one: "وظيفة واحدة", two: "وظيفتين", few: "وظائف", many: "وظيفة" })} في جاسم حسب طلبك.`
+        : "لم أجد وظائف منشورة في جاسم تطابق طلبك حاليًا. جرّب إزالة أحد الشروط.") + (fallback?.line ?? ""),
     query: { kind: "EMPLOYMENT", ownerId: actorId, view: "JOB_SEARCH", jobSearch: state, ...(parentResultSetId ? { parentResultSetId } : {}) },
     resourceIds: rows.map((row) => row.id),
     employment: { jobs: jobsView, filters },
@@ -761,7 +779,7 @@ async function renderCandidates(actorId: string, market: Market, state: Candidat
     : "";
   return {
     surface: "CANDIDATE_SEARCH_RESULTS",
-    prompt: `${rows.length ? `وجدت ${rows.length} ملفات مهنية ظاهرة تطابق المعايير المهنية.` : "لم أجد ملفات مهنية ظاهرة تطابق هذه المعايير المهنية."}${ignored}`,
+    prompt: `${warmWordingEnabled() ? (rows.length ? warm.candidatesFound(rows.length) : warm.candidatesEmpty) : rows.length ? `وجدت ${rows.length} ملفات مهنية ظاهرة تطابق المعايير المهنية.` : "لم أجد ملفات مهنية ظاهرة تطابق هذه المعايير المهنية."}${ignored}`,
     query: { kind: "EMPLOYMENT", ownerId: actorId, view: "CANDIDATE_SEARCH", candidateSearch: state, ...(parentResultSetId ? { parentResultSetId } : {}) },
     resourceIds: rows.map((row) => row.id),
     employment: {
@@ -1103,7 +1121,8 @@ async function employmentTurn(input: EmploymentTurnInput): Promise<Turn | null> 
     if (/^(?:الغاء|الغ|الغي|تراجع)$|^(?:الغ|الغاء)\s+(?:الوظيفة|الاعلان|المسودة)/u.test(text))
       return notice(actorId, "أُلغي إعلان الوظيفة قبل النشر. لم يُنشر شيء.");
     const strongOther = intent.myJobs || intent.cvCreate || intent.cvShow || intent.myApplications || (intent.jobSearch && !intent.jobCreate && /^(?:اريد|ابحث|بدي)/u.test(text));
-    if (!strongOther) {
+    if (asksToPublishJob(message)) return turn(renderDraft(actorId, draft, market, "ننشرها بعد هذا السؤال. "));
+    if (!strongOther && !(journeyWordsOn() && intent.applicants)) {
       const corrected = correctDraft(draft, message);
       const answered = corrected ? undefined : answerDraftField(draft, message);
       const facts = corrected || answered ? {} : parseDraftFacts(message);
@@ -1134,6 +1153,22 @@ async function employmentTurn(input: EmploymentTurnInput): Promise<Turn | null> 
     );
   }
   if (intent.myJobs && !intent.applicants) return turn(await renderMyJobs(actorId, market));
+  // cv-reading.ts: the one press after a CV was read puts its phone and email on the person's own card.
+  if (cvAttachEnabled() && normalizeEmploymentText(SHOW_CV_CONTACT) === text) {
+    const [sent] = await db.select({ metadata: messages.metadata }).from(messages)
+      .where(and(eq(messages.conversationId, input.conversationId), eq(messages.actor, "USER"), sql`${messages.metadata} ? 'pdfDocument'`))
+      .orderBy(desc(messages.createdAt)).limit(1);
+    const document = (sent?.metadata as { pdfDocument?: { pages?: { text?: string }[] } } | null)?.pdfDocument;
+    const reading = document ? readCv((document.pages ?? []).map((page) => String(page.text ?? "")).join("\n")) : null;
+    if (!reading?.phone && !reading?.email) return turn(renderProfile(actorId, await ensureOwnProfile(actorId, market), "ما لقيت رقم أو بريد بآخر سيرة أرسلتها هون. إذا بدك، أضف رقمك لملفك بكلمة مثل «رقم التواصل 0790000000»."));
+    const contact = { ...(reading.phone ? { contactPhone: reading.phone } : {}), ...(reading.email ? { contactEmail: reading.email } : {}) };
+    const shown = await updateOwnProfile(actorId, market, { ...contact, visibility: "DISCOVERABLE" }).catch(() => null);
+    const profile = shown ?? (await updateOwnProfile(actorId, market, contact));
+    const what = [reading.phone ? "رقمك" : null, reading.email ? "بريدك" : null].filter(Boolean).join(" و");
+    return turn(renderProfile(actorId, profile, shown
+      ? `تم، بطاقتك صارت ظاهرة لأصحاب العمل داخل جاسم ومعها ${what}. إذا بدك تشيلهم قول «احذف رقم التواصل» أو «احذف بريدي»، أو «اخف ملفي».`
+      : `حطيت ${what} على بطاقتك، بس البطاقة لسه خاصة لأنها بدها مسمى مهني قبل ما تظهر. قولي مسماك، مثل «أنا محاسب».`));
+  }
   if (intent.cvCreate || intent.cvShow || intent.employMe) {
     const facts = parseProfileFacts(message);
     const profile = hasProfileChanges(facts)

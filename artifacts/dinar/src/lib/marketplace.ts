@@ -42,6 +42,8 @@ export type OfferSummary = {
   minOrderQuantity: number | null;
   serverMinOrderTotal: string | null;
   wholesaleTiers: Array<{ minQuantity: number; unitPrice: string }>;
+  /** The seller has quantity prices, shown to accounts with a business profile. */
+  tradersOnly?: boolean;
   temporaryOffer?: { price: string; priceMinor: number; endsAt: string; percent: number } | null;
   bundleItems: string[];
   offerConditions: string | null;
@@ -158,7 +160,8 @@ export function stockOf(o: Pick<Listing, "inventoryMode" | "availableQuantity" |
 }
 
 export const placeOf = (o: { city?: string; area?: string }) =>
-  [o.city, o.area].filter((p) => p && p.trim()).filter((p, i, all) => all.indexOf(p) === i).join("، ");
+  // An area may already name its city («خلدا، عمان»); each name is shown once.
+  [...new Set([o.city, o.area].flatMap((p) => (p ?? "").split(/[،,]/u)).map((p) => p.trim()).filter(Boolean))].join("، ");
 
 /* ---------------- Orders -------------------------------------------------------------- */
 
@@ -169,12 +172,19 @@ const OPEN = ["CREATED", "PAYMENT_PENDING", "PAID"];
 const WORKING = ["ACCEPTED", "IN_PROGRESS"];
 const DONE = ["COMPLETED", "BUYER_CONFIRMED"];
 
-export function orderStatus(status: string, role: Role): { label: string; tone: Tone } {
+/** The buyer's receipt is recorded and the seller has yet to say the money arrived. */
+export const receiptRecorded = (order: object) => Boolean((order as { closure?: { confirmations?: { BUYER?: unknown } } }).closure?.confirmations?.BUYER);
+
+export function orderStatus(status: string, role: Role, received = false): { label: string; tone: Tone } {
   if (OPEN.includes(status))
     return role === "seller"
       ? { label: "جديد", tone: "info" }
       : { label: "بانتظار موافقة البائع", tone: "info" };
   if (WORKING.includes(status)) return { label: "قيد التنفيذ", tone: "primary" };
+  if (status === "SELLER_MARKED_DELIVERED" && received)
+    return role === "buyer"
+      ? { label: "وصلك، بانتظار تأكيد البائع", tone: "info" }
+      : { label: "أكّد وصول ثمنه", tone: "warning" };
   if (status === "SELLER_MARKED_DELIVERED")
     return role === "buyer"
       ? { label: "بانتظار تأكيدك", tone: "warning" }
@@ -186,10 +196,11 @@ export function orderStatus(status: string, role: Role): { label: string; tone: 
 }
 
 /** What this participant has to do next, if anything. */
-export function nextAction(status: string, role: Role): string | null {
+export function nextAction(status: string, role: Role, received = false): string | null {
+  if (status === "SELLER_MARKED_DELIVERED" && received) return role === "seller" ? "أكّد أن ثمن الطلب وصلك" : null;
   if (role === "seller") {
     if (OPEN.includes(status)) return "راجع الطلب واقبله";
-    if (WORKING.includes(status)) return "سلّم الطلب وأضف إثبات التسليم";
+    if (WORKING.includes(status)) return "سلّم الطلب ثم أكّد تسليمه";
   } else {
     if (status === "SELLER_MARKED_DELIVERED") return "أكد الاستلام أو أبلغ عن مشكلة";
   }

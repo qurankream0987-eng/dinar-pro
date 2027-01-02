@@ -24,6 +24,12 @@ export interface AiTurnInput {
   /** The answer will be read aloud in a call. It changes the wording only. */
   spoken?: boolean;
   /**
+     * Id of the message whose card button sent these words. Display only: the answer's card is drawn in its place.
+     * @minLength 1
+     * @maxLength 64
+     */
+  fromCard?: string;
+  /**
      * @maxItems 4
      * @items.minLength 1
      * @items.maxLength 500

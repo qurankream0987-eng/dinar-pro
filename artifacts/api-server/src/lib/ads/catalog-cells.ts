@@ -189,7 +189,7 @@ export const APPROVED_AD_CELLS: readonly AdCatalogCell[] = [
   fixed("DEMAND", "DEMAND_CAPTURE", LISTING, 7, 4, "جاسم روح بيع لي — 7 أيام"),
   fixed("DEMAND", "DEMAND_CAPTURE", LISTING, 10, 5, "جاسم روح بيع لي — 10 أيام"),
   fixed("DEMAND", "DEMAND_CAPTURE", LISTING, 20, 9, "جاسم روح بيع لي — 20 يومًا"),
-  fixed("DEMAND", "DEMAND_CAPTURE", LISTING, 30, 13, "جاسم روح بيع لي — 30 يومًا"),
+  fixed("DEMAND", "DEMAND_CAPTURE", LISTING, 30, 12, "جاسم روح بيع لي — 30 يومًا"),
   // الإعلان في البحث — Sponsored Search (per qualified click)
   cpc("SPONSORED_SEARCH", "SPONSORED_SEARCH", 0.1, 1, "إعلان في البحث — لكل نقرة"),
   // البطاقة الإعلانية السياقية — Contextual Sponsored Card (per qualified click)

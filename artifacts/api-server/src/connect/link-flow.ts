@@ -13,7 +13,7 @@
  */
 import { ComposedSurfaceSchema, type ComposedSurface } from "@workspace/api-zod/surface-composition";
 import { connectStoreLinkEnabled } from "./partners";
-import type { PublicPreview } from "./public-catalog";
+import { connectEasyLinkEnabled, type PublicPreview } from "./public-catalog";
 
 export function connectLinkFlowEnabled(env: NodeJS.ProcessEnv = process.env) {
   return env.DINAR_CONNECT_LINK_FLOW?.trim().toLowerCase() === "true";
@@ -42,7 +42,31 @@ export function linkIntroSurface(): ComposedSurface {
       ] },
       { type: "notice", tone: "INFO", text: "بعد الرابط يتعرّف جاسم على منصتك ويعرض خطوة التحقق المناسبة، دون أن تحتاج لفهم API أو MCP. الدفع يبقى في متجرك؛ جاسم لا يمسك المال. لم يُنشأ شيء بعد." },
       { type: "actions", items: [
-        { kind: "SEND", label: "الربط بمفتاح API", message: "أريد مفتاح API", emphasis: "QUIET" },
+        connectEasyLinkEnabled()
+          ? { kind: "SEND", label: "عندي رابط API ومفتاح", message: "اربط متجري بمفتاح", emphasis: "QUIET" }
+          : { kind: "SEND", label: "الربط بمفتاح API", message: "أريد مفتاح API", emphasis: "QUIET" },
+      ] },
+    ],
+  });
+}
+
+/** A company that serves others (delivery, transport): what registering gives, and its first step here in the chat. */
+export function serviceIntroSurface(inChat = linkFlowReady()): ComposedSurface {
+  return ComposedSurfaceSchema.parse({
+    version: 1, label: "اربط شركتك بجاسم", size: "MEDIUM", state: "READY", testId: "connect-service-intro",
+    sections: [
+      { type: "header", title: "اربط شركتك بجاسم", subtitle: "جاسم كونيكت", badge: { label: "خدمات", tone: "INFO" } },
+      { type: "text", text: "بعد الربط يقترح جاسم شركتك في بطاقة الطلب، فيرى الزبون الأجرة والمدة ويرسل طلبه إلى نظامك ويتابعه من المحادثة." },
+      ...(inChat ? [{ type: "linkInput", label: "رابط موقع شركتك", placeholder: "https://mycompany.com", submitLabel: "اربط", messagePrefix: "اربط متجري", testId: "connect-service-link" }] : []),
+      { type: "facts", rows: [
+        { label: "1. نشاطك", value: "سجّله وأثبت ملكية موقعك" },
+        { label: "2. خدماتك", value: "اكتب «خدمات شركتي» لتربط نظامك، أو استقبل الطلبات برابط بلا نظام" },
+        { label: "3. موافقتك", value: "تختار أنت كل خدمة تفتحها للزبائن" },
+      ] },
+      { type: "notice", tone: "INFO", text: "لا يصل طلب إلى شركتك إلا بعد تأكيد الزبون. لم يُنشأ شيء بعد." },
+      { type: "actions", items: [
+        ...(inChat ? [] : [{ kind: "NAVIGATE", label: "وثّق موقعك في كونكت", path: "/connect", emphasis: "PRIMARY" }]),
+        { kind: "SEND", label: "شركة توصيل بلا موقع", message: "سجّل شركة توصيل", emphasis: "QUIET" },
       ] },
     ],
   });
@@ -105,11 +129,12 @@ export function linkScanSurface(input: ScanInput): ComposedSurface {
       { label: "الطلبات والشراء", value: "في متجرك؛ وداخل جاسم بعد التوثيق واعتماد جاسم وموافقتك" },
     ] },
     { type: "notice", tone: "INFO", text: "لا يعدّل جاسم متجرك ولا يمسك أموالك. المعاينة لا تنشئ طلبات ولا تغيّر شيئًا، ولا تظهر منتجاتك للمشترين قبل مراجعة جاسم." },
+    ...(!input.hasBusiness && input.inlineBusiness ? [{ type: "notice", tone: "INFO", text: `بمتابعتك أسجّل نشاطك مجانًا كمسودة باسم «${input.hostname}»، بلا مستندات، وتغيّر الاسم متى شئت.` }] : []),
     { type: "actions", items: [
       input.hasBusiness
         ? { kind: "SEND", label: "موافق على الكل، تابع الربط", message: `تابع ربط ${input.hostname}`, emphasis: "PRIMARY", testId: "connect-scan-continue" }
         : input.inlineBusiness
-          ? { kind: "SEND", label: "سجّل نشاطي التجاري هنا", message: "سجّل نشاطي التجاري", emphasis: "PRIMARY", testId: "connect-scan-register-business" }
+          ? { kind: "SEND", label: "سجّل نشاطي التجاري وتابع الربط", message: `تابع ربط ${input.hostname}`, emphasis: "PRIMARY", testId: "connect-scan-register-business" }
           : { kind: "NAVIGATE", label: "أضف نشاطك في جاسم كونكت", path: "/connect", emphasis: "PRIMARY" },
       ...(read ? [{ kind: "SEND", label: "هناك بيانات تحتاج مراجعة", message: `بيانات ${input.hostname} تحتاج مراجعة`, emphasis: "QUIET" }] : []),
     ] },
@@ -117,11 +142,41 @@ export function linkScanSurface(input: ScanInput): ComposedSurface {
   return ComposedSurfaceSchema.parse({ version: 1, label: "فحص الموقع", size: "WIDE", state: "READY", testId: "connect-scan", sections });
 }
 
+/** DINAR_CONNECT_EASY_LINK: the answer to a pasted link. What buyers see now, and one next step. */
+export function easyLinkSurface(input: ScanInput): ComposedSurface {
+  const read = input.preview && input.preview.status !== "UNREADABLE" ? input.preview : undefined;
+  const platformLabel = read?.scan?.platformLabel ?? (input.platform !== "GENERIC_STORE" ? input.platformLabel : "متجر بموقع خاص");
+  const next = { kind: "SEND", label: "استقبل الطلبات داخل جاسم", message: `تابع ربط ${input.hostname}`, emphasis: "PRIMARY", testId: "connect-easy-orders" };
+  return ComposedSurfaceSchema.parse({
+    version: 1, label: "ربط المتجر", size: "MEDIUM", state: "READY", testId: "connect-easy",
+    sections: [
+      { type: "header", title: read?.live ? "منتجاتك ظاهرة الآن في جاسم" : read ? "قرأت منتجاتك" : "لم أستطع قراءة منتجاتك", subtitle: input.hostname, badge: read?.live ? { label: "غير موثّق", tone: "WARNING" } : { label: read ? "غير ظاهر" : "لم تُقرأ", tone: "NEUTRAL" } },
+      { type: "facts", rows: [
+        { label: "نوع المتجر", value: platformLabel },
+        ...(read ? [{ label: "المنتجات", value: String(read.itemCount) }] : []),
+        ...(read?.live ? [{ label: "الشراء", value: "يفتح صفحة المنتج في موقعك" }] : []),
+      ] },
+      ...(read ? [{ type: "options", label: "هكذا يراها المشتري", items: read.items.slice(0, 4).map((item, index) => ({
+        key: `item-${index + 1}`, title: item.title.slice(0, 120), subtitle: money(item.price),
+        badge: { label: AVAILABILITY[item.availability ?? "UNKNOWN"] ?? "التوفر غير ظاهر", tone: item.availability === "AVAILABLE" ? "SUCCESS" : "NEUTRAL" },
+      })) }] : []),
+      { type: "notice", tone: "INFO", text: "لاستقبال الطلبات داخل جاسم أو تحديث المخزون نثبت أولًا أن المتجر لك. جاسم لا يعدّل متجرك ولا يمسك المال." },
+      ...(!input.hasBusiness && input.inlineBusiness ? [{ type: "notice", tone: "INFO", text: `إذا تابعت أسجّل نشاطك مجانًا باسم «${input.hostname}»، بلا مستندات.` }] : []),
+      { type: "actions", items: [
+        input.hasBusiness || input.inlineBusiness ? next : { kind: "NAVIGATE", label: "أضف نشاطك في جاسم كونكت", path: "/connect", emphasis: "PRIMARY" },
+        ...(read?.live ? [{ kind: "SEND", label: "أوقف ظهور منتجاتي", message: `أخفِ متجري ${input.hostname}`, emphasis: "QUIET", testId: "connect-easy-hide" }] : []),
+      ] },
+    ],
+  });
+}
+
 export type ActivationInput = {
   hostname?: string;
   siteVerified: boolean;
   catalogStatus?: string;
   catalogItems?: number;
+  /** Shown to buyers now, reviewed or not (DINAR_CONNECT_EASY_LINK). */
+  catalogLive?: boolean;
   partnerStatus?: string;
   /** The business registered in the chat, when there is one. */
   business?: { name: string; status: string };
@@ -146,8 +201,8 @@ export function linkActivationSurface(input: ActivationInput): ComposedSurface {
   const rows = [
     ...(input.business ? [["business", "النشاط في جاسم", `${input.business.name.slice(0, 60)}: ${BUSINESS_STATUS[input.business.status] ?? input.business.status}`]] : []),
     ["link", "ربط الموقع", input.hostname ? (input.siteVerified ? `${input.hostname}: الملكية موثّقة` : `${input.hostname}: لم تُوثَّق الملكية بعد`) : "لا يوجد موقع مربوط"],
-    ["catalog", "قراءة المنتجات", input.catalogStatus ? `${input.catalogItems ?? 0} — ${CATALOG_STATUS[input.catalogStatus] ?? input.catalogStatus}` : "لم تُقرأ بعد"],
-    ["search", "البحث والاختيار", input.catalogStatus === "LISTED" || approved ? "متاح للمشترين" : "بعد مراجعة جاسم"],
+    ["catalog", "قراءة المنتجات", input.catalogStatus ? `${input.catalogItems ?? 0} — ${input.catalogLive && input.catalogStatus === "PENDING_REVIEW" ? "ظاهرة للمشترين كمتجر غير موثّق" : CATALOG_STATUS[input.catalogStatus] ?? input.catalogStatus}` : "لم تُقرأ بعد"],
+    ["search", "البحث والاختيار", input.catalogLive || input.catalogStatus === "LISTED" || approved ? "متاح للمشترين" : "بعد مراجعة جاسم"],
     ["orders", "إنشاء الطلبات داخل جاسم", input.inJassimOrders && ready ? "متاح" : "بعد التوثيق واعتماد الشريك"],
     ["delivery", "التوصيل والحجوزات", "حسب أدوات منصتك المربوطة"],
     ["payment", "الدفع", input.inJassimOrders && ready ? "في متجرك، والدفع عند الاستلام وCliQ لدى نشاطك" : "في متجرك"],
@@ -161,7 +216,8 @@ export function linkActivationSurface(input: ActivationInput): ComposedSurface {
         rows: rows.map(([key, label, state]) => ({ key: key!, cells: [{ display: label! }, { display: state!.slice(0, 120) }] })) },
       { type: "notice", tone: "INFO", text: "تبقى إدارة المنتجات والأسعار والطلبات في نظام متجرك. هذه الحالة من سجلات جاسم الآن؛ لا يتغيّر شيء من هذه البطاقة." },
       { type: "actions", items: [
-        { kind: "NAVIGATE", label: approved ? "إدارة نشاطي في جاسم كونكت" : "اعتماد تفعيل المتجر", path: "/connect", emphasis: "PRIMARY", testId: "connect-activation-open" },
+        ...(input.hostname && !input.siteVerified ? [{ kind: "SEND", label: "تابع الربط", message: `تابع ربط ${input.hostname}`, emphasis: "PRIMARY", testId: "connect-activation-continue" }] : []),
+        { kind: "NAVIGATE", label: approved ? "إدارة نشاطي في جاسم كونكت" : "اعتماد تفعيل المتجر", path: "/connect", emphasis: input.hostname && !input.siteVerified ? "QUIET" : "PRIMARY", testId: "connect-activation-open" },
         { kind: "SEND", label: "مراجعة الإعدادات أولًا", message: "ملف قدرات نشاطي", emphasis: "QUIET" },
       ] },
     ],

@@ -2803,6 +2803,81 @@ await test("site proof renewal rejects stale DNS and revocation atomically retir
   const deniedNew = await call(`/connect/partners/${partner.id}/integrations`, owner, { siteId: proof.id, kind: "API", name: "ربط بعد الإلغاء", mode: "SIMULATION_ONLY", capabilities: ["CATALOG_READ", "CATALOG_IMPORT"], allowedPathPrefixes: ["/products/"] });
   assert.equal(deniedNew.response.status, 409, deniedNew.text);
 });
+await test("a supplier's own price file or catalog keeps their listings' prices and stock, by code only, and leaves what looks wrong", async () => {
+  const owned = (await pool.query("select b.owner_user_id, p.market_id from connect_partners p join business_profiles b on b.id=p.business_id where p.id=$1", [partner.id])).rows[0];
+  const mine = async (id: string) => (await pool.query("select unit_price_minor price, inventory_mode mode, available_quantity stock, status from offers where id=$1", [id])).rows[0];
+  const currency = (await pool.query("select currency_code c from markets where id=$1", [owned.market_id])).rows[0].c;
+  const columns = (await pool.query("select column_name c from information_schema.columns where table_name='offers' and table_schema='public' and is_generated='NEVER'")).rows.map((row) => row.c as string);
+  const stranger = (await pool.query("select id from users where id<>$1 limit 1", [owned.owner_user_id])).rows[0].id;
+  const [model] = (await pool.query("select id from offers where market_id=$1 and status='PUBLISHED' and unit_price_minor is not null and inventory_mode='LIMITED' limit 1", [owned.market_id])).rows;
+  assert.ok(model, "a published listing to copy");
+  const make = async (title: string, trace: object, seller = owned.owner_user_id) => {
+    const id = randomUUID();
+    const own: Record<string, string> = { id: "$1", seller_id: "$2", unit_price_minor: "4000", data: "(data - 'wholesaleTiers' - 'minOrderQuantity' - 'imageUrl' - 'imageUrls') || jsonb_build_object('title', $3::text, 'catalogImport', $4::jsonb)" };
+    await pool.query(`insert into offers (${columns.map((c) => `"${c}"`).join(",")}) select ${columns.map((c) => own[c] ?? `"${c}"`).join(",")} from offers where id=$5`, [id, seller, title, JSON.stringify(trace), model.id]);
+    return id;
+  };
+  const rice = await make("أرز المزامنة", { barcode: "6251111111114" });
+  const oil = await make("زيت المزامنة", { sku: "OIL-1" });
+  const tea = await make("شاي المزامنة", { barcode: "6251111111121" });
+  const other = await make("أرز المزامنة", { barcode: "6251111111114" }, stranger);
+  const created = await call(`/connect/partners/${partner.id}/integrations`, owner, { siteId: site.id, kind: "FEED", name: "ملف أسعار المورد", endpointUrl: "https://catalog.partner.example/prices.csv", capabilities: ["CATALOG_READ", "CATALOG_IMPORT"], mode: "SIMULATION_ONLY", allowedPathPrefixes: ["/products/"] });
+  assert.equal(created.response.status, 201, created.text);
+  const approved = await call(`/admin/connect/integrations/${created.data.id}/review`, admin, { decision: "APPROVE", expectedRevision: created.data.revision, reason: "Reviewed the supplier price file" });
+  assert.equal(approved.response.status, 200, approved.text);
+  let answer: () => Response = () => new Response("");
+  app.locals.connectNetwork = new ConnectNetwork({ dns: app.locals.connectDns, transport: async () => answer() });
+  const sync = async () => {
+    await pool.query("delete from auth_rate_limit_buckets");
+    return call(`/connect/integrations/${created.data.id}/sync`, owner, { confirm: true, expectedRevision: approved.data.revision });
+  };
+  const csv = (rows: string) => () => new Response(`باركود,رمز الصنف,اسم الصنف,السعر (${currency}),المخزون\n${rows}`, { headers: { "content-type": "text/csv; charset=utf-8" } });
+  const notes = async () => (await pool.query("select m.body from messages m join conversations c on c.id=m.conversation_id where c.owner_user_id=$1 and m.metadata->>'kind'='SUPPLIER_PRICES_HELD' order by m.created_at", [owned.owner_user_id])).rows.map((row) => row.body as string);
+  const before = (await pool.query("select count(*)::int n from offers")).rows[0].n;
+  try {
+    answer = csv("6251111111114,,x,4.500,30\n");
+    const off = await sync();
+    assert.equal(off.response.status, 502, "off: a file is not a catalog");
+    assert.equal((await mine(rice)).price, 4000);
+
+    process.env.DINAR_CONNECT_SUPPLIER_SYNC = "true";
+    const file = "6251111111114,,x,4.500,30\n,OIL-1,x,40.000,5\n6251111111121,,x,4.000,0\n,,أرز المزامنة,1.000,1\n,NEW-9,صنف جديد,2.000,8\n";
+    answer = csv(file);
+    const first = await sync();
+    assert.equal(first.response.status, 200, first.text);
+    assert.deepEqual(first.data.prices, { updated: 2, unchanged: 0, held: 1, unknown: 2 });
+    assert.deepEqual(await mine(rice), { price: 4500, mode: "LIMITED", stock: 30, status: "PUBLISHED" });
+    assert.equal((await mine(oil)).price, 4000, "ten times the price is left for the supplier");
+    assert.equal((await mine(tea)).status, "PAUSED", "no stock left");
+    assert.equal((await mine(other)).price, 4000, "another seller's listing with the same barcode");
+    assert.equal((await pool.query("select count(*)::int n from offers")).rows[0].n, before, "nothing new is published");
+    const told = await notes();
+    assert.equal(told.length, 1);
+    assert.match(told[0]!, /زيت المزامنة/);
+    const again = await sync();
+    assert.deepEqual(again.data.prices, { updated: 0, unchanged: 2, held: 1, unknown: 2 });
+    assert.equal((await notes()).length, 1, "the same question is not asked twice");
+
+    const category = (await pool.query("select category_id from connect_offers limit 1")).rows[0].category_id;
+    const scale = (await pool.query("select minor_unit_scale s from markets where id=$1", [owned.market_id])).rows[0].s;
+    const item = (externalId: string, amountMinor: number, trade?: object) => ({ externalId, kind: "PRODUCT", title: "منتج المورد", description: "", categoryId: category, price: { amountMinor, currency, minorUnitScale: scale }, availability: "AVAILABLE", targetPath: "/products/x", sourceVersion: 1, sourceCheckedAt: new Date().toISOString(), attributes: [], ...(trade ? { trade } : {}) });
+    answer = () => Response.json({ batchId: "supplier-json-1", items: [item("rice", 4600, { barcode: "6251111111114", stock: 12 }), item("tea", 4000, { barcode: "6251111111121", stock: 3 }), item("plain", 9000)] });
+    const json = await sync();
+    assert.equal(json.response.status, 200, json.text);
+    assert.deepEqual(json.data.prices, { updated: 1, unchanged: 0, held: 1, unknown: 0 });
+    assert.deepEqual(await mine(rice), { price: 4600, mode: "LIMITED", stock: 12, status: "PUBLISHED" });
+    assert.equal((await mine(tea)).status, "PAUSED", "back in stock, but never back on show without a real photo");
+    assert.match((await notes()).at(-1)!, /شاي المزامنة.*صورة حقيقية/);
+
+    answer = () => new Response("<html>login</html>", { headers: { "content-type": "text/html" } });
+    assert.equal((await sync()).response.status, 502);
+    assert.equal((await mine(rice)).price, 4600, "a page that is not a price file changes nothing");
+  } finally {
+    delete process.env.DINAR_CONNECT_SUPPLIER_SYNC;
+    delete app.locals.connectNetwork;
+    await pool.query("update offers set status='ARCHIVED' where id = any($1)", [[rice, oil, tea, other]]);
+  }
+});
 await test("approved feed pulls reuse authoritative catalog ingestion and recheck revocation after network completion", async () => {
   const created = await call(`/connect/partners/${partner.id}/integrations`, owner, { siteId: site.id, kind: "FEED", name: "تغذية JSON للقراءة", endpointUrl: "https://catalog.partner.example/catalog.json", capabilities: ["CATALOG_READ", "CATALOG_IMPORT"], mode: "SIMULATION_ONLY", allowedPathPrefixes: ["/products/"] });
   assert.equal(created.response.status,201,created.text);
@@ -3083,7 +3158,7 @@ await test("approved website observations index exact structured facts, preserve
  assert.equal((await call(`/admin/connect/partners/${p.data.id}/review`,admin,{decision:"APPROVE",expectedRevision:pending.revision,reason:"Reviewed synthetic website identity and DNS ownership"})).response.status,200);
  const created=await call(`/connect/partners/${p.data.id}/integrations`,websiteOwner,{siteId:proof.data.id,kind:"WEBSITE",name:"فهرسة صفحة مصرح بها",endpointUrl:"https://indexer.partner.example/catalog",websiteCategoryId:"other",capabilities:["CATALOG_READ","CATALOG_IMPORT","EXTERNAL_REFERRAL"],mode:"SIMULATION_ONLY",allowedPathPrefixes:["/products/"]});assert.equal(created.response.status,201,created.text);
  const approved=await call(`/admin/connect/integrations/${created.data.id}/review`,admin,{decision:"APPROVE",expectedRevision:created.data.revision,reason:"Reviewed single-page structured indexing and explicit category mapping"});assert.equal(approved.response.status,200,approved.text);const command={confirm:true,expectedRevision:approved.data.revision};
- const product={"@type":"Product",name:"كرسي فهرسة",url:"https://indexer.partner.example/products/chair",offers:{"@type":"Offer",price:"29.99",priceCurrency:"USD",availability:"https://schema.org/InStock"}};
+ const product={"@type":"Product",name:"كرسي فهرسة",url:"https://indexer.partner.example/products/chair",image:"/photos/chair.png",offers:{"@type":"Offer",price:"29.99",priceCurrency:"USD",availability:"https://schema.org/InStock"}};
  const service={"@type":"Service",name:"خدمة فهرسة",url:"https://indexer.partner.example/products/service",offers:{"@type":"Offer",price:"20.00"}};
  const html=(nodes:unknown[])=>`<!doctype html><script type="application/ld+json">${JSON.stringify({"@context":"https://schema.org","@graph":nodes})}</script><script>globalThis.__websitePwned=true</script><script src="https://evil.example/execute.js"></script>`;
  let document=html([product,service]),requests=0;
@@ -3097,6 +3172,12 @@ await test("approved website observations index exact structured facts, preserve
   assert.equal(forged.response.status,409,forged.text);assert.match(forged.data.error,/فحص صفحة المصدر/);
   const initial=await rows();assert.equal(initial.length,2);assert.ok(initial.every(row=>/^web\.[a-f0-9]{64}$/.test(row.external_id)&&row.source_version===1&&row.status==="PUBLISHED"));
   const chair=initial.find(row=>row.title===product.name),unknown=initial.find(row=>row.title===service.name);assert.equal(chair.price_minor,"2999");assert.equal(chair.currency_code,"USD");assert.equal(chair.availability,"AVAILABLE");assert.equal(unknown.price_minor,null);assert.equal(unknown.availability,"UNKNOWN");
+  // A verified store's own photo, through Jassim's server, on its search card.
+  assert.equal(chair.image_url,"https://indexer.partner.example/photos/chair.png");assert.equal(unknown.image_url,null);
+  const cards=(await call("/connect/catalog?search="+encodeURIComponent("كرسي فهرسة"),websiteOwner)).data.cards;const shown=cards.find((card:any)=>card.title===product.name);
+  assert.match(shown.photo,/^\/api\/connect\/store-photo\/offer\//u);assert.doesNotMatch(JSON.stringify(shown),/photos\/chair/u);
+  const png=Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3,4]),siteNetwork=app.locals.connectNetwork;app.locals.connectNetwork=new ConnectNetwork({dns:app.locals.connectDns,transport:async request=>{assert.equal(request.url,"https://indexer.partner.example/photos/chair.png");return new Response(png as never);}});
+  const picture=await fetch(new URL(shown.photo,base));app.locals.connectNetwork=siteNetwork;assert.deepEqual([picture.status,picture.headers.get("content-type")],[200,"image/png"]);
   assert.equal((await sync()).response.status,200);const repeated=await rows();assert.equal(repeated.length,2);assert.ok(repeated.every(row=>row.source_version===2));assert.deepEqual(repeated.map(row=>row.id),initial.map(row=>row.id),"repeated observations update existing external records, never duplicate them");
   document=html([service]);const missing=await sync();assert.equal(missing.response.status,200,missing.text);assert.equal(missing.data.hiddenCount,1);assert.equal((await rows()).find(row=>row.title===product.name).status,"HIDDEN");
   document="<!doctype html><p>No verified structured catalog is present.</p>";const empty=await sync();assert.equal(empty.response.status,200,empty.text);assert.equal(empty.data.accepted,0);assert.equal(empty.data.websiteStatus,"NO_VERIFIABLE_DATA");assert.ok((await rows()).every(row=>row.status==="HIDDEN"));assert.equal((await rows()).length,2,"source history is retained");
@@ -3547,10 +3628,11 @@ await test("WooCommerce one tap (DINAR_CONNECT_WOO_CART): a simple product opens
   const host = `woo-${randomUUID().slice(0, 8)}.shop.example`;
   const node = (name: string, path: string) => ({ "@type": "Product", name, url: `https://${host}${path}`, offers: { "@type": "Offer", price: "3.000", priceCurrency: "JOD", availability: "https://schema.org/InStock" } });
   const page = `<!doctype html><body class="woocommerce"><script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@graph": [node(`${word} خزف`, "/product/clay/"), node(`${word} زجاج`, "/product/glass/")] })}</script><ul>${loop(host, "/product/clay/", "101")}${loop(host, "/product/glass/", "102")}</ul></body>`;
-  const keys = ["DINAR_CONNECT_STORE_LINK", "DINAR_CONNECT_PUBLIC_PREVIEW", "DINAR_CONNECT_BUY_WINDOW", "DINAR_CONNECT_WOO_CART"] as const;
+  const keys = ["DINAR_CONNECT_STORE_LINK", "DINAR_CONNECT_PUBLIC_PREVIEW", "DINAR_CONNECT_BUY_WINDOW", "DINAR_CONNECT_WOO_CART", "APP_ORIGIN"] as const;
   const previous = keys.map((key) => process.env[key]);
   try {
     for (const key of keys) process.env[key] = "true";
+    process.env.APP_ORIGIN = "https://dinar.acceptance.example"; // framing is checked against the configured site only
     setStoreLinkNetworkForTests({ dns: app.locals.connectDns, network: new ConnectNetwork({ dns: app.locals.connectDns, transport: async () => new Response(page, { headers: { "content-type": "text/html" } }) }) });
     await (await chat(other))(`اربط متجري https://${host}/shop`);
     const row = (await pool.query("select items from connect_public_catalogs where hostname = $1", [host])).rows[0];
@@ -3906,6 +3988,275 @@ await test("site-ownership review: with DINAR_CONNECT_SITE_REVIEW a verified sit
     assert.equal((await submit()).response.status, 200, "documents requested is not a refusal");
   } finally {
     if (previous === undefined) delete process.env.DINAR_CONNECT_SITE_REVIEW; else process.env.DINAR_CONNECT_SITE_REVIEW = previous;
+  }
+});
+await test("fewer steps: link, one «تابع», the code and «تحقق»; the review and the sync are requested alone, and proofs and listed prices renew alone", async () => {
+  const { setStoreLinkNetworkForTests } = await import("../src/ai/connect-store-link-turn");
+  const { extendExpiringSiteProofs } = await import("../src/connect/catalog-refresh");
+  const { refreshListedPublicCatalogs, PUBLIC_REFRESH_MS } = await import("../src/connect/public-catalog");
+  const names = ["DINAR_CONNECT_STORE_LINK", "DINAR_CONNECT_PUBLIC_PREVIEW", "DINAR_CONNECT_LINK_FLOW", "DINAR_CONNECT_LINK_INLINE_BUSINESS", "DINAR_CONNECT_SITE_REVIEW"] as const;
+  const previous = names.map((name) => process.env[name]);
+  const merchant = await register("merchant-few-steps");
+  const conversation = await call("/ai/conversations", merchant, {});
+  const say = async (message: string) => {
+    const turn = await call(`/ai/conversations/${conversation.data.id}/turns`, merchant, { message, clientMessageId: randomUUID() });
+    const done = turn.text.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6))).find((event) => event.type === "complete");
+    const blocks = (done?.assistantMessage?.blocks ?? []) as any[];
+    return { body: String(done?.assistantMessage?.body ?? turn.text.slice(0, 300)), link: blocks.map((b) => b.payload?.advice?.storeLink).find(Boolean), all: JSON.stringify(blocks) };
+  };
+  const host = `steps-${randomUUID().slice(0, 8)}.shop.example`;
+  let head = "", products: [string, string, string][] = [["قميص", "/p/a", "10.000"], ["حذاء", "/p/b", "20.000"]], down = false;
+  const network = new ConnectNetwork({ dns: app.locals.connectDns, transport: async () => {
+    if (down) return new Response("down", { status: 500 });
+    const nodes = products.map(([name, path, price]) => ({ "@type": "Product", name, url: `https://${host}${path}`, offers: { "@type": "Offer", price, priceCurrency: "JOD", availability: "https://schema.org/InStock" } }));
+    return new Response(`<!doctype html><head>${head}<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@graph": nodes })}</script></head>`, { headers: { "content-type": "text/html" } });
+  } });
+  const partnerRow = async () => (await pool.query("select p.id, p.status, b.display_name, b.verification_status from connect_partners p join business_profiles b on b.id = p.business_id where b.owner_user_id = $1", [merchant.id])).rows;
+  const siteRow = async () => (await pool.query("select id, status, valid_until from connect_sites where hostname = $1", [host])).rows[0];
+  const catalogRow = async () => (await pool.query("select * from connect_public_catalogs where hostname = $1", [host])).rows[0];
+  try {
+    for (const name of names) process.env[name] = "true";
+    setStoreLinkNetworkForTests({ dns: app.locals.connectDns, network });
+
+    const scan = await say(`اربط متجري https://${host}/all`);
+    assert.match(scan.all, new RegExp(`تابع ربط ${host}`), "the one button continues with this same site");
+    assert.match(scan.all, /أسجّل نشاطك مجانًا كمسودة/u, "the card says what continuing registers");
+    assert.equal((await partnerRow()).length, 0, "the scan registers nothing");
+
+    const code = await say(`تابع ربط ${host}`);
+    assert.equal(code.link?.view, "CODE", code.body);
+    assert.deepEqual((await partnerRow()).map((row) => [row.status, row.display_name, row.verification_status]), [["DRAFT", host, "DRAFT"]], "a free draft, never verified");
+
+    assert.equal((await say(`تحقق من ${host}`)).link?.view, "NOT_YET", "no code in the page yet");
+    assert.equal((await partnerRow())[0].status, "DRAFT", "nothing is requested before the proof");
+    head = code.link.metaTag;
+    const done = await say(`تحقق من ${host}`);
+    assert.equal(done.link?.view, "VERIFIED", done.body);
+    assert.match(done.body, /أرسلت نشاطك إلى مراجعة جاسم.*مزامنة منتجاتك/su);
+    const [partner] = await partnerRow();
+    assert.equal(partner.status, "PENDING_REVIEW", "requested, not approved");
+    const integrations = async () => (await pool.query("select id, status, revision, kind, endpoint_url from connect_integrations where partner_id = $1", [partner.id])).rows;
+    const [sync] = await integrations();
+    assert.deepEqual([sync.kind, sync.endpoint_url, sync.status === "APPROVED"], ["WEBSITE", `https://${host}/all`, false]);
+    await say(`اربط متجري https://${host}/all`);
+    assert.equal((await integrations()).length, 1, "asking again requests nothing twice");
+
+    // After the admin's two decisions the products arrive by themselves.
+    const pending = (await call(`/connect/partners/${partner.id}`, merchant)).data;
+    const approvedPartner = await call(`/admin/connect/partners/${partner.id}/review`, admin, { decision: "APPROVE", expectedRevision: pending.revision, reason: "Reviewed the verified site of this store" });
+    assert.equal(approvedPartner.response.status, 200, approvedPartner.text);
+    const approvedSync = await call(`/admin/connect/integrations/${sync.id}/review`, admin, { decision: "APPROVE", expectedRevision: sync.revision, reason: "Reviewed the public product page of this store" });
+    assert.equal(approvedSync.response.status, 200, approvedSync.text);
+    await refreshDueConnectCatalogs({ network, limit: 50 });
+    const offers = (await pool.query("select title from connect_offers where integration_id = $1 order by title", [sync.id])).rows.map((row) => row.title);
+    assert.deepEqual(offers.sort(), ["حذاء", "قميص"].sort(), "synced with no step by the owner");
+
+    // The 30-day proof renews while the code is still published, and only then.
+    const day = 86400_000;
+    const before = (await siteRow()).valid_until.getTime();
+    const late = new Date(before - 2 * day);
+    assert.equal(await extendExpiringSiteProofs({ now: new Date(before - 10 * day), dns: app.locals.connectDns, network, limit: 100 }).then(async () => (await siteRow()).valid_until.getTime()), before, "not due yet");
+    const tag = head;
+    head = "";
+    await extendExpiringSiteProofs({ now: late, dns: app.locals.connectDns, network, limit: 100 });
+    assert.equal((await siteRow()).valid_until.getTime(), before, "code removed: never extended");
+    head = tag;
+    await extendExpiringSiteProofs({ now: new Date(late.getTime() + day), dns: app.locals.connectDns, network, limit: 100 });
+    assert.equal((await siteRow()).valid_until.getTime(), late.getTime() + 31 * day);
+
+    // A listed public store: new prices, no new products without a review, positions kept.
+    await pool.query("update connect_public_catalogs set status = 'LISTED', reviewed_by = $2, reviewed_at = now() where hostname = $1", [host, admin.id]);
+    products = [["جديد", "/p/new", "5.000"], ["حذاء", "/p/b", "18.500"]];
+    const listed = await catalogRow();
+    const seenAt = listed.observed_at.getTime();
+    await refreshListedPublicCatalogs({ now: new Date(seenAt + PUBLIC_REFRESH_MS / 2), network, limit: 100 });
+    assert.equal((await catalogRow()).items.find((item: any) => item.title === "حذاء").price.amountMinor, 20000, "at most one read a day");
+    await refreshListedPublicCatalogs({ now: new Date(seenAt + PUBLIC_REFRESH_MS + 1000), network, limit: 100 });
+    const current = await catalogRow();
+    assert.equal(current.status, "LISTED");
+    assert.deepEqual(current.items.map((item: any) => [item.title, item.price?.amountMinor ?? null, item.availability]), listed.items.map((item: any) => (item.title === "حذاء" ? ["حذاء", 18500, "AVAILABLE"] : ["قميص", null, "UNKNOWN"])));
+    down = true;
+    await refreshListedPublicCatalogs({ now: new Date(seenAt + 3 * PUBLIC_REFRESH_MS), network, limit: 100 });
+    assert.deepEqual((await catalogRow()).items, current.items, "a failed read changes nothing");
+  } finally {
+    setStoreLinkNetworkForTests({});
+    names.forEach((name, index) => { if (previous[index] === undefined) delete process.env[name]; else process.env[name] = previous[index]; });
+  }
+});
+await test("a store drawn by JavaScript: its own public list is read, private addresses never are, and doubtful prices stay out", async () => {
+  const { drawnByScript, jsonProductItems, readScriptDrawnStore, scriptCatalogHints } = await import("../src/connect/public-readers");
+  const host = "spa.shop.example";
+  const shell = `<!doctype html><html><head><title>متجر</title><script type="module" src="/assets/index-1.js"></script><script src="https://cdn.other.example/x.js"></script></head><body><div id="root"></div></body></html>`;
+  assert.equal(drawnByScript(shell), true);
+  assert.equal(drawnByScript(`<body><p>${"منتج جميل ".repeat(40)}</p><script src="/a.js"></script></body>`), false);
+  const { storePhotoUrl } = await import("../src/connect/store-photo");
+  const { shopifyProductsJsonItems } = await import("../src/connect/public-readers");
+  for (const bad of ["http://other.example/a.jpg", "https://127.0.0.1/a.jpg", "https://u:p@x.example/a.jpg", "https://x.example:8443/a.jpg", "javascript:alert(1)", "https://localhost/a.jpg", "/logo.svg", "", null, 5]) assert.equal(storePhotoUrl(bad, host), undefined, String(bad));
+  assert.equal(storePhotoUrl({ url: "//cdn.shop.example/a.jpg" }, host), "https://cdn.shop.example/a.jpg");
+  assert.equal(shopifyProductsJsonItems({ products: [{ title: "عطر", handle: "p", images: [{ src: "https://cdn.shopify.com/s/a.jpg?v=1" }], variants: [{ id: 1, price: "2.000", available: true }] }] }, "JOD")[0]?.imageUrl, "https://cdn.shopify.com/s/a.jpg?v=1&width=800");
+  const drawn = scriptCatalogHints('function P(n,s=""){return n.startsWith("/objects/")?`${i}/api/storage${n}`:n}fetch("/api/storefront/products?x")');
+  assert.deepEqual(drawn.photos, [{ from: "/objects/", to: "/api/storage" }]);
+  assert.deepEqual(jsonProductItems([{ title: "شماغ", url: "/product/a", price: "7.500", currency: "KWD", imageUrl: "/objects/uploads/x" }], host, undefined, drawn.photos).map((item) => item.imageUrl), [`https://${host}/api/storage/objects/uploads/x`]);
+  const js = 'const a="/api/admin/products",b="/api/storefront/cart/items",c=`/api/storefront/products?${q}`,d="/shop/products",e=`/product/${p.handle}`,f="/api/me/listings";';
+  assert.deepEqual(scriptCatalogHints(js), { lists: ["/api/storefront/products"], page: { prefix: "/product/", field: "handle" } });
+  const list = { items: [
+    { title: "شماغ أحمر", handle: "شماغ-أحمر", description: "<b>قطن</b>", price: "7.500", currencyCode: "KWD", availableForSale: true, status: "active" },
+    { title: "مسودة", handle: "draft", price: "1.000", currencyCode: "KWD", status: "draft" },
+    { title: "نفد", handle: "sold", price: 3.25, currencyCode: "KWD", availableForSale: false },
+    { title: "خارج", url: "https://evil.example/p/1", price: "1.000", currencyCode: "KWD" },
+  ], pageInfo: {} };
+  const seen: string[] = [];
+  const network = new ConnectNetwork({ dns: app.locals.connectDns, transport: async (request) => {
+    const url = new URL(request.url);
+    seen.push(`${request.method} ${url.hostname}${url.pathname}`);
+    return url.pathname === "/assets/index-1.js" ? new Response(js, { headers: { "content-type": "text/javascript" } }) : url.pathname === "/api/storefront/products" ? Response.json(list) : new Response("no", { status: 404 });
+  } });
+  const items = await readScriptDrawnStore(network, host, shell);
+  assert.deepEqual(seen, [`GET ${host}/assets/index-1.js`, `GET ${host}/api/storefront/products`]);
+  assert.deepEqual(items.map((item) => [item.title, item.targetPath, item.price?.amountMinor ?? null, item.availability]), [
+    ["شماغ أحمر", `/product/${encodeURIComponent("شماغ-أحمر")}`, 7500, "AVAILABLE"],
+    ["نفد", "/product/sold", 3250, "UNAVAILABLE"],
+  ]);
+  assert.equal(items[0]!.description, "قطن");
+  const page = { prefix: "/product/", field: "id" as const };
+  assert.equal(jsonProductItems([{ id: 1, name: "كرسي", price: 2500, currency: "JOD" }], host, page)[0]?.price, null, "2500 may be 25.00: no price is shown");
+  assert.deepEqual(jsonProductItems([{ id: 1, name: "كرسي", price: "9.000", currency: "JOD" }], host), [], "no known page, no item");
+  assert.deepEqual(jsonProductItems({ categories: [{ id: 1, name: "رجالي" }] }, host, page), [], "a category is not a product");
+  // Next.js and similar: the list is inside the page.
+  const next = `<body><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { products: [{ name: "حقيبة", url: "/products/bag", price: { amount: "12.500", currency: "JOD" } }] } } })}</script></body>`;
+  assert.deepEqual((await readScriptDrawnStore(network, host, next)).map((item) => [item.targetPath, item.price?.amountMinor]), [["/products/bag", 12500]]);
+});
+await test("easy link: a pasted store is in the search at once, unverified; rejected stays out; the owner can take it out; the key card tests and stores nothing", async () => {
+  const { setStoreLinkNetworkForTests, apiKeyLinkIntent } = await import("../src/ai/connect-store-link-turn");
+  for (const said of ["اربط متجري بمفتاح", "رابط الاي بي اي وين الصقه في جاسم؟", "عندي رابط API ومفتاح"]) assert.equal(apiKeyLinkIntent(said), true, said);
+  for (const said of ["أريد مفتاح API", "اربط متجري", "بدل المفتاح", "ما هو api؟"]) assert.equal(apiKeyLinkIntent(said), false, said);
+  const chat = async (actor: Actor) => {
+    const conversation = await call("/ai/conversations", actor, {});
+    return async (message: string) => {
+      const turn = await call(`/ai/conversations/${conversation.data.id}/turns`, actor, { message, clientMessageId: randomUUID() });
+      const done = turn.text.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6))).find((event) => event.type === "complete");
+      const blocks = (done?.assistantMessage?.blocks ?? []) as any[];
+      return { body: String(done?.assistantMessage?.body ?? turn.text.slice(0, 300)), surface: blocks.map((b) => b.payload?.displaySurface).find(Boolean), advice: blocks.map((b) => b.payload?.advice).find(Boolean), cards: (blocks.find((b) => b.payload?.universalCards)?.payload?.universalCards?.cards ?? []) as any[] };
+    };
+  };
+  const word = `معطف${randomUUID().slice(0, 4).replace(/[0-9]/g, "")}`;
+  const hostname = `easy-${randomUUID().slice(0, 8)}.shop.example`;
+  let price = "20.000";
+  const page = () => `<!doctype html><link rel="preconnect" href="https://cdn.shopify.com"><script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@type": "Product", name: `${word} شتوي`, image: ["https://photos.shop.example/coat.webp?v=3"], url: `https://${hostname}/p/coat`, offers: { "@type": "Offer", price, priceCurrency: "JOD", availability: "https://schema.org/InStock" } })}</script>`;
+  const keys = ["DINAR_CONNECT_STORE_LINK", "DINAR_CONNECT_PUBLIC_PREVIEW", "DINAR_CONNECT_LINK_FLOW", "DINAR_CONNECT_EASY_LINK", "DINAR_CONNECT_VAULT_KEY"] as const;
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  const network = app.locals.connectNetwork;
+  try {
+    for (const key of keys) process.env[key] = "true";
+    process.env.DINAR_CONNECT_VAULT_KEY = Buffer.alloc(32, 7).toString("base64");
+    setStoreLinkNetworkForTests({ dns: app.locals.connectDns, network: new ConnectNetwork({ dns: app.locals.connectDns, transport: async () => new Response(page(), { headers: { "content-type": "text/html" } }) }) });
+    const ownerSay = await chat(owner), buyerSay = await chat(other);
+    const find = async () => (await buyerSay(`ابحث لدى الشركاء عن ${word}`)).cards.find((c) => c.title.includes(word));
+
+    const linked = await ownerSay(`اربط متجري https://${hostname}/shop`);
+    assert.equal(linked.surface?.testId, "connect-easy", linked.body);
+    assert.match(linked.body, /ظاهرة الآن.*غير موثّق/su);
+    const card = await find();
+    assert.ok(card, "a buyer finds it at once");
+    assert.match(card.sourceLabel, /غير موثّق/u);
+    // The store's own photo, through Jassim's server only: never the store's address in the card.
+    assert.match(card.photo, /^\/api\/connect\/store-photo\/public\/[0-9a-f-]{36}\/[0-9a-f]{24}$/u);
+    assert.doesNotMatch(JSON.stringify(card), /photos\.shop\.example/u);
+    const webp = Buffer.concat([Buffer.from("RIFF\x10\x00\x00\x00WEBPVP8 ", "latin1"), Buffer.from([0xff, 0xfe, 0x00, 0x80])]);
+    const photoReads: string[] = [];
+    let photoBody: Buffer | string = "<html>login</html>";
+    app.locals.connectNetwork = new ConnectNetwork({ dns: app.locals.connectDns, transport: async (request) => { photoReads.push(request.url); return new Response(photoBody as never, { headers: { "content-type": "image/webp" } }); } });
+    const photo = (path: string) => fetch(new URL(path, base));
+    assert.equal((await photo(card.photo)).status, 404, "a page that says it is a photo is not served");
+    photoBody = webp;
+    const served = await photo(card.photo);
+    assert.deepEqual([served.status, served.headers.get("content-type"), served.headers.get("x-content-type-options")], [200, "image/webp", "nosniff"]);
+    assert.ok(Buffer.from(await served.arrayBuffer()).equals(webp), "byte for byte");
+    await photo(card.photo);
+    assert.deepEqual(photoReads, Array(2).fill("https://photos.shop.example/coat.webp?v=3"), "a photo that was read is not read again");
+    assert.equal((await photo(card.photo.replace(/[0-9a-f]{24}$/u, "0".repeat(24)))).status, 404, "no other address can be asked for");
+    app.locals.connectNetwork = network;
+    const row = async () => (await pool.query("select id, status, snapshot_digest, review_reason from connect_public_catalogs where hostname=$1", [hostname])).rows[0];
+    assert.equal((await row()).status, "PENDING_REVIEW", "never recorded as reviewed");
+
+    const coded = await ownerSay(`تابع ربط ${hostname}`);
+    assert.equal(coded.advice?.storeLink?.view, "CODE", coded.body);
+    assert.equal(coded.advice.storeLink.platform, "SHOPIFY", "read from the page, not the address");
+    assert.equal(coded.advice.storeLink.easy, true);
+    const early = await ownerSay(`تحقق من ${hostname}`);
+    assert.equal(early.advice?.storeLink?.view, "NOT_YET");
+    assert.match(early.body, /لم أجد الرمز/u);
+
+    // Taken out by its owner only, then shown again.
+    assert.match((await buyerSay(`أخفِ متجري ${hostname}`)).body, /ليس مربوطًا من حسابك/u);
+    assert.ok(await find(), "a stranger cannot take it out");
+    assert.match((await ownerSay(`أخفِ متجري ${hostname}`)).body, /أوقفت ظهور/u);
+    assert.equal(await find(), undefined);
+    assert.equal((await fetch(new URL(card.photo, base))).status, 404, "its photo goes with it");
+    await ownerSay(`اربط متجري https://${hostname}/shop`);
+    assert.ok(await find());
+
+    // Two accounts, one page: each takes out its own, and the words say when it is still shown.
+    await buyerSay(`اربط متجري https://${hostname}/shop`);
+    assert.match((await ownerSay(`أخفِ متجري ${hostname}`)).body, /من حسابك، لكنه ما زال يظهر/u);
+    await ownerSay(`اربط متجري https://${hostname}/shop`);
+    const mine = async () => (await pool.query("select id, status, snapshot_digest, review_reason from connect_public_catalogs where hostname=$1 and owner_user_id=$2", [hostname, owner.id])).rows[0];
+
+    // Rejected by the admin: out at once, and a changed page or a second link does not bring it back.
+    const now = await mine();
+    assert.equal((await call(`/admin/connect/public-catalogs/${now.id}/review`, admin, { decision: "REJECT", expectedDigest: now.snapshot_digest })).response.status, 200);
+    assert.equal(await find(), undefined);
+    price = "25.000";
+    const again = await ownerSay(`اربط متجري https://${hostname}/shop`);
+    assert.doesNotMatch(again.body, /ظاهرة الآن/u);
+    assert.equal((await mine()).review_reason, "WAS_REJECTED");
+    await pool.query("delete from connect_public_catalogs where hostname=$1 and owner_user_id=$2", [hostname, other.id]);
+    assert.doesNotMatch((await buyerSay(`اربط متجري https://${hostname}/shop`)).body, /ظاهرة الآن/u, "not through another account either");
+    await ownerSay(`اربط متجري https://${hostname}/shop`);
+    assert.equal(await find(), undefined);
+    assert.match((await ownerSay(`أخفِ متجري ${hostname}`)).body, /غير ظاهر/u, "taking it out cannot erase the rejection");
+    assert.ok(await row());
+
+    // The API card.
+    assert.equal((await ownerSay("اربط متجري بمفتاح")).advice?.connectKey, true);
+    const seen: (string | null)[] = [];
+    app.locals.connectNetwork = new ConnectNetwork({ dns: app.locals.connectDns, transport: async (request) => {
+      seen.push(request.headers.get("authorization"));
+      return request.headers.get("authorization") === "Bearer good-key" ? Response.json({ products: [] }) : new Response("{}", { status: 401 });
+    } });
+    const check = (token: string, endpointUrl = `https://${hostname}/api/products`) => call("/connect/api-check", owner, { endpointUrl, credential: { method: "BEARER", token } });
+    const secrets = async () => (await pool.query("select count(*)::int n from connect_secrets")).rows[0].n;
+    const before = await secrets();
+    const good = await check("good-key");
+    assert.deepEqual([good.data.ok, good.data.keyProven], [true, true], good.text);
+    assert.deepEqual(seen, ["Bearer good-key", null]);
+    const bad = await check("bad-key");
+    assert.equal(bad.data.ok, false);
+    assert.match(bad.data.message, /رفض المفتاح/u);
+    assert.doesNotMatch(bad.text + good.text, /good-key|bad-key/u);
+    const calls = seen.length;
+    assert.equal((await check("good-key", "https://127.0.0.1/api")).data.ok, false);
+    assert.equal(seen.length, calls, "a private address is never called");
+    assert.equal(await secrets(), before, "a test stores nothing");
+    // Saved with the request: sealed while it waits for the review, and unusable until then.
+    const site = (await pool.query("select s.id, s.hostname, s.partner_id, b.owner_user_id from connect_sites s join connect_partners p on p.id=s.partner_id join business_profiles b on b.id=p.business_id where b.owner_user_id = any($1) and s.status='VERIFIED' and s.valid_until > now() limit 1", [[owner.id, other.id]])).rows[0];
+    const seller = site.owner_user_id === owner.id ? owner : other;
+    const request = () => call(`/connect/partners/${site.partner_id}/integrations`, seller, { siteId: site.id, kind: "API", name: `نظام ${site.hostname}`, mode: "LIVE", allowedPathPrefixes: ["/"], capabilities: ["EXTERNAL_REFERRAL"], endpointUrl: `https://${site.hostname}/api` });
+    const made = await request();
+    assert.equal(made.response.status, 201, made.text);
+    const sealed = await call(`/connect/integrations/${made.data.id}/credential`, seller, { method: "BEARER", token: "good-key" });
+    assert.equal(sealed.response.status, 201, sealed.text);
+    assert.doesNotMatch(sealed.text, /good-key/u);
+    assert.equal((await pool.query("select status from connect_integrations where id=$1", [made.data.id])).rows[0].status, "PENDING_REVIEW");
+    assert.equal((await call(`/connect/integrations/${made.data.id}/verify`, seller, { toolId: randomUUID() })).response.status, 409);
+    delete process.env.DINAR_CONNECT_EASY_LINK;
+    assert.equal((await check("good-key")).response.status, 404);
+    const plain = await request();
+    assert.equal((await call(`/connect/integrations/${plain.data.id}/credential`, seller, { method: "BEARER", token: "good-key" })).response.status, 409, "off: after the approval only, as before");
+  } finally {
+    for (const key of keys) if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key];
+    app.locals.connectNetwork = network;
+    setStoreLinkNetworkForTests({});
   }
 });
 after(async () => {

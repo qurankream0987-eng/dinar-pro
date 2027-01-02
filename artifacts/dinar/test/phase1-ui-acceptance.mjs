@@ -463,8 +463,10 @@ async function answerDraftQuestions(conversationId, userTurns, answers, publishB
   const used = new Map();
   for (let step = 0; step < 12; step += 1) {
     const question = await latestAssistantBody(conversationId, userTurns + step);
-    if (await publishButton.isVisible()) break;
     const match = answers.find(([pattern]) => pattern.test(question));
+    // The card shows its publish button from the start and opens it when nothing is missing, so a
+    // question that is still asked is answered; the photo and the number follow after this.
+    if (await publishButton.last().isVisible() && (!match || (await publishButton.last().isEnabled()))) break;
     assert.ok(match, `unexpected draft question: ${question.slice(0, 300)}`);
     used.set(match[1], (used.get(match[1]) ?? 0) + 1);
     if (used.get(match[1]) > 1) {
@@ -475,7 +477,7 @@ async function answerDraftQuestions(conversationId, userTurns, answers, publishB
     }
     await sendTurn(match[1]);
   }
-  await publishButton.waitFor();
+  await publishButton.last().waitFor();
 }
 
 /**

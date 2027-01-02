@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import {
   db,
   marketLegalCapabilityApprovals,
   marketLegalCapabilityEvents,
+  marketAudit,
   marketLegalIntakes,
   markets,
   securityIncidentEvents,
@@ -729,4 +730,83 @@ export async function transitionSecurityIncident(input: {
     });
     return incidentView(updated);
   });
+}
+
+/**
+ * Jassim's own paid services (ads and Jassim Bird campaigns) in a market: owner decision 2026-12-29
+ * («اصلحه»). The country file's counsel signature and machine test certificate cannot be recorded by
+ * any path today, so for Jassim's own services the owner's recorded approval, with the reference of the
+ * lawyer's review he typed, is enough. The approval lives in the market's audit log (who, when, reference);
+ * the newest approval or stop decides. Buyer-to-seller payments (lib/whop/checkout.ts) keep the full gate,
+ * and a suspended country file still closes everything.
+ */
+export const PLATFORM_PAYMENT_APPROVED = "PLATFORM_PAYMENT_APPROVED";
+export const PLATFORM_PAYMENT_STOPPED = "PLATFORM_PAYMENT_STOPPED";
+
+async function latestPlatformPaymentDecision(marketId: string, tx: any) {
+  const [row] = await tx
+    .select({ action: marketAudit.action, data: marketAudit.data, actorId: marketAudit.actorId, createdAt: marketAudit.createdAt })
+    .from(marketAudit)
+    .where(and(eq(marketAudit.marketId, marketId), inArray(marketAudit.action, [PLATFORM_PAYMENT_APPROVED, PLATFORM_PAYMENT_STOPPED])))
+    .orderBy(desc(marketAudit.createdAt))
+    .limit(1);
+  return row as { action: string; data: Record<string, unknown>; actorId: string; createdAt: Date } | undefined;
+}
+
+export async function assertPlatformPaymentAllowed(marketId: string, tx: any = db, env: Environment = process.env) {
+  if (!marketLegalGateEnforced(env)) return;
+  const [intake] = await tx
+    .select({ activationStatus: marketLegalIntakes.activationStatus })
+    .from(marketLegalIntakes)
+    .where(eq(marketLegalIntakes.marketId, marketId))
+    .limit(1);
+  if (intake?.activationStatus === "SUSPENDED")
+    reject(409, "MARKET_SUSPENDED", "هذه الدولة موقوفة قانونياً");
+  // The full legal path still counts where it was ever completed.
+  const row = await readCapability(marketId, "ELECTRONIC_PAYMENT", tx);
+  if (row?.status === "ENABLED") return;
+  if ((await latestPlatformPaymentDecision(marketId, tx))?.action === PLATFORM_PAYMENT_APPROVED) return;
+  reject(409, "MARKET_CAPABILITY_NOT_ENABLED", "الدفع الإلكتروني غير مفعّل في هذه الدولة بعد");
+}
+
+/** The owner: DINAR_LEGAL_OWNER_IDS or OWNER_IDS. */
+export function isPaymentOwner(actorId: string, env: Environment = process.env) {
+  return configuredActorIds(env.DINAR_LEGAL_OWNER_IDS).has(actorId) || configuredActorIds(env.OWNER_IDS).has(actorId);
+}
+
+/**
+ * Records the owner's approval of electronic payment for Jassim's own services in each named market, with
+ * the reference of the lawyer's review: one audit row per market (who, when, reference). A market already
+ * approved is left as it is.
+ */
+export async function ownerOpenPlatformPayments(input: { actorId: string; marketIds: string[]; reference: string; env?: Environment }) {
+  const env = input.env ?? process.env;
+  if (!isPaymentOwner(input.actorId, env)) reject(403, "OWNER_REQUIRED", "فتح الدفع الإلكتروني قرار مالك جاسم فقط");
+  const reference = requireReference(input.reference, "مرجع مراجعة المحامي");
+  const opened: string[] = [];
+  const alreadyOpen: string[] = [];
+  for (const marketId of [...new Set(input.marketIds)]) {
+    await db.transaction(async (tx) => {
+      await assertAdminActor(input.actorId, tx);
+      await requireMarket(marketId, tx);
+      if ((await latestPlatformPaymentDecision(marketId, tx))?.action === PLATFORM_PAYMENT_APPROVED) { alreadyOpen.push(marketId); return; }
+      await tx.insert(marketAudit).values({ id: randomUUID(), marketId, actorId: input.actorId, action: PLATFORM_PAYMENT_APPROVED, data: { lawyerReviewReference: reference, scope: "JASSIM_OWN_SERVICES", approvedAt: new Date().toISOString() } });
+      opened.push(marketId);
+    });
+  }
+  return { opened, alreadyOpen, reference };
+}
+
+/** Any administrator can stop Jassim's own paid services in a market; reopening needs the owner again. */
+export async function stopPlatformPayments(actorId: string, marketIds: string[]) {
+  const stopped: string[] = [];
+  for (const marketId of [...new Set(marketIds)]) {
+    await db.transaction(async (tx) => {
+      await assertAdminActor(actorId, tx);
+      if ((await latestPlatformPaymentDecision(marketId, tx))?.action !== PLATFORM_PAYMENT_APPROVED) return;
+      await tx.insert(marketAudit).values({ id: randomUUID(), marketId, actorId, action: PLATFORM_PAYMENT_STOPPED, data: { stoppedAt: new Date().toISOString() } });
+      stopped.push(marketId);
+    });
+  }
+  return stopped;
 }

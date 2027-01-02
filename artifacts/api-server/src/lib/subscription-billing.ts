@@ -17,6 +17,7 @@ import { z } from "zod";
 import { billingWebhookEvents, businessSubscriptions, db } from "@workspace/db";
 import { AI_TIER_ENTITLEMENTS, type AiPlanTier } from "./ai-usage-policy";
 import { logger } from "./logger";
+import { inTestPayment, TEST_PROVIDER_KEY } from "./test-payments";
 
 export const SUBSCRIPTION_STATUSES = ["PENDING", "ACTIVE", "PAST_DUE", "CANCEL_AT_PERIOD_END", "CANCELLED", "EXPIRED", "PAYMENT_FAILED"] as const;
 export type SubscriptionStatus = (typeof SUBSCRIPTION_STATUSES)[number];
@@ -102,7 +103,8 @@ export interface SubscriptionBillingProvider {
 const registered = new Map<string, SubscriptionBillingProvider>();
 /** Registration is server code, never configuration from a request; production has none yet. */
 export function registerSubscriptionBillingProvider(provider: SubscriptionBillingProvider) {
-  if (process.env.NODE_ENV === "production" && process.env.DINAR_LIVE_PROVIDERS_ENABLED !== "true")
+  // The Sandbox of test payments moves no money.
+  if (provider.providerKey !== TEST_PROVIDER_KEY && process.env.NODE_ENV === "production" && process.env.DINAR_LIVE_PROVIDERS_ENABLED !== "true")
     throw new Error("Live billing providers are disabled");
   registered.set(provider.providerKey, provider);
 }
@@ -111,13 +113,18 @@ export function unregisterSubscriptionBillingProvider(providerKey: string) {
 }
 /** The one registered adapter (ambiguous registrations select none). */
 export function getSubscriptionBillingProvider(): SubscriptionBillingProvider | undefined {
-  return registered.size === 1 ? [...registered.values()][0] : undefined;
+  if (inTestPayment()) return registered.get(TEST_PROVIDER_KEY);
+  const real = [...registered.values()].filter((provider) => provider.providerKey !== TEST_PROVIDER_KEY);
+  return real.length === 1 ? real[0] : undefined;
 }
+/** The provider that bills an existing subscription, whoever asks. */
+export const subscriptionBillingProviderOf = (providerKey: string) => registered.get(providerKey);
 export function subscriptionBillingStatus() {
+  const connected = Boolean(getSubscriptionBillingProvider());
   return {
-    connected: registered.size === 1,
-    providers: [...registered.keys()],
-    mode: registered.size === 1 ? ("REGISTERED_ADAPTER" as const) : ("NOT_CONNECTED" as const),
+    connected,
+    providers: [...registered.keys()].filter((key) => (key === TEST_PROVIDER_KEY) === inTestPayment()),
+    mode: connected ? ("REGISTERED_ADAPTER" as const) : ("NOT_CONNECTED" as const),
     note: "لا يوجد مزود فوترة حيّ؛ الاشتراك الحالي محاكاة بلا تحويل أموال (TEST_NO_TRANSFER) ولا يتجدد تلقائيًا.",
   };
 }
@@ -173,6 +180,8 @@ export async function applyBillingEvent(providerKey: string, event: BillingWebho
     };
     const [subscription] = await tx.select().from(businessSubscriptions).where(eq(businessSubscriptions.id, event.subscriptionId)).for("update");
     if (!subscription) return record("REJECTED", "UNKNOWN_SUBSCRIPTION", null);
+    // The Sandbox settles only what it opened, and the real provider never settles a test.
+    if ((subscription.providerKey === TEST_PROVIDER_KEY) !== (providerKey === TEST_PROVIDER_KEY)) return record("REJECTED", "PROVIDER_MISMATCH", subscription.id);
     // A concurrent delivery of the same event waited on the row lock: answer it from the record.
     const [already] = await tx.select().from(billingWebhookEvents).where(and(eq(billingWebhookEvents.providerKey, providerKey), eq(billingWebhookEvents.providerEventId, event.id)));
     if (already) return { duplicate: true, status: already.status as "APPLIED" | "IGNORED" | "REJECTED", failureCode: already.failureCode };

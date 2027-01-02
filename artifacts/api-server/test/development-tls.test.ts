@@ -166,11 +166,11 @@ test("clone migration accepts only the reviewed journal (every entry hashed and 
     sha256: createHash("sha256").update(readFileSync(new URL(`${tag}.sql`, migrations))).digest("hex"),
   }));
   assert.equal(entries.length, EXPECTED_JOURNAL_ENTRIES);
-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-39)?.tag, "0092_driver_public_card");
-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-38)?.tag, "0093_ad_personalization");
+  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-57)?.tag, "0092_driver_public_card");
+  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-56)?.tag, "0093_ad_personalization");
   // 0094 stays the Arab-markets migration already applied on Acceptance; the Ads migrations follow it.
-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-37)?.tag, "0094_arab_markets_open_at_launch");
-  assert.deepEqual(REVIEWED_PENDING_MIGRATIONS.slice(-36).map(({ tag }) => tag), [
+  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-55)?.tag, "0094_arab_markets_open_at_launch");
+  assert.deepEqual(REVIEWED_PENDING_MIGRATIONS.slice(-54).map(({ tag }) => tag), [
     "0095_ad_catalog_completion",
     "0096_ad_placement_preferences",
     "0097_ad_creative_reviews",
@@ -207,6 +207,24 @@ test("clone migration accepts only the reviewed journal (every entry hashed and 
     "0128_account_media_usage",
     "0129_paid_extras",
     "0130_account_voice_preferences",
+    "0131_partner_model_price",
+    "0132_account_places",
+    "0133_saved_cards",
+    "0134_order_preferences",
+    "0135_order_deliveries",
+    "0136_sales_agent",
+    "0137_sales_store_package",
+    "0138_store_ad_orders",
+    "0139_connect_offer_photo",
+    "0140_search_rewrites",
+    "0141_partner_registry",
+    "0142_delivery_events",
+    "0143_delivery_fare",
+    "0144_delivery_own",
+    "0145_driver_work",
+    "0146_fixed_driver",
+    "0147_ride_requests",
+    "0148_candidate_contact_email",
   ]);
   // Drizzle applies a migration only if its journal timestamp is newer than the last applied one:
   // an out-of-order `when` is skipped silently (found 2026-11-25 when 0067 outdated 0068/0069).

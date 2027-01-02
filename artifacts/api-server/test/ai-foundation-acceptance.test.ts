@@ -489,8 +489,8 @@ test("AI-F06 a repeated comparison is blocked and the verified comparison is ret
   toolSequenceCalls.delete(text);
   calls = 0;
   const reply = await say(user.cookie, user.conv, text, clientMessageId);
-  assert.equal(calls, 3, "the duplicate is stopped before a fourth model call");
-  assert.match(reply.body, /تكرر/u);
+  assert.equal(calls, 4, "the duplicate is not executed; the fourth and last model call has no tools");
+  assert.doesNotMatch(reply.body, /تكرر/u, "an answer, not a notice about the loop");
   assert.equal(reply.payload.surface, "COMPARISON", reply.body);
   assert.equal((await resultSetsFor(clientMessageId)).length, 1);
   assert.equal(await cartLines(user.id), 0);
@@ -516,6 +516,41 @@ test("AI-F07 the call limit stops a fourth read and returns the verified compari
   assert.match(reply.body, /الحد الآمن/u);
   assert.equal(reply.payload.surface, "COMPARISON", reply.body);
   assert.equal((await resultSetsFor(clientMessageId)).length, 1, "the refused fourth call created no result set");
+});
+
+test("AI-F07c a question for advice with nothing listed is answered with the advice, not an empty search", async () => {
+  const user = await fresh();
+  const text = `شو بتنصحني أشتري لابتوب ${run} للدراسة وميزانيتي 300؟`;
+  const advice = "للدراسة تكفي ذاكرة 8 ومعالج حديث وشاشة 14 بوصة؛ اختبر البطارية قبل الشراء.";
+  script.unshift({ key: text, toolSequence: [{ name: "searchListings", arguments: { query: `حاسوب نادر ${run}` } }], reply: advice });
+  toolSequenceCalls.delete(text);
+  const reply = await say(user.cookie, user.conv, text, randomUUID());
+  assert.match(reply.body, /ذاكرة 8/u);
+  assert.match(reply.body, /لا توجد الآن في جاسم عروض مطابقة/u);
+  // The model read by budget alone: what came back is not what was asked about, so the advice still answers.
+  const again = `شو بتنصحني أشتري منظار للرحلات وميزانيتي 9000؟`;
+  script.unshift({ key: again, toolSequence: [{ name: "searchListings", arguments: { filters: [{ field: "price", operator: "lte", value: 9000 }] } }], reply: "للرحلات يكفي تكبير 8 مع عدسة 42؛ جرّبه قبل الشراء." });
+  toolSequenceCalls.delete(again);
+  assert.match((await say(user.cookie, user.conv, again, randomUUID())).body, /تكبير 8.*لا توجد الآن في جاسم عروض مطابقة/su);
+});
+
+test("AI-F07d advice about offers sends the offers before the advice is written; other questions do not", async () => {
+  const user = await fresh();
+  await publish("fast-a", `كاميرا ${run} للسفر`, "120");
+  // Jassim makes the search itself when advice names an item, and does not offer it to the model again.
+  const events = async (text: string, toolSequence: { name: string; arguments: Record<string, unknown> }[] = []) => {
+    script.unshift({ key: text, toolSequence, reply: "كاميرا السفر الخفيفة أريح للحمل طوال اليوم؛ جرّب العدسة والبطارية قبل الشراء." });
+    toolSequenceCalls.delete(text);
+    const response = await fetch(`${origin}/api/ai/conversations/${user.conv}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie: user.cookie, origin }, body: JSON.stringify({ message: text, clientMessageId: randomUUID() }) });
+    return (await response.text()).split("\n").filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5)));
+  };
+  const seen = await events(`شو بتنصحني أشتري كاميرا ${run}؟`);
+  const cards = seen.findIndex((event) => event.type === "cards");
+  assert.ok(cards >= 0 && cards < seen.findIndex((event) => event.type === "delta"), JSON.stringify(seen.map((event) => event.type)));
+  assert.deepEqual(seen[cards].block.payload.listings.map((listing: any) => listing.title), [`كاميرا ${run} للسفر`]);
+  const final = seen.find((event) => event.type === "complete").assistantMessage.blocks[0].payload;
+  assert.equal(final.resultSetId, seen[cards].block.payload.resultSetId, "the same card, completed in place");
+  assert.ok(!(await events(`هل عندكم كاميرا ${run} رمادية؟`, [{ name: "searchListings", arguments: { query: `كاميرا ${run}` } }])).some((event) => event.type === "cards"));
 });
 
 test("AI-F07b a read outside the compared listings replaces the comparison (same rule as search)", async () => {

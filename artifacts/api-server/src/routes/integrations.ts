@@ -3,6 +3,8 @@
  * preview / checkout contract, and the billing webhook intake. Nothing here reports a provider
  * as connected unless an adapter is actually registered, and nothing simulates a payment.
  */
+import { paymentStatus } from "../lib/payment-status";
+import { canSendEmail } from "../lib/resend-email";
 import { randomUUID } from "node:crypto";
 import { recentWebSearchUsage } from "../ai/search-providers";
 import { embeddingUsageReport, recentEmbeddingUsage } from "../ai/semantic-embeddings";
@@ -22,7 +24,8 @@ import { accessPlanFor, aiPlanFor, assertPlanEligibility, businessPlans } from "
 import { getCommercialPolicy } from "../lib/commercial-policy";
 import { planChangeKind, planCodeOfProduct } from "../lib/subscription-plans";
 import { subscriptionEconomics } from "../lib/subscription-economics";
-import { startExtraCheckout } from "../lib/paid-extras";
+import { quotaOfferView, startExtraCheckout } from "../lib/paid-extras";
+import { cardChargeState, cardFields, chargeSavedCard, confirmCardSetup, forgetCard, jassimPayEnabled, savedCardView, saveTypedCard, startCardSetup } from "../lib/saved-card";
 import { configuredAppOrigin, startSubscriptionCheckout, subscriptionCheckoutStatus } from "../lib/subscription-checkout";
 import { getSubscriptionBillingProvider, planChangePreview, receiveBillingWebhook, subscriptionBillingStatus, tierOfEntitlements } from "../lib/subscription-billing";
 import { retentionPolicy } from "../lib/privacy-rights";
@@ -143,9 +146,67 @@ router.post("/business/subscription-checkout", requireAuth, async (req, res) => 
 });
 
 /** A one-time extra (voice top-up, more listings): opens the provider's page; nothing is given before its signed event. */
+router.get("/account/quota-offer", requireAuth, async (req, res) => {
+  res.set("Cache-Control", "no-store").json((await quotaOfferView(req.actor!.id, await marketFor(req))) ?? { offers: [], upgrades: [] });
+});
 router.post("/account/extras/checkout", requireAuth, async (req, res) => {
-  const { product } = z.object({ product: z.enum(["VOICE_TOPUP", "EXTRA_LISTINGS"]) }).strict().parse(req.body);
+  const { product } = z.object({ product: z.enum(["VOICE_TOPUP", "EXTRA_LISTINGS", "SALES_STORE_WEEK", "SALES_STORE_MONTH"]) }).strict().parse(req.body);
   res.status(201).json(await startExtraCheckout({ userId: req.actor!.id, market: await marketFor(req), product }));
+});
+
+const CheckoutId = z.string().regex(/^ch_[A-Za-z0-9]{1,80}$/);
+/** The payment card asks what was confirmed; the answer is our record of the provider's signed events. */
+router.get("/account/payments/:checkoutId", requireAuth, async (req, res) => {
+  const checkoutId = CheckoutId.parse(req.params.checkoutId);
+  const status = await paymentStatus(req.actor!.id, checkoutId);
+  if (!status) throw Object.assign(new Error("عملية الدفع غير موجودة"), { status: 404, code: "PAYMENT_NOT_FOUND", expose: true });
+  // The buyer's own confirmed email fills the payment form; it leaves only while there is something to pay.
+  const { email, emailVerifiedAt } = req.actor!;
+  const pending = status.state === "PENDING";
+  const savedCard = await savedCardView(req.actor!.id);
+  const fields = pending && status.price ? cardFields(status.price) : undefined;
+  const form = email && emailVerifiedAt ? fields : undefined;
+  // One rule for every way to pay (secure fields, the ready form, a subscription): the account's email is
+  // confirmed once first, where a code can be sent.
+  const confirmEmail = pending && !(email && emailVerifiedAt) && Boolean(cardFields()) && canSendEmail();
+  const charge = pending && savedCard ? await cardChargeState(checkoutId) : undefined;
+  res.set("Cache-Control", "no-store").json({ ...status, ...(pending && email && emailVerifiedAt ? { email } : {}), ...(savedCard ? { savedCard } : {}), ...(charge ? { charge } : {}), ...(form ? { form } : {}), ...(confirmEmail ? { confirmEmail } : {}) });
+});
+/** «نعم» to the price on the card: charges the saved card for this checkout only, at that price only. */
+router.post("/account/payments/:checkoutId/charge", requireAuth, async (req, res) => {
+  const checkoutId = CheckoutId.parse(req.params.checkoutId);
+  const price = z.object({ priceMinor: z.number().int().positive(), currencyCode: z.string().regex(/^[A-Z]{3}$/) }).strict().parse(req.body);
+  res.set("Cache-Control", "no-store").json(await chargeSavedCard({ userId: req.actor!.id, checkoutId, ...price }));
+});
+/** The card typed in the provider's secure fields: a single-use token comes here, never a card number. */
+const CardToken = z.string().regex(/^ctok_[A-Za-z0-9_-]{1,200}$/);
+const needEmail = () => Object.assign(new Error("أكّد بريدك في حسابك أولًا."), { status: 409, code: "EMAIL_NOT_CONFIRMED", expose: true });
+router.post("/account/payments/:checkoutId/confirm", requireAuth, async (req, res) => {
+  const checkoutId = CheckoutId.parse(req.params.checkoutId);
+  const { confirmationToken: token, ...price } = z.object({ confirmationToken: CardToken, priceMinor: z.number().int().positive(), currencyCode: z.string().regex(/^[A-Z]{3}$/) }).strict().parse(req.body);
+  const { id: userId, email, emailVerifiedAt } = req.actor!;
+  if (!email || !emailVerifiedAt) throw needEmail();
+  res.set("Cache-Control", "no-store").json(await chargeSavedCard({ userId, checkoutId, ...price, typed: { token, email } }));
+});
+/** The saved card: opened with the person's consent, confirmed from the provider, deleted at any time. */
+router.post("/account/saved-card/setup", requireAuth, async (req, res) => {
+  const { email, emailVerifiedAt } = req.actor!;
+  const { hosted } = z.object({ consent: z.literal(true), hosted: z.literal(true).optional() }).strict().parse(req.body);
+  if (!(email && emailVerifiedAt) && jassimPayEnabled() && cardFields() && canSendEmail()) return void res.set("Cache-Control", "no-store").json({ confirmEmail: true });
+  res.status(201).set("Cache-Control", "no-store").json({ ...(await startCardSetup(req.actor!.id, Boolean(!hosted && email && emailVerifiedAt))), ...(email && emailVerifiedAt ? { email } : {}) });
+});
+router.post("/account/saved-card/confirm", requireAuth, async (req, res) => {
+  const { confirmationToken } = z.object({ confirmationToken: CardToken.optional() }).strict().parse(req.body ?? {});
+  const { id: userId, email, emailVerifiedAt } = req.actor!;
+  if (confirmationToken) {
+    if (!email || !emailVerifiedAt) throw needEmail();
+    return void res.status(202).set("Cache-Control", "no-store").json(await saveTypedCard(userId, confirmationToken, email));
+  }
+  const saved = await confirmCardSetup(userId);
+  res.status(saved ? 200 : 202).set("Cache-Control", "no-store").json(saved ?? { pending: true });
+});
+router.delete("/account/saved-card", requireAuth, async (req, res) => {
+  res.set("Cache-Control", "no-store").json(await forgetCard(req.actor!.id));
 });
 
 /** The return page asks the server; `?checkout=` in the URL is only a pointer, never proof of payment. */

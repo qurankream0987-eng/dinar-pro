@@ -11,6 +11,7 @@ import type { ConnectCatalogImportInputItemsItemDeal } from './connectCatalogImp
 import type { ConnectCatalogImportInputItemsItemKind } from './connectCatalogImportInputItemsItemKind';
 import type { ConnectCatalogImportInputItemsItemOptionsItem } from './connectCatalogImportInputItemsItemOptionsItem';
 import type { ConnectCatalogImportInputItemsItemPrice } from './connectCatalogImportInputItemsItemPrice';
+import type { ConnectCatalogImportInputItemsItemTrade } from './connectCatalogImportInputItemsItemTrade';
 
 export type ConnectCatalogImportInputItemsItem = {
   /** @pattern ^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$ */
@@ -45,5 +46,11 @@ export type ConnectCatalogImportInputItemsItem = {
   attributes: ConnectCatalogImportInputItemsItemAttributesItem[];
   /** @maxItems 4 */
   options?: ConnectCatalogImportInputItemsItemOptionsItem[];
+  /**
+     * @maxLength 1000
+     * @pattern ^https:\/\/[^\s"'<>\\]+$
+     */
+  imageUrl?: string;
+  trade?: ConnectCatalogImportInputItemsItemTrade;
   deal?: ConnectCatalogImportInputItemsItemDeal;
 };

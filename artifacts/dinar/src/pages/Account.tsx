@@ -39,11 +39,13 @@ import {
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, useAccount } from "@/account/Account";
+import { putFile } from "@/lib/upload-file";
 import { usePolicyIndex } from "@/pages/Policies";
 import {ConnectAttributionPrivacy} from "@/features/ConnectAttributionPrivacy";
 import { VoiceConsentSettings } from "@/features/VoiceConsentSettings";
 import { AdPersonalizationSettings } from "@/features/AdPersonalizationSettings";
 import { AdPlacementPreferences } from "@/features/AdPlacementPreferences";
+import { SavedPlace } from "@/features/place/SavedPlace";
 import { friendlyError } from "@/lib/errors";
 import { longDate } from "@/lib/format";
 import { useTheme, type ThemePreference } from "@/lib/theme";
@@ -69,7 +71,7 @@ function countryName(
 /* ---------------------------------------------------------------- Profile */
 
 export function ProfilePage() {
-  const { user, market, markets, logout, refresh, checkoutEnabled } = useAccount();
+  const { user, market, markets, logout, refresh, checkoutEnabled, directOrders } = useAccount();
   const dashboard = useGetDashboard();
   const { open } = useMarketSheet();
   const [error, setError] = useState("");
@@ -108,12 +110,7 @@ export function ProfilePage() {
         size: file.size,
         contentType: file.type,
       });
-      const uploaded = await fetch(upload.uploadURL, {
-        method: "PUT",
-        credentials: "omit",
-        headers: { "Content-Type": file.type },
-        body: file,
-      });
+      const uploaded = await putFile(upload.uploadURL, file);
       if (!uploaded.ok) throw new Error("تعذر رفع الصورة. حاول مرة أخرى.");
       await api("/account/profile-avatar", "PUT", {
         objectPath: upload.objectPath,
@@ -237,7 +234,7 @@ export function ProfilePage() {
       )}
 
       <div className="mb-5 grid grid-cols-4 gap-2">
-        {shortcuts.filter((s) => checkoutEnabled || s.href !== "/orders").map((s) => (
+        {shortcuts.filter((s) => checkoutEnabled || directOrders || s.href !== "/orders").map((s) => (
           <Link
             key={s.href}
             href={s.href}
@@ -442,7 +439,7 @@ export function SettingsPage() {
           <ListRow
             onClick={() => window.location.assign("/admin/refunds")}
             icon={<Shield size={19} />}
-            title="استرداد مدفوعات Whop"
+            title="استرداد مدفوعات البطاقة"
             description="استرداد كامل أو جزئي لدفعة محصّلة، ومتابعة حالة كل استرداد"
             trailing={<span className="text-sm font-semibold text-primary">فتح</span>}
             testId="link-settings-admin-refunds"
@@ -951,7 +948,7 @@ export function NotificationsPage() {
 }
 
 function AccountEditor() {
-  const { user, refresh, logout } = useAccount();
+  const { user, refresh, logout, placeSharing } = useAccount();
   const [name, setName] = useState(user?.displayName ?? "");
   const [city, setCity] = useState(user?.city ?? "");
   const [area, setArea] = useState(user?.area ?? "");
@@ -1029,6 +1026,7 @@ function AccountEditor() {
           حفظ البيانات
         </Button>
       </form>
+      {placeSharing && <SavedPlace />}
       <details className="border-t border-border pt-3">
         <summary className="cursor-pointer py-2 font-semibold">
           تغيير كلمة المرور
@@ -1112,7 +1110,7 @@ function LegalSettings() {
         testId="link-settings-policies"
       />
       <ListRow href="/policies/account-deletion" icon={<Info size={19} />} title="بياناتك وحذف الحساب" description="ما نحفظه، وكيف تطلب نسخة منه أو حذفه. الذاكرة بين المحادثات معطّلة ما لم تفعّلها." testId="link-settings-data" />
-      <ListRow href="/orders" icon={<LifeBuoy size={19} />} title="الدعم والشكاوى" description="للطلبات: افتح الطلب واستخدم «الإبلاغ عن مشكلة». بريد التواصل الرسمي للخصوصية يُضاف بعد اعتماد الجهة القانونية." testId="link-settings-support" />
+      <ListRow href="/orders" icon={<LifeBuoy size={19} />} title="الدعم والشكاوى" description="للطلبات: افتح الطلب واستخدم «الإبلاغ عن مشكلة». ولغيرها راسلنا من صفحة شروط الاستخدام." testId="link-settings-support" />
     </ListGroup>
   );
 }

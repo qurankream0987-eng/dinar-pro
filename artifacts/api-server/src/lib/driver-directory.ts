@@ -14,6 +14,8 @@ import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
 import { db, driverProfiles, users } from "@workspace/db";
 import { publicPhoneOf } from "./publication-requirements";
 import { VEHICLE_LABELS, type VehicleType } from "./driver";
+import { nearestFirst } from "./my-place";
+import type { Point } from "../ai/places";
 import type { marketFor } from "./markets";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -120,9 +122,10 @@ export async function setDriverPublicContact(input: { userId: string; market: Ma
 }
 
 /** Drivers a buyer may contact now: approved, available, active, in this market, with a published number. */
-export async function searchAvailableDrivers(market: Market, input: { city?: string; limit?: number } = {}): Promise<PublicDriver[]> {
+export async function searchAvailableDrivers(market: Market, input: { city?: string; limit?: number; near?: Point; exclude?: string } = {}): Promise<PublicDriver[]> {
   const city = input.city?.trim().slice(0, 60);
-  const rows = await db
+  const limit = Math.min(input.limit ?? 6, 6);
+  let rows = await db
     .select({ profile: driverProfiles, name: users.displayName, avatar: users.avatarObjectPath })
     .from(driverProfiles)
     .innerJoin(users, eq(users.id, driverProfiles.userId))
@@ -138,15 +141,21 @@ export async function searchAvailableDrivers(market: Market, input: { city?: str
         : []),
     ))
     .orderBy(asc(driverProfiles.updatedAt), asc(driverProfiles.id))
-    .limit(Math.min(input.limit ?? 6, 6));
+    .limit(input.near || input.exclude ? 200 : limit);
+  if (input.exclude) rows = rows.filter(({ profile }) => profile.userId !== input.exclude);
+  if (input.near) {
+    const order = await nearestFirst(market.id, input.near, rows.map(({ profile }) => profile));
+    rows = order.map((profile) => rows.find((row) => row.profile === profile)!);
+  }
+  rows = rows.slice(0, limit);
   const drivers: PublicDriver[] = [];
   for (const { profile, name, avatar } of rows) {
     const phone = publicPhoneOf(profile.publicPhone, market.id);
     if (!phone) continue;
     drivers.push({
       id: profile.id,
-      name,
-      vehicle: profile.vehicleType ? VEHICLE_LABELS[profile.vehicleType as VehicleType] ?? null : null,
+      name: profile.companyName ?? name,
+      vehicle: profile.companyName ? "شركة توصيل" : profile.vehicleType ? VEHICLE_LABELS[profile.vehicleType as VehicleType] ?? null : null,
       serviceCity: profile.serviceCity,
       phone,
       priceNote: profile.deliveryPriceNote,

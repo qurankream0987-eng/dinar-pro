@@ -18,12 +18,15 @@ const LABEL: Record<ListingAcceptedPayments["methods"][number], string> = {
 
 export const NO_PAYMENT_DECLARED_TEXT = "لم يحدد البائع طريقة الدفع — اتفق معه مباشرة";
 
+/** The order form offers the ways a seller may be paid directly, and the seller accepts the order with the one chosen. */
+export const PAYMENT_CHOSEN_IN_ORDER_TEXT = "تختارها عند الشراء، مثل الدفع نقدًا عند اللقاء، ويوافق عليها البائع";
+
 export function acceptedPaymentLabels(accepted: ListingAcceptedPayments | undefined): string[] {
   if (!accepted?.methods?.length) return [];
   return accepted.methods.map((method) => (method === "OTHER" && accepted.otherLabel ? accepted.otherLabel : LABEL[method] ?? method));
 }
 
-export function PaymentAndContactSection({ acceptedPayments, children }: { acceptedPayments?: ListingAcceptedPayments; children?: ReactNode }) {
+export function PaymentAndContactSection({ acceptedPayments, ordersHere, children }: { acceptedPayments?: ListingAcceptedPayments; ordersHere?: boolean; children?: ReactNode }) {
   const labels = acceptedPaymentLabels(acceptedPayments);
   return (
     <section
@@ -34,7 +37,7 @@ export function PaymentAndContactSection({ acceptedPayments, children }: { accep
     >
       <h2 id="payment-contact-heading" className="text-sm font-bold">الدفع والتواصل مع البائع</h2>
       <div data-testid="payment-methods">
-        <p className="text-xs text-muted-foreground">طرق الدفع التي حددها البائع</p>
+        <p className="text-xs text-muted-foreground">{labels.length || !ordersHere ? "طرق الدفع التي حددها البائع" : "طريقة الدفع"}</p>
         {labels.length ? (
           <ul className="mt-1 flex flex-wrap gap-2" data-testid="payment-methods-list">
             {labels.map((label) => (
@@ -42,7 +45,7 @@ export function PaymentAndContactSection({ acceptedPayments, children }: { accep
             ))}
           </ul>
         ) : (
-          <p className="mt-1 text-sm font-semibold" data-testid="payment-methods-undeclared">{NO_PAYMENT_DECLARED_TEXT}</p>
+          <p className="mt-1 text-sm font-semibold" data-testid="payment-methods-undeclared">{ordersHere ? PAYMENT_CHOSEN_IN_ORDER_TEXT : NO_PAYMENT_DECLARED_TEXT}</p>
         )}
         {acceptedPayments?.note && (
           <p className="mt-2 text-sm" data-testid="payment-seller-note">

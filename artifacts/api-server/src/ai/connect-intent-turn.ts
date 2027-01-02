@@ -9,7 +9,9 @@ import { randomUUID } from "node:crypto";
 import { connectEnabled } from "../connect/access-gate";
 import { routeConnectIntent, type ConnectIntentKind } from "../connect/intent-router";
 import { SLOT_LABELS, type ConnectSlot } from "../connect/capability-profile";
+import { executeServiceRequestTurn, executeServiceSuggestionTurn, useServiceNetwork } from "./connect-service-turn";
 import type { ToolResult } from "./tool-registry";
+import { savedPlace } from "../lib/my-place";
 import { planDelivery, saidLine } from "../connect/delivery-fallback";
 import { planOrderService, SERVICE_LABEL } from "../connect/order-services";
 import { openRelayRequest, sendToBusiness } from "../connect/hidden-contact";
@@ -28,6 +30,7 @@ let injectedNetwork: ConnectNetwork | undefined;
 export function setConnectRequestNetworkForTests(network: ConnectNetwork | undefined) {
   assertConnectTestDependencyInjection();
   injectedNetwork = network;
+  useServiceNetwork(network);
 }
 
 type Turn = { tool: string; version: 1; result: ToolResult };
@@ -86,6 +89,9 @@ export async function executeConnectIntentTurn(input: { marketId: string; messag
     }
     const prize = await executePrizeDeliveryTurn({ actorId: input.actorId, marketId: input.marketId, message: input.message });
     if (prize) return prize;
+    // Any service of a business named exactly (DINAR_CONNECT_ANY_SERVICE); otherwise the path below.
+    const service = await executeServiceRequestTurn({ actorId: input.actorId, market: input.market, message: input.message });
+    if (service) return service;
     const g3 = await executeConnectRequestTurn({ actorId: input.actorId, market: input.market, message: input.message });
     if (g3) return g3;
     const g6 = await executeHiddenContactTurn({ actorId: input.actorId, market: input.market, message: input.message });
@@ -100,6 +106,8 @@ export async function executeConnectIntentTurn(input: { marketId: string; messag
   // «أريد توصيل», «توصيل من البائع»: the delivery choice of the purchase on screen, or of an order
   // the buyer already has open here.
   if (input.actorId && deliveryIntent(normalizeDeliveryText(input.message)) && ((await purchaseOnScreen(input.conversationId)) || (await hasOpenOrder(input.actorId)))) return null;
+  const suggested = input.actorId ? await executeServiceSuggestionTurn({ marketId: input.marketId, message: input.message }) : null;
+  if (suggested) return suggested;
   const routing = await routeConnectIntent({ marketId: input.marketId, message: input.message });
   if (!routing) return executeDeliveryFallbackTurn(input);
   const need = KIND_NEED[routing.intent.kind];
@@ -189,8 +197,8 @@ export async function executeConnectRequestTurn(input: { actorId: string; market
 
 const ROUTE_LABEL = { TOOL: "عبر نظامه", MANUAL_LINK: "برابط الطلب اليدوي", JASSIM_DRIVERS: "سائقو جاسم" } as const;
 
-async function executeDeliveryFallbackTurn(input: { marketId: string; message: string }): Promise<Turn | null> {
-  const plan = await planDelivery({ marketId: input.marketId, message: input.message });
+async function executeDeliveryFallbackTurn(input: { marketId: string; message: string; actorId?: string }): Promise<Turn | null> {
+  const plan = await planDelivery({ marketId: input.marketId, message: input.message, home: (await savedPlace(input.actorId))?.label.replace("، ", " ") });
   if (!plan) return null;
   const said = saidLine(plan.request);
   if (plan.status === "ASK")

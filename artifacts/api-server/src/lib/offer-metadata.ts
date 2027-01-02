@@ -73,6 +73,8 @@ export type ServerOfferSummary = {
   serverMinOrderTotal: string | null;
   serverMinOrderTotalMinor: number | null;
   wholesaleTiers: ServerWholesaleTier[];
+  /** Present when the seller has quantity prices this viewer may not read (trader-prices.ts). */
+  tradersOnly?: true;
   /** The seller's time-limited offer while it runs (price below the live unit price, until endsAt). */
   temporaryOffer: { price: string; priceMinor: number; endsAt: string; percent: number } | null;
   bundleItems: string[];
@@ -570,8 +572,8 @@ export function matchesServerOfferIntent(
  * draft). A tier needs a fixed unit price to discount from, each tier is cheaper than that price,
  * and the price falls as the quantity rises. Returns why the terms are refused, or null.
  *
- * Contact-first release: tiers are shown to buyers and agreed outside Jassim; the listing's
- * unit price is unchanged, and the dormant checkout module does not read them.
+ * The listing's unit price is unchanged. Tiers are shown to buyers; a direct order is priced by them
+ * only with DINAR_WHOLESALE_ORDERS (lib/wholesale-orders).
  */
 export function wholesaleTermsProblem(input: {
   tiers?: ReadonlyArray<{ minQuantity: number; unitPrice: string }> | null;
@@ -603,6 +605,16 @@ export function wholesaleTermsProblem(input: {
   if (input.minOrderQuantity != null && priced[0]!.minQuantity < input.minOrderQuantity)
     return "أصغر شريحة جملة أقل من الحد الأدنى للطلب.";
   return null;
+}
+
+/**
+ * The running time-limited price exactly as the listing shows it, or null: an order placed while the
+ * card says «عرض مؤقت» is charged that price, and the listed price again once it ends.
+ */
+export function shownTemporaryPrice(listing: { unitPriceMinor: number | null; pricingMode?: string; data?: unknown }, now = new Date()): number | null {
+  if (!listing.data || listing.pricingMode === undefined) return null;
+  const summary = computeServerOfferSummary({ unitPriceMinor: listing.unitPriceMinor, pricingMode: listing.pricingMode, data: listing.data as Record<string, unknown>, minorUnitScale: 0, now });
+  return summary.expired ? null : (summary.temporaryOffer?.priceMinor ?? null);
 }
 
 /** A seller's time-limited offer as stored in listing data (written only by the listing update). */

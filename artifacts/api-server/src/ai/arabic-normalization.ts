@@ -256,6 +256,20 @@ export function parseResultReference(message: string): ResultReference | undefin
   return ordinalWord(token);
 }
 
+const TELL_ABOUT =
+  /^(?:(?:طيب|طب|تمام|اوكي)\s+)?(?:(?:ممكن|بدي|اريد|ابي|ابغي)\s+)?(?:احكيلي|احكي لي|تحكيلي|خبرني|خبريني|اخبرني|تخبرني|قلي|قولي|قل لي|قول لي|حدثني|كلمني|اشرحلي|اشرح لي|عطني|اعطني|اعرف|تفاصيل|معلومات)\s+(?:(?:شوي|اكثر|اكتر|المزيد|كمان|تفاصيل|معلومات)\s+)*عن\s+(.+)$/u;
+
+/** «احكيلي أكثر عن الأول», «خبرني عن الثانية»: the details of a shown result, as «تفاصيل الأول». */
+export function tellAboutResult(message: string): string | undefined {
+  const text = foldArabicLetters(normalizeDigits(message)).replace(/ى/g, "ي").replace(/[؟?!.،,]+/g, " ").replace(/\s+/g, " ").trim();
+  const about = text.match(TELL_ABOUT)?.[1];
+  // A bare number («خبرني عن 5») is not a position; «رقم 5» and «العرض 5» are.
+  if (!about || /^\d+$/u.test(about)) return undefined;
+  const reference = parseResultReference(about);
+  if (!reference) return undefined;
+  return reference.kind === "LAST" ? "الأخير" : `تفاصيل رقم ${reference.index + 1}`;
+}
+
 export type ContextualReference = { kind: "PREVIOUS" | "NEXT" | "CHEAPEST" | "PRICIEST" };
 
 /**

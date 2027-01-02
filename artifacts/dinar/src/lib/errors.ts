@@ -3,6 +3,8 @@ const INTERNAL = /[{}\[\]]|\b(?:SQL|SELECT|INSERT|UPDATE|DELETE|postgres|migrati
 // Server-authored Arabic messages are curated; only block shapes that look like leaked internals.
 const SERVER_LEAK = /[{}\[\]]|\n\s*at\s|\b(?:SQL|SELECT|postgres|stack|Error:)\b|bearer|sk-[\w-]+|dnr_[\w-]+|[\w-]{40,}/i;
 const serverReadable = (value: string) => value.length <= 300 && ARABIC.test(value) && !SERVER_LEAK.test(value);
+/** Words the server wrote for the person, of any length; empty when they carry an internal shape. Never a failure text. */
+export const serverNotice = (value: string) => (ARABIC.test(value) && !SERVER_LEAK.test(value) ? value : "");
 const readable = (value: string) => value.length <= 300 && ARABIC.test(value) && !INTERNAL.test(value);
 
 /**

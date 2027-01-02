@@ -26,6 +26,8 @@ const FOCUS_ROUTES = [
   /^\/seller\/offers\/[^/]+\/edit$/,
 ];
 const BARE_ROUTES = [/^\/login$/, /^\/register$/];
+/** A text to read: a slim bar and the text, without the earlier site menu. */
+const READING_ROUTES = [/^\/privacy$/, /^\/terms$/, /^\/policies(?:\/|$)/];
 
 export function AppShell({
   children,
@@ -46,7 +48,8 @@ export function AppShell({
   // Login and registration render inside the conversation page (approved interface, 29/11).
   const chat = chatOnly || location === "/" || location === "/ai" || location === "/login" || location === "/register";
   const focus = FOCUS_ROUTES.some((r) => r.test(location));
-  const bare = BARE_ROUTES.some((r) => r.test(location));
+  const reading = READING_ROUTES.some((r) => r.test(location));
+  const bare = reading || BARE_ROUTES.some((r) => r.test(location));
   const shouldAnimateRoute = hasNavigatedRef.current || location !== initialLocationRef.current;
 
   return (

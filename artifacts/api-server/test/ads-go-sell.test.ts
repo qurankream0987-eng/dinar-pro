@@ -68,8 +68,9 @@ test("GOS-06: the plan lists the service prices and promises no sale", () => {
       { listingId: "L1", title: "كرسي", score: 65, recommendedPlacement: "DEMAND_MATCH", rationaleAr: "يتطابق مع طلب.", aggregatedDemandBadge: "طلب مرتفع في السوق (+10 مهتم)", waitingBuyers: 12 },
     ],
   };
-  const text = goSellPrompt(plan);
+  const text = goSellPrompt(plan, [{ days: 7, label: "4.000 JOD" }, { days: 30, label: "12.000 JOD" }]);
   assert.ok(text.includes("كرسي"));
-  assert.ok(text.includes("7 أيام 4 د.أ"));
+  assert.ok(text.includes("7 أيام 4.000 JOD، 30 يومًا 12.000 JOD"), "the market's own prices");
+  assert.doesNotMatch(goSellPrompt(plan), /JOD|د\.أ/u, "no price is quoted when the market sells none");
   assert.ok(text.includes("لا أضمن مبيعات"));
 });

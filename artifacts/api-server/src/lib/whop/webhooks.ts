@@ -1,3 +1,4 @@
+import { tellOwnerSomethingWaits } from "../auto-review";
 import { createHash, randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { unwrapWebhook, WebhookVerificationError } from "@whop/sdk/helpers";
@@ -271,7 +272,7 @@ async function handlePaymentSucceeded(tx: any, payment: Json): Promise<string> {
   await appendSystemMessage(
     tx,
     order.id,
-    `تم استلام الدفعة عبر Whop (${(amountMinor / 100).toFixed(2)} USD). الإيصال: ${payment.id}.`,
+    `تم استلام الدفعة (${(amountMinor / 100).toFixed(2)} USD). الإيصال: ${payment.id}.`,
   );
   return "payment_recorded";
 }
@@ -333,7 +334,7 @@ async function handleRefund(tx: any, refund: Json): Promise<string> {
     await appendSystemMessage(
       tx,
       updated.orderId,
-      `تم رد مبلغ ${(updated.amountUsdMinor / 100).toFixed(2)} USD عبر Whop (${refund.id}).`,
+      `تم رد مبلغ ${(updated.amountUsdMinor / 100).toFixed(2)} USD (${refund.id}).`,
     );
   return `refund_${status.toLowerCase()}`;
 }
@@ -370,6 +371,7 @@ async function handleDispute(tx: any, dispute: Json): Promise<string> {
         updatedAt: new Date(),
       },
     });
+  tellOwnerSomethingWaits();
   return "dispute_recorded";
 }
 

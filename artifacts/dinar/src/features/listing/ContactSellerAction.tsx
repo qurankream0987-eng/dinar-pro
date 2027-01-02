@@ -37,6 +37,7 @@ export function ContactSellerAction({
   signedIn,
   onMessage,
   acceptedPayments,
+  ordersHere,
 }: {
   listingId: string;
   sellerName: string;
@@ -45,6 +46,8 @@ export function ContactSellerAction({
   onMessage?: () => void;
   /** The payment methods the seller declared (shown as declared; none is ever invented). */
   acceptedPayments?: ListingAcceptedPayments;
+  /** The listing can be ordered in Jassim, where the buyer picks how to pay. */
+  ordersHere?: boolean;
 }) {
   const [, navigate] = useLocation();
   const [card, setCard] = useState<ContactCard | null>(null);
@@ -70,7 +73,7 @@ export function ContactSellerAction({
   };
 
   return (
-    <PaymentAndContactSection {...(acceptedPayments ? { acceptedPayments } : {})}>
+    <PaymentAndContactSection {...(acceptedPayments ? { acceptedPayments } : {})} ordersHere={ordersHere}>
     <div className="space-y-2" data-testid="contact-seller">
       {!card && (
         <Button block size="lg" onClick={reveal} disabled={contact.isPending} data-testid="button-contact-seller">

@@ -4,11 +4,13 @@
  * explain usage, and ordinary marketplace actions never depend on an AI allowance.
  */
 import { subscriptionBillingStatus } from "../lib/subscription-billing";
-import { extrasView } from "../lib/paid-extras";
+import { extrasView, type QuotaProduct } from "../lib/paid-extras";
+import { savedCardView } from "../lib/saved-card";
 import { subscriptionProviderName, subscriptionTaxNote } from "../lib/subscription-checkout";
 import { subscriptionPlansOverview } from "../lib/subscription-overview";
 import { aiUsagePolicyFor, aiUsageSummary, globalGuardOpen, periodForTier, type AiUsageRefusal, type AiUsageSummary } from "../lib/ai-usage";
 import { AI_RESOURCE_LABELS, AI_TIER_LABELS, AI_USAGE_RESOURCES, type AiUsageResource } from "../lib/ai-usage-policy";
+import { USD_PER_JOD } from "../lib/billing/whop";
 import { businessPlans, getBusinessStatus, planAiTier } from "../lib/business";
 import { isPromotionSimulationEnabled } from "../lib/promotion-policy";
 import { modelGatewayFor } from "./model-turn";
@@ -54,7 +56,7 @@ export function usageLimitMessage(
       return `المساعد الذكي متوقف مؤقتًا على مستوى جاسم لضبط تكلفة التشغيل حتى ${renewalLabel(refusal.renewsAt)}. لم يُخصم شيء من حصتك. ${ESSENTIALS_STILL_AVAILABLE}`;
     case "SPEND_BUDGET_UNCONFIGURED":
     case "MODEL_UNPRICED":
-      return `المساعد الذكي غير مفعّل في هذه البيئة بعد: لم يُعتمد حد إنفاق أو سعر للنموذج، فلا أرسل أي طلب مدفوع. لم يُخصم شيء من حصتك. ${ESSENTIALS_STILL_AVAILABLE}`;
+      return `لم يبدأ جاسم الذكي في هذا السوق بعد، فلا أجيب عن الأسئلة العامة هنا. يمكنك تغيير السوق من القائمة. لم يُخصم شيء من حصتك. ${ESSENTIALS_STILL_AVAILABLE}`;
     case "GLOBAL_SPEND_EXHAUSTED":
     case "PLAN_SPEND_EXHAUSTED":
       return `المساعد الذكي متوقف مؤقتًا لأن سقف الإنفاق المعتمد لهذه الفترة بلغ حده، حتى ${renewalLabel(refusal.renewsAt)}. لم يُخصم شيء من حصتك. ${ESSENTIALS_STILL_AVAILABLE}`;
@@ -65,7 +67,7 @@ export function usageLimitMessage(
         ? `«${label}» تحتاج إلى حساب. سجّل الدخول لتحصل على حصة الحساب المجاني؛ لم يُنفّذ شيء.`
         : `«${label}» غير مشمولة في حصتك الحالية. لم يُنفّذ شيء. ${ESSENTIALS_STILL_AVAILABLE}`;
     default: {
-      const which = refusal.reason === "TOKEN_ALLOWANCE_EXHAUSTED" ? "حد معالجة الذكاء الاصطناعي (الرموز)" : `حد «${label}»`;
+      const which = refusal.reason === "TOKEN_ALLOWANCE_EXHAUSTED" ? "حد استخدام الذكاء" : `حد «${label}»`;
       const tier = AI_TIER_LABELS[refusal.tier];
       const others = (summary?.resources ?? [])
         .filter((item) => item.resource !== refusal.resource && item.included && item.remaining > 0 && refusal.reason !== "TOKEN_ALLOWANCE_EXHAUSTED")
@@ -103,15 +105,18 @@ async function providerStatus(market: CardMarket): Promise<"AVAILABLE" | "NOT_CO
   }
 }
 
-export async function usageCardView(actorId: string, market: CardMarket) {
+export async function usageCardView(actorId: string, market: CardMarket, payFocus?: QuotaProduct) {
   const owner = { kind: "USER" as const, userId: actorId, market };
-  const [summary, guardOpen, provider, subscription, extras] = await Promise.all([
+  const [summary, guardOpen, provider, subscription, ownExtras, card] = await Promise.all([
     aiUsageSummary(owner),
     globalGuardOpen(market),
     providerStatus(market),
     getBusinessStatus(actorId, market as Parameters<typeof getBusinessStatus>[1]),
     extrasView(actorId, market as Parameters<typeof extrasView>[1]),
+    savedCardView(actorId),
   ]);
+  // «جاسم ادفع»: the saved card, and the extra that was asked for while it is still on offer.
+  const extras = ownExtras && { ...ownExtras, ...(card ? { card } : {}), ...(card && ownExtras.offers.some((offer) => offer.product === payFocus) ? { focus: payFocus } : {}) };
   const zone = summary.period.timeZone;
   return {
     tier: summary.tier,
@@ -128,9 +133,10 @@ export async function usageCardView(actorId: string, market: CardMarket) {
     platformPaused: !guardOpen,
     providerStatus: provider,
     subscription: { statusLabel: subscription.statusLabel, ...("planName" in subscription ? { planName: subscription.planName, currentPeriodEnd: subscription.currentPeriodEnd } : {}) },
-    costNote: "لا تُحتسب عليك تكلفة مالية لكل طلب؛ الاستخدام يُقاس بعدد الطلبات والرموز ضمن حصة باقتك.",
+    costNote: "لا تُحتسب عليك تكلفة مالية لكل طلب؛ الاستخدام يُحسب ضمن حصة باقتك.",
     essentials: ESSENTIALS_STILL_AVAILABLE,
-    ...(extras ? { extras } : {}),
+    // The plans above this one, as buttons beside what can be bought; a two-month top-up suggestion brings its own.
+    ...(extras ? { extras: { ...extras, ...(!extras.suggestion && summary.tier !== "BUSINESS_PRO" ? { upgrades: summary.tier === "FREE" ? ["Go", "Pro"] : ["Pro"] } : {}) } } : {}),
   };
 }
 export type UsageCardView = Awaited<ReturnType<typeof usageCardView>>;
@@ -143,7 +149,7 @@ export function usageCardPrompt(view: UsageCardView, question: "SUMMARY" | "RENE
     ...(view.premiumTrial.eligible
       ? [`التجربة المميزة: متبقٍ ${view.premiumTrial.remaining} من ${view.premiumTrial.limit} رسالة${view.premiumTrial.inProgress ? ` (${view.premiumTrial.inProgress} قيد المعالجة)` : ""}${view.premiumTrial.status === "DISABLED" ? "؛ غير مفعّلة حاليًا." : view.premiumTrial.status === "EXHAUSTED" ? "؛ انتهت." : "."}`]
       : []),
-    `معالجة الذكاء (الرموز): ${view.tokens.used.toLocaleString("en-US")} من ${view.tokens.limit.toLocaleString("en-US")}${view.tokens.percent !== null ? ` (${view.tokens.percent}%)` : ""}.`,
+    `استخدام الذكاء: ${view.tokens.used.toLocaleString("en-US")} من ${view.tokens.limit.toLocaleString("en-US")}${view.tokens.percent !== null ? ` (${view.tokens.percent}%)` : ""}.`,
     `تتجدد الحصة في ${view.renewsAtLabel}.`,
     ...(view.extras?.listings ? [`إعلاناتك هذا الشهر: متبقٍ ${view.extras.listings.left} (حد باقتك ${view.extras.listings.limit}). منتجات Connect والمستوردة من PDF لا تُحسب.`] : []),
     ...(view.extras?.topupLeft ? [`متبقٍ من الشحن: ${view.extras.topupLeft}.`] : []),
@@ -153,7 +159,7 @@ export function usageCardPrompt(view: UsageCardView, question: "SUMMARY" | "RENE
   if (question === "WHY_STOPPED") {
     const reasons = [
       ...(view.exhaustedLabels.length ? [`نفدت حصة: ${view.exhaustedLabels.join("، ")}. تتجدد في ${view.renewsAtLabel}.`] : []),
-      ...(view.tokens.remaining === 0 ? ["نفد حد معالجة الذكاء (الرموز) لهذه الفترة."] : []),
+      ...(view.tokens.remaining === 0 ? ["نفد حد استخدام الذكاء لهذه الفترة."] : []),
       ...(view.platformPaused ? ["المساعد الذكي متوقف مؤقتًا على مستوى المنصة لضبط تكلفة التشغيل؛ لم يُخصم ذلك من حصتك."] : []),
       ...(view.providerStatus === "NOT_CONFIGURED" ? ["مزود الذكاء الاصطناعي غير متاح أو غير مهيأ في هذه البيئة الآن."] : []),
     ];
@@ -164,6 +170,17 @@ export function usageCardPrompt(view: UsageCardView, question: "SUMMARY" | "RENE
   }
   return lines.join("\n");
 }
+
+/** What each plan gives, in words. The quotas behind them stay enforced by the server and appear in «استهلاكي». */
+export const PLAN_BENEFITS = {
+  FREE: ["محادثات ذكية كل يوم", "بيع وشراء وتفاوض داخل المحادثة", "انشر إعلاناتك بصورة ورسالة واحدة"],
+  BUSINESS_GO: ["محادثات أكثر مع جاسم كل شهر", "مكالمات ورسائل صوتية أطول", "إعلانات أكثر لمنتجاتك", "بحث أوسع في الويب عن أفضل سعر"],
+  BUSINESS_PRO: ["أعلى سعة لجاسم في كل شيء", "أطول وقت للمكالمات الصوتية", "أكبر عدد من الإعلانات لمتجرك", "مهام ذكية متعددة الخطوات", "نبض السوق وتحليل حملاتك"],
+} as const;
+
+/** A dollar price read in Jordan also says about how much that is in dinars, at the same rate the payment uses. */
+const inDinars = (plan: { currencyCode: string; priceMinor: number }, marketId: string) =>
+  marketId === "JO" && plan.currencyCode === "USD" ? ` (نحو ${(plan.priceMinor / 100 / USD_PER_JOD).toFixed(2)} دينار)` : "";
 
 export async function plansCardView(actorId: string, market: CardMarket) {
   const [policy, plans, summary, overview] = await Promise.all([
@@ -179,8 +196,9 @@ export async function plansCardView(actorId: string, market: CardMarket) {
       tier,
       label: AI_TIER_LABELS[tier],
       current: summary.tier === tier,
-      priceLabel: tier === "FREE" ? "مجانًا" : plan ? `${plan.priceLabel} لكل ${plan.durationDays} يومًا` : null,
+      priceLabel: tier === "FREE" ? "مجانًا" : plan ? `${plan.priceLabel}${inDinars(plan, market.id)} لكل ${plan.durationDays} يومًا` : null,
       priceConfigured: tier === "FREE" || Boolean(plan),
+      benefits: [...PLAN_BENEFITS[tier]],
       planId: plan?.id,
       allowances: AI_USAGE_RESOURCES.map((resource) => ({ key: resource, label: AI_RESOURCE_LABELS[resource], value: policy.tiers[tier].requests[resource] })),
       tokens: policy.tiers[tier].tokens,
@@ -202,7 +220,9 @@ export async function plansCardView(actorId: string, market: CardMarket) {
             ? "الفوترة الحقيقية غير متصلة. في بيئة التطوير يمكن تجربة التفعيل من رصيد تجريبي فقط (TEST_NO_TRANSFER) دون تحويل أموال."
             : "الفوترة غير متصلة بعد؛ لا يمكن تفعيل باقة مدفوعة الآن، ولن يُخصم أي مبلغ.",
         },
-    renewalNote: "لا تجديد تلقائي؛ تنتهي الباقة المدفوعة بنهاية فترتها وتعود حصتك إلى المجاني.",
+    renewalNote: subscriptionBillingStatus().connected
+      ? "يتجدد الاشتراك كل شهر حتى تلغيه، وتبقى باقتك حتى نهاية الفترة المدفوعة."
+      : "لا تجديد تلقائي؛ تنتهي الباقة المدفوعة بنهاية فترتها وتعود حصتك إلى المجاني.",
     // D1: the three public plans as the server defines them (price, eligibility, status).
     publicPlans: overview.plans.map((plan) => ({
       planCode: plan.planCode,
@@ -230,9 +250,8 @@ export function plansCardPrompt(view: PlansCardView, focus?: "BUSINESS_GO" | "BU
       : `لم يُعتمد سعر ${tier.label} بعد في سوقك، لذلك لا يمكن الاشتراك فيها الآن. ${view.sameCapabilities}`;
   }
   return [
-    ...view.tiers.map((tier) => `• ${tier.label}${tier.current ? " (باقتك الحالية)" : ""}: ${tier.priceConfigured ? tier.priceLabel : "السعر غير معتمد بعد"} — المحادثات الذكية ${tier.allowances.find((item) => item.key === "TEXT_REQUEST")!.value} ${tier.periodLabel}.`),
+    ...view.tiers.map((tier) => `• ${tier.label}${tier.current ? " (باقتك الحالية)" : ""}: ${tier.priceConfigured ? tier.priceLabel : "السعر غير معتمد بعد"} — ${tier.benefits.join("، ")}.`),
     view.sameCapabilities,
-    ...(view.provisional ? ["الحدود المعروضة مؤقتة وغير معتمدة نهائيًا."] : []),
   ].join("\n");
 }
 

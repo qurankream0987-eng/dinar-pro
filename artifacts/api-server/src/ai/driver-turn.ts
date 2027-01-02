@@ -8,6 +8,11 @@
  * result sets of kind DRIVER so «الثاني» keeps meaning what was shown; reviews are F0
  * pending actions. No location is read: work is matched by coarse city only.
  */
+import { autoReviewOn } from "../lib/auto-review";
+import { directOrdersEnabled } from "../lib/commerce-mode";
+import { myPlaceEnabled, savedPlace } from "../lib/my-place";
+import { setDriverPublicContact } from "../lib/driver-directory";
+import { townsOf } from "./places";
 import { announceOrder } from "../lib/order-events";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
@@ -25,9 +30,11 @@ import {
   driverHandoff,
   driverOutForDelivery,
   recordCourierProgress,
+  decideWaitingDriver,
   driverProfileFor,
   ensureDriverDraft,
   listDeliveryWork,
+  driverPolicy,
   missingDriverFields,
   setDriverAvailability,
   type DeliveryWorkCard,
@@ -94,8 +101,15 @@ const ONBOARD = [
 /** Explicit driver-onboarding language must not be claimed by broad job search. */
 export function isDriverOnboardingIntent(message: string): boolean {
   const text = normalizeDriverText(message);
-  return !EMPLOYMENT_WORDS.test(text) && ONBOARD.some((pattern) => pattern.test(text));
+  return (myPlaceEnabled() && COMPANY.test(text)) || !EMPLOYMENT_WORDS.test(text) && ONBOARD.some((pattern) => pattern.test(text));
 }
+/** «سجّل شركة توصيل باسم السهم في عمان» (DINAR_MY_PLACE): a company on the same reviewed path as one driver. */
+const COMPANY = /^(?:(?:اريد|ابي|بدي|ابغي)\s+(?:ان\s+)?)?(?:سجل|اسجل|سجلوا|تسجيل|اضف|اضيف)\s+(?:لي\s+)?(?:شركه|شركتي|شركتنا|مكتب|مكتبي)\s+(?:ال|لل)?توصيل(?:\s|$)/u;
+const companyNameIn = (message: string) =>
+  /(?:باسم|بإسم|اسمها|إسمها|اسمه)\s+[«"']?(.{2,80})/u.exec(message)?.[1]?.replace(/[<>«»"']/gu, "").replace(/\s+(?:في|(?:و?رقم\s+)?(?:ال)?رخص[ةه]).*$/u, "").replace(/\s+/gu, " ").trim();
+/** The licence number a delivery company declares; the admin checks it before approving. */
+const licenceIn = (message: string) => /رخص(?:ة|ه|تها|تنا)\s*(?:رقم(?:ها)?\s*)?[:：]?\s*([\p{N}A-Za-z][\p{N}A-Za-z/-]{1,39})/u.exec(message)?.[1];
+
 const STATUS = new RegExp(
   String.raw`(?:حاله|وضع)\s+(?:تسجيلي|طلبي|ملفي|حسابي)\s+${AS}${DRIVER_NOUN}|(?:حالتي|وضعي)\s+${AS}${DRIVER_NOUN}|هل\s+(?:تم\s+)?(?:اعتمادي|قبولي)\s+${AS}${DRIVER_NOUN}`,
   "u",
@@ -143,8 +157,8 @@ function profileView(profile: DriverProfileRow | undefined, phoneVerified: boole
   const missing = missingDriverFields(profile, market);
   const remaining = [
     ...missing.map((field) => DRIVER_FIELD_LABELS[field]!),
-    ...(!phoneVerified ? ["توثيق رقم هاتف الحساب"] : []),
-    ...(["DRAFT", "PENDING_VERIFICATION"].includes(profile.status) ? ["مراجعة إدارة جاسم"] : []),
+    ...(!phoneVerified && driverPolicy(market).requiresVerifiedPhone ? ["توثيق رقم هاتف الحساب"] : []),
+    ...(["DRAFT", "PENDING_VERIFICATION"].includes(profile.status) ? [autoReviewOn() ? "إرسال الطلب" : "مراجعة إدارة جاسم"] : []),
   ];
   return {
     id: profile.id,
@@ -153,7 +167,7 @@ function profileView(profile: DriverProfileRow | undefined, phoneVerified: boole
     statusLabel: DRIVER_STATUS_LABELS[profile.status],
     availability: profile.availability,
     vehicleType: profile.vehicleType,
-    vehicleLabel: profile.vehicleType ? VEHICLE_LABELS[profile.vehicleType as VehicleType] : null,
+    vehicleLabel: profile.companyName ? `شركة توصيل: ${profile.companyName}` : profile.vehicleType ? VEHICLE_LABELS[profile.vehicleType as VehicleType] : null,
     serviceCity: profile.serviceCity,
     phoneVerified,
     remaining,
@@ -190,6 +204,7 @@ async function phoneVerified(actorId: string) {
 }
 
 async function statusTurn(ctx: Context, lead = ""): Promise<Turn> {
+  await decideWaitingDriver(ctx.actorId, ctx.market.id);
   const profile = await driverProfileFor(ctx.actorId, ctx.market.id);
   if (!profile) return notice(`${lead}لست مسجلًا كسائق في هذا السوق بعد. قل «أريد أشتغل سائق» لبدء التسجيل.`.trim());
   const view = profileView(profile, await phoneVerified(ctx.actorId), ctx.market)!;
@@ -198,27 +213,29 @@ async function statusTurn(ctx: Context, lead = ""): Promise<Turn> {
     profile.status === "APPROVED"
       ? `أنت ${profile.availability === "AVAILABLE" ? "متاح" : "غير متاح"} حاليًا${active.length ? `، ولديك ${active.length} مهمة توصيل نشطة` : ""}.`
       : profile.status === "PENDING_VERIFICATION"
-        ? "طلبك بانتظار مراجعة إدارة جاسم؛ لا يُعتمد تلقائيًا."
+        ? autoReviewOn() ? "طلبك محفوظ ولم يُعتمد بعد؛ تأكد أن رقم هاتف حسابك صحيح." : "طلبك بانتظار مراجعة إدارة جاسم؛ لا يُعتمد تلقائيًا."
         : profile.status === "SUSPENDED"
           ? "لا يمكنك استلام مهام توصيل حاليًا."
           : `بقي: ${view.remaining.join("، ")}.`;
   return turn("DRIVER_STATUS", `${lead}حالة تسجيلك كسائق: ${view.statusLabel}. ${detail}`.trim(), { profile: view, activeAssignments: active.length });
 }
 
-async function onboardingStep(ctx: Context, text: string, lead = ""): Promise<Turn> {
+async function onboardingStep(ctx: Context, text: string, lead = "", companyName?: string, companyLicence?: string): Promise<Turn> {
   const existing = await driverProfileFor(ctx.actorId, ctx.market.id);
   if (existing && existing.status !== "DRAFT") return statusTurn(ctx, "لديك تسجيل كسائق بالفعل. ");
   const [[user], cities] = await Promise.all([
     db.select({ city: users.city }).from(users).where(eq(users.id, ctx.actorId)),
     publishedListingCities(ctx.market.id),
   ]);
-  const known = [...new Set([...cities, ...(user?.city ? [user.city] : [])])];
+  const place = await savedPlace(ctx.actorId);
+  const ownCity = user?.city || place?.city;
+  const known = [...new Set([...cities, ...(ownCity ? [ownCity] : []), ...(myPlaceEnabled() ? townsOf(ctx.market.id) : [])])];
   const vehicle = vehicleIn(text);
   // Facts already known are reused: a city named now, else the account's own city.
-  const city = cityIn(text, known) ?? (!existing?.serviceCity && user?.city ? user.city : undefined);
+  const city = cityIn(text, known) ?? (!existing?.serviceCity && ownCity ? ownCity : undefined);
   let profile: DriverProfileRow;
   try {
-    profile = (await ensureDriverDraft({ userId: ctx.actorId, market: ctx.market, vehicleType: vehicle, serviceCity: city })).profile;
+    profile = (await ensureDriverDraft({ userId: ctx.actorId, market: ctx.market, vehicleType: vehicle, serviceCity: city, companyName, companyLicence })).profile;
   } catch (error) {
     const status = (error as { status?: unknown }).status;
     if (typeof status === "number" && status < 500 && error instanceof Error) return notice(`${error.message} لم يُنشأ أي تسجيل.`);
@@ -228,12 +245,14 @@ async function onboardingStep(ctx: Context, text: string, lead = ""): Promise<Tu
   const missing = missingDriverFields(profile, ctx.market);
   if (missing.length) {
     const ask =
-      missing[0] === "vehicleType"
+      missing[0] === "documentsDeclaredAt"
+        ? `هل تملك رخصة قيادة سارية ورخصة مركبة وتأمينًا؟ إن كان نعم اكتب «أملك الرخصة والتأمين». ${autoReviewOn() ? "هذا إقرار منك على مسؤوليتك" : "تراجعها الإدارة قبل الاعتماد"}، ولا يحفظ جاسم أرقامها. ويمكنك إضافة «مناطق عملي: …» و«أوقات عملي: …» و«أنواع الشحنات: …».`
+        : missing[0] === "vehicleType"
         ? "ما نوع مركبتك؟ سيارة، دراجة نارية، أو دراجة هوائية."
         : `في أي مدينة ستعمل؟${known.length ? ` مثل: ${known.slice(0, 4).join("، ")}.` : ""}`;
     return turn(
       "DRIVER_ONBOARDING",
-      `${lead}بدأنا تسجيلك كسائق توصيل في جاسم (الحالة: قيد الإعداد). ${ask}`.trim(),
+      `${lead}بدأنا ${profile.companyName ? `تسجيل شركة «${profile.companyName}» للتوصيل` : "تسجيلك كسائق توصيل"} في جاسم (الحالة: قيد الإعداد). ${ask}`.trim(),
       { profile: profileView(profile, verified, ctx.market), ask: missing },
       { query: { kind: "DRIVER", ownerId: ctx.actorId, view: "DRIVER_ONBOARDING" }, resourceIds: [profile.id] },
     );
@@ -246,7 +265,7 @@ function reviewTurn(ctx: Context, profile: DriverProfileRow, verified: boolean, 
   const view = profileView(profile, verified, ctx.market)!;
   return turn(
     "DRIVER_ONBOARDING_REVIEW",
-    `${lead}راجع تسجيلك كسائق: ${view.vehicleLabel}، مدينة العمل ${view.serviceCity}، السوق ${ctx.market.id}، الهاتف ${verified ? "موثق" : "غير موثق"}. بعد الإرسال يراجعه فريق جاسم ولا يُعتمد تلقائيًا. اكتب «نعم» للإرسال، أو عدّل المركبة أو المدينة، أو «إلغاء».`.trim(),
+    `${lead}راجع ${profile.companyName ? "تسجيل" : "تسجيلك كسائق:"} ${view.vehicleLabel}، مدينة العمل ${view.serviceCity}، السوق ${ctx.market.id}، الهاتف ${verified ? "موثق" : "غير موثق"}. ${autoReviewOn() ? "يُعتمد تسجيلك فور إرساله." : "بعد الإرسال يراجعه فريق جاسم ولا يُعتمد تلقائيًا."}${myPlaceEnabled() ? " وبموافقتك يظهر رقم هاتف حسابك للمشترين بعد الاعتماد." : ""} اكتب «نعم» للإرسال، أو عدّل المركبة أو المدينة، أو «إلغاء».`.trim(),
     { profile: view, actionId: review.actionId, status: "PENDING", actions: ["SUBMIT", "EDIT", "CANCEL"], expiresAt: review.expiresAt },
     undefined,
     review.actionId,
@@ -260,7 +279,7 @@ async function availabilityTurn(ctx: Context, availability: "AVAILABLE" | "UNAVA
     return turn(
       "DRIVER_AVAILABILITY",
       availability === "AVAILABLE"
-        ? `أنت متاح الآن لاستلام مهام التوصيل في ${profile.serviceCity}. لا يستخدم جاسم موقعك؛ تظهر لك المهام حسب مدينة عملك. قل «اعرض لي طلبات توصيل».`
+        ? `أنت متاح الآن لاستلام مهام التوصيل في ${profile.serviceCity}. ${(await savedPlace(ctx.actorId)) ? "موقعك المحفوظ يُستعمل لترتيبك بين الأقرب فقط ولا يراه أحد" : "لا يستخدم جاسم موقعك"}؛ تظهر لك المهام حسب مدينة عملك. قل «اعرض لي طلبات توصيل».`
         : "أنت غير متاح الآن؛ لن تظهر لك مهام جديدة. مهامك المقبولة تبقى كما هي.",
       { profile: view },
     );
@@ -365,6 +384,18 @@ const failureNotice = (error: unknown, view: DriverSurface) => {
  * to its own onboarding question, and delivery commands from a driver with active work.
  * Everything else passes on unchanged.
  */
+/**
+ * A delivery step a driver says while holding active work («استلمت الطلب», «في الطريق», «تم التسليم»…).
+ * The buyer's own «استلمت …» card must not claim it when the same person is also a buyer with an open
+ * order: the driver's step is the one they are doing now (review 2027-01-01, F4-15).
+ */
+export async function driverStepWaiting(actorId: string | undefined, marketId: string, message: string): Promise<boolean> {
+  if (!actorId) return false;
+  const text = normalizeDriverText(message);
+  if (![OUT, DELIVERED, PICKED_UP, ARRIVED, AT_PICKUP].some((pattern) => pattern.test(text))) return false;
+  return (await activeDriverAssignments(actorId, marketId)).length > 0;
+}
+
 export async function executeDriverTurn(input: { conversationId: string; message: string; market: Market; actorId?: string }): Promise<Turn | null> {
   if (!input.actorId) return null;
   const ctx: Context = { conversationId: input.conversationId, market: input.market, actorId: input.actorId };
@@ -372,7 +403,7 @@ export async function executeDriverTurn(input: { conversationId: string; message
   if (EARNINGS_HISTORY.test(text))
     return turn(
       "DRIVER_EARNINGS_HISTORY",
-      "هذا سجل التوصيلات المكتملة وعمولاتها المحاسبية. المستحقات غير المحصلة والتسوية التجريبية موضحتان لكل عملية؛ لا يثبت السجل استلام أموال حقيقية.",
+      directOrdersEnabled() ? "أنت سائق مستقل: تستلم أجرتك من صاحب الطلب مباشرة، ولا يأخذ جاسم عمولة ولا يحتفظ بأموالك. قل «مهامي» لترى توصيلاتك." : "هذا سجل التوصيلات المكتملة وعمولاتها المحاسبية. المستحقات غير المحصلة والتسوية التجريبية موضحتان لكل عملية؛ لا يثبت السجل استلام أموال حقيقية.",
       {},
       {
         query: {
@@ -396,8 +427,12 @@ export async function executeDriverTurn(input: { conversationId: string; message
   if (driverPending && (CONFIRM.test(text) || CANCEL.test(text))) {
     const outcome = await confirmPendingAction({ actionId: latest!.id, actorId: ctx.actorId, market: ctx.market, decision: CANCEL.test(text) ? "CANCEL" : "CONFIRM" });
     if (driverPending === "SUBMIT_DRIVER_PROFILE") {
-      if (outcome.status === "CONFIRMED" && outcome.result?.status === "PENDING_VERIFICATION")
-        return statusTurn(ctx, "أُرسل طلب تسجيلك كسائق للمراجعة. ");
+      if (outcome.status === "CONFIRMED" && ["PENDING_VERIFICATION", "APPROVED"].includes(String(outcome.result?.status))) {
+        // The review they said yes to names the account's number as the one buyers will see.
+        if (myPlaceEnabled() && !(await driverProfileFor(ctx.actorId, ctx.market.id))?.publicPhone)
+          await setDriverPublicContact({ userId: ctx.actorId, market: ctx.market, publish: true }).catch(() => undefined);
+        return statusTurn(ctx, outcome.result?.status === "APPROVED" ? "اكتمل تسجيلك كسائق. " : "أُرسل طلب تسجيلك كسائق للمراجعة. ");
+      }
       if (outcome.status === "REVIEW_REQUIRED") {
         const profile = (await driverProfileFor(ctx.actorId, ctx.market.id))!;
         return reviewTurn(ctx, profile, await phoneVerified(ctx.actorId), outcome.review, "تغيّر ملفك منذ المراجعة. ");
@@ -423,7 +458,7 @@ export async function executeDriverTurn(input: { conversationId: string; message
   // ── Edits on the onboarding review, and answers to the onboarding question.
   const onboardingOpen = driverPending === "SUBMIT_DRIVER_PROFILE" || driverState(latest, ctx.actorId, "DRIVER_ONBOARDING");
   if (onboardingOpen && !EMPLOYMENT_WORDS.test(text)) {
-    const known = await publishedListingCities(ctx.market.id);
+    const known = [...(await publishedListingCities(ctx.market.id)), ...(myPlaceEnabled() ? townsOf(ctx.market.id) : [])];
     if (vehicleIn(text) || cityIn(` ${text} `, known) || known.some((city) => fold(city) === fold(text))) {
       if (driverPending)
         await db.update(aiResultSets).set({ query: { ...(latest!.query as object), status: "SUPERSEDED", notice: "استُبدلت بمراجعة أحدث." } }).where(eq(aiResultSets.id, latest!.id));
@@ -433,6 +468,13 @@ export async function executeDriverTurn(input: { conversationId: string; message
   }
 
   if (STATUS.test(text)) return statusTurn(ctx);
+  if (myPlaceEnabled() && COMPANY.test(text)) {
+    const name = companyNameIn(input.message);
+    if (!name) return notice("ما اسم الشركة؟ اكتبه في جملة واحدة مع المدينة، مثل: «سجّل شركة توصيل باسم السهم في عمان». لم يُنشأ أي تسجيل بعد.");
+    const licence = licenceIn(input.message);
+    if (directOrdersEnabled() && !licence) return notice(`ما رقم رخصة الشركة؟ اكتب الجملة كاملة، مثل: «سجّل شركة توصيل باسم ${name} رخصة 12345 في عمان».${autoReviewOn() ? "" : " تراجعه الإدارة قبل الاعتماد."} لم يُنشأ أي تسجيل بعد.`);
+    return onboardingStep(ctx, text, "", name, licence);
+  }
   if (!EMPLOYMENT_WORDS.test(text) && ONBOARD.some((pattern) => pattern.test(text))) return onboardingStep(ctx, text);
 
   const hasProfile = Boolean(await driverProfileFor(ctx.actorId, ctx.market.id));

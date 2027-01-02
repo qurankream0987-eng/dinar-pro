@@ -1,3 +1,4 @@
+import { resumeVisitorAds } from "@/lib/visitor-ad";
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { detectCountry } from "@/lib/detect-country";
 import { TermsAcknowledgementText } from "@/features/legal/TermsAcknowledgement";
@@ -11,6 +12,8 @@ import {
   useVerifyPhoneVerificationChallenge,
 } from "@workspace/api-client-react";
 import { useAccount } from "@/account/Account";
+import { SharePlace } from "@/features/place/SharePlace";
+import { saveHeldPlace } from "@/features/place/place";
 import { friendlyError } from "@/lib/errors";
 import { Button, iconButtonClass } from "@/ui/Button";
 import { Checkbox, Field, Input } from "@/ui/Field";
@@ -73,7 +76,7 @@ function ChatAuthFrame({ children, register, inline = false }: { children: React
             <li><MessageCircle size={17} /><span>كل شيء داخل المحادثة</span></li>
             <li><ShoppingBag size={17} /><span>الإجمالي واضح قبل كل طلب</span></li>
             <li><Store size={17} /><span>اعرض ما تبيعه من الحساب نفسه</span></li>
-            <li><ShieldCheck size={17} /><span>لا نطلب موقعك الدقيق عند التسجيل</span></li>
+            <li><ShieldCheck size={17} /><span>نحفظ منطقتك فقط، لا موقعك الدقيق</span></li>
           </ul>
         </aside>
       </div>
@@ -119,7 +122,7 @@ function AuthFrame({ children }: { children: ReactNode }) {
             </ul>
           </div>
           <p className="relative flex items-center gap-2 text-xs text-ink-foreground/65">
-            <ShieldCheck size={15} className="shrink-0" aria-hidden /> لا نطلب موقعك الدقيق عند التسجيل.
+            <ShieldCheck size={15} className="shrink-0" aria-hidden /> نحفظ منطقتك فقط، لا موقعك الدقيق.
           </p>
         </aside>
       </div>
@@ -128,7 +131,7 @@ function AuthFrame({ children }: { children: ReactNode }) {
 }
 
 export function AuthPage({ register = false, next, embedded = false, frame = "page" }: { register?: boolean; next?: string; embedded?: boolean; frame?: "page" | "chat" }) {
-  const { refresh, user } = useAccount();
+  const { refresh, user, placeSharing } = useAccount();
   const [location, navigate] = useLocation();
   const params = new URLSearchParams(useSearch());
   const target = safeNext(next ?? params.get("next"));
@@ -163,6 +166,19 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
     };
   }, []);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [hasPlace, setHasPlace] = useState(false);
+  const placeReady = (ready: boolean) => { setHasPlace(ready); if (ready) setFieldErrors((previous) => ({ ...previous, place: "" })); };
+  // The refused field can be far above the button: take the user to it.
+  const showFieldErrors = (errors: Record<string, string>, form: HTMLFormElement) => {
+    setFieldErrors(errors);
+    if (!Object.keys(errors).length) return;
+    setError(Object.values(errors).join("، ").concat("."));
+    requestAnimationFrame(() => {
+      const first = form.querySelector<HTMLElement>('[aria-invalid="true"]');
+      first?.focus({ preventScroll: true });
+      first?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    });
+  };
   const [busy, setBusy] = useState(false);
   const [challengeId, setChallengeId] = useState("");
   const [challengePhoneKey, setChallengePhoneKey] = useState("");
@@ -244,16 +260,18 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError("");
-    const data = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    const form = e.currentTarget;
+    const data = Object.fromEntries(new FormData(form)) as Record<string, string>;
     const errs: Record<string, string> = {};
     if (!/^[+\d\s٠-٩۰-۹()-]{6,40}$/.test((data.phoneNumber ?? "").trim())) errs.phoneNumber = "أدخل رقم هاتف صحيحًا";
     if (register) {
       if ((data.displayName ?? "").trim().length < 2) errs.displayName = "أدخل اسمك (حرفان على الأقل)";
       if ((data.password ?? "").length < 12) errs.password = "12 حرفًا على الأقل";
       if (data.password !== data.confirmPassword) errs.confirmPassword = "كلمتا المرور غير متطابقتين";
+      if (placeSharing && !hasPlace) errs.place = "شارك موقعك أو اختر منطقتك لإنشاء الحساب";
       if (data.acceptTerms !== "on") errs.acceptTerms = "يلزم الموافقة على الشروط";
     } else if (!data.password) errs.password = "أدخل كلمة المرور";
-    setFieldErrors(errs);
+    showFieldErrors(errs, form);
     if (Object.keys(errs).length) return;
     setBusy(true);
     try {
@@ -322,11 +340,14 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
           },
         });
       }
+      if (register) await saveHeldPlace();
       await refresh();
       if (!embedded) navigate(target, { replace: true });
       toast.success(register ? "أهلًا بك في JassimAI" : "أهلًا بعودتك");
     } catch (err) {
-      setError(friendlyError(err));
+      const field = (err as { data?: { field?: unknown } } | null)?.data?.field;
+      if (typeof field === "string") showFieldErrors({ [field]: friendlyError(err).replace(/\.$/u, "") }, form);
+      else setError(friendlyError(err));
     } finally {
       setBusy(false);
     }
@@ -339,7 +360,7 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
           <div className={embedded ? "ai-auth-inline-mark mb-2 flex justify-center" : frame === "chat" ? "mb-3 flex justify-center md:hidden" : "mb-3 flex justify-center lg:hidden"}>
             <BrandMark size={embedded ? 40 : 44} wordmark={false} />
           </div>
-          <h1 className="text-xl font-bold sm:text-2xl">{register ? "أنشئ حسابك" : "مرحبًا بعودتك"}</h1>
+          <h1 className="text-xl font-bold sm:text-2xl">{register ? "أنشئ حسابك" : "تسجيل الدخول"}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {embedded
               ? register
@@ -373,7 +394,7 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
             onDone={() => { setResetting(false); toast.success("تم تغيير كلمة المرور. سجّل الدخول بالكلمة الجديدة."); }}
           />
         ) : register && phoneSignup === false && emailAuth.signup ? (
-          <EmailSignupPanel onSignedIn={() => { toast.success("أهلًا بك في JassimAI"); window.location.assign(target); }} />
+          <EmailSignupPanel onSignedIn={() => { toast.success("أهلًا بك في JassimAI"); resumeVisitorAds(); window.location.assign(target); }} />
         ) : register && phoneSignup === false ? (
           <InlineAlert tone="info" title="أنشئ حسابك عبر Google">
             التسجيل برقم الهاتف غير متاح حاليًا. اضغط زر «المتابعة بحساب Google» أعلاه، ثم اكتب رقم هاتفك مرتين.
@@ -433,6 +454,7 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
               <Field label="تأكيد كلمة المرور" error={fieldErrors.confirmPassword}>
                 <PasswordInput name="confirmPassword" maxLength={128} autoComplete="new-password" />
               </Field>
+              {placeSharing && <SharePlace key={country} signup={{ country, onReady: placeReady, error: fieldErrors.place }} />}
               <div>
                 <Checkbox name="acceptTerms">
                   <TermsAcknowledgementText />

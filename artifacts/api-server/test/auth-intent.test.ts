@@ -9,7 +9,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { authIntentMode, surfaceIntent } from "../src/ai/intent";
+import { accountNeed, authIntentMode, wantsJassimPlan, surfaceIntent } from "../src/ai/intent";
 
 const REGISTER = [
   "أنشئ لي حساب جديد", "ابي افتح حساب", "افتحلي حساب بجاسم", "سوّي لي حساب", "سجلني", "سجّلني عندكم",
@@ -56,4 +56,30 @@ test("AI-03 an account word that asks for something else never opens the AUTH ca
   assert.equal(surfaceIntent("افتح حسابي"), "ACCOUNT");
   assert.notEqual(surfaceIntent("كيف اسجل اعلان"), "AUTH");
   assert.notEqual(surfaceIntent("ابي اشتري ايفون"), "AUTH");
+});
+
+test("AI-04 a request for a Jassim plan is understood in any wording, and only that", () => {
+  for (const yes of ["بدي اشترك مع جاسم في خطة برو او جو", "أريد أن أشترك", "جاسم اريد ان اشترك", "جاسم بدي أشترك في جاسم", "اريد اشترك في جاسم", "كيف أشترك؟", "ابغى الاشتراك الشهري", "ودي اشترك في باقة Go"])
+    assert.equal(wantsJassimPlan(yes), true, yes);
+  for (const no of ["بدي اشترك في نتفلكس", "ما بدي اشترك", "اشترك", "بدي ايفون برو", "اشتراك جيم في عمان", "الغاء اشتراكي", "اريد حساب جديد", "كم سعر ايفون 13 برو"])
+    assert.equal(wantsJassimPlan(no), false, no);
+});
+
+test("AI-05 what a person says about their own allowance or plan, in any wording, and only that", () => {
+  const expected = {
+    "SUBSCRIPTION/ENDED": ["جاسم اشتراكي انتهى", "خلص اشتراكي شو اعمل", "بدي أجدد اشتراكي", "جدد اشتراكي", "هل انتهى اشتراكي؟"],
+    "LISTINGS/ENDED": ["جاسم رصيد إعلاناتي انتهى", "استهلكت جميع إعلاناتي", "خلصت اعلاناتي", "ما ضل عندي إعلانات", "خلصت بطاقات البيع"],
+    "LISTINGS/MORE": ["بدي اشتري إعلانات زيادة", "زيدلي الإعلانات"],
+    "LISTINGS/LEFT": ["كم إعلان باقي لي؟"],
+    "VOICE/ENDED": ["انتهت دقائق المكالمات", "خلص رصيد الصوت"],
+    "VOICE/MORE": ["بدي دقايق زيادة"],
+    "MESSAGES/ENDED": ["خلصت رسائلي", "حصتي خلصت"],
+  };
+  for (const [need, messages] of Object.entries(expected))
+    for (const message of messages) {
+      const found = accountNeed(message);
+      assert.equal(found && `${found.of}/${found.asks}`, need, message);
+    }
+  for (const other of ["انتهت صلاحية الحليب", "ما بدي اجدد اشتراكي", "ما خلصت اعلاناتي", "اوقف تجديد اشتراكي", "الغي اشتراكي", "بدي اشتري ايفون", "اشتري اعلان سيارة", "بدي اعلانات سيارات", "اشتراك نتفلكس انتهى", "اعرض اعلاناتي", "كم رصيدي"])
+    assert.equal(accountNeed(other), undefined, other);
 });

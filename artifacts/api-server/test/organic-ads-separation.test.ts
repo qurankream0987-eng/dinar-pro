@@ -32,8 +32,9 @@ process.env.BDINAR_PROMOTIONS_ENABLED = "true";
 await seedSearchFixture();
 const market = await marketFor({ actor: { activeMarketId: "JO" } });
 
-const LATE = idOf("هاتف مستعمل رقم 29");
-const EARLY = idOf("جوال آيفون 13 مستعمل");
+// The organic order is newest first: EARLY is met early in the scan, LATE only after the first page.
+const EARLY = idOf("هاتف مستعمل رقم 29");
+const LATE = idOf("جوال آيفون 13 مستعمل");
 const ids = (rows: { id: string }[]) => rows.map((row) => row.id);
 const QUERIES = [
   { search: "هاتف", conversational: true },
@@ -109,11 +110,11 @@ test("OA-04 a campaign's status never changes the organic order", async () => {
   const serving = await searchMarketplaceListingsSplit(market, options);
   assert.ok(ids(serving.sponsored).includes(LATE), "the late listing's campaign serves");
   // Pause then resume (a live campaign may move between ACTIVE and PAUSED).
-  await db.update(listingPromotions).set({ status: "PAUSED", pausedAt: new Date() }).where(eq(listingPromotions.id, "sf-promo-2"));
+  await db.update(listingPromotions).set({ status: "PAUSED", pausedAt: new Date() }).where(eq(listingPromotions.id, "sf-promo-1"));
   const paused = await searchMarketplaceListingsSplit(market, options);
   assert.deepEqual(ids(paused.organic), ids(serving.organic), "PAUSED");
   assert.ok(!ids(paused.sponsored).includes(LATE), "a paused campaign does not serve");
-  await db.update(listingPromotions).set({ status: "ACTIVE", pausedAt: null }).where(eq(listingPromotions.id, "sf-promo-2"));
+  await db.update(listingPromotions).set({ status: "ACTIVE", pausedAt: null }).where(eq(listingPromotions.id, "sf-promo-1"));
   assert.deepEqual(ids((await searchMarketplaceListingsSplit(market, options)).organic), ids(serving.organic), "resumed");
   // Cancelled is terminal, so it is shown on a campaign of its own (the fixture's stay serving).
   await addBudgetCampaign("oa-promo-cancel", idOf("Samsung Galaxy S10 SM-G973"), 500);
@@ -154,6 +155,21 @@ test("OA-06 ads are a separate labelled unit after the organic page", async () =
   const composed = composeSearchPage({ organic: split.organic.slice(0, 2), sponsored: split.sponsored, adSlots: 1 });
   assert.equal(composed.length, 3);
   assert.ok(composed[2]!.isSponsored);
+});
+
+test("OA-10 with no order chosen, both engines start with the newest listing", async () => {
+  const engine = process.env.DINAR_SEARCH_ENGINE;
+  try {
+    for (const name of ["SQL", "LEGACY"]) {
+      process.env.DINAR_SEARCH_ENGINE = name;
+      const rows = await searchMarketplaceListings(market, { search: "هاتف", conversational: true, limit: 8, sponsoredPlacement: false });
+      const times = rows.map((row) => new Date(row.createdAt).getTime());
+      assert.ok(rows.length > 1);
+      assert.deepEqual(times, [...times].sort((a, b) => b - a), name);
+    }
+  } finally {
+    if (engine === undefined) delete process.env.DINAR_SEARCH_ENGINE; else process.env.DINAR_SEARCH_ENGINE = engine;
+  }
 });
 
 test("OA-07 with no serving ads, search works and shows no ad unit", async () => {

@@ -152,6 +152,20 @@ export const ConnectCatalogItem = z
       .max(4)
       .refine((options) => new Set(options.map((option) => option.name)).size === options.length, "duplicate option name")
       .optional(),
+    /** Optional: the store's own photo of the item (https). */
+    imageUrl: z.string().max(1000).regex(/^https:\/\/[^\s"'<>\\]+$/).optional(),
+    /** Wholesale: which of the supplier's own products here this is, and its terms (DINAR_CONNECT_SUPPLIER_SYNC). */
+    trade: z
+      .object({
+        barcode: z.string().regex(/^\d{8,14}$/).optional(),
+        sku: z.string().trim().min(1).max(60).optional(),
+        stock: z.number().int().min(0).max(1_000_000).optional(),
+        minOrder: z.number().int().min(1).max(1_000_000).optional(),
+        tiers: z.array(z.object({ minQuantity: z.number().int().min(2).max(1_000_000), unitPrice: z.string().regex(/^\d{1,9}(?:\.\d{1,3})?$/) }).strict()).min(1).max(5).optional(),
+      })
+      .strict()
+      .refine((trade) => trade.barcode || trade.sku, "barcode or sku required")
+      .optional(),
     /** Search S3: optional; the regular price (same currency, higher than price), an end and a label. */
     deal: z
       .object({
@@ -170,8 +184,11 @@ export const ConnectCatalogBatch = z
     items: z.array(ConnectCatalogItem).min(1).max(100),
   })
   .strict();
+export type ConnectCatalogBatch = z.infer<typeof ConnectCatalogBatch>;
 export const ConnectCatalogReceiptSchema = z.object({
   batchId: connectRef, accepted: z.number().int().min(0).max(100), duplicate: z.boolean(), internalListingsCreated: z.literal(0),
+  /** The supplier's own listings whose price or quantity was read in this sync. */
+  prices: z.object({ updated: z.number().int().min(0), unchanged: z.number().int().min(0), held: z.number().int().min(0), unknown: z.number().int().min(0) }).strict().optional(),
   source: z.literal("WEBSITE").optional(), websiteStatus: z.enum(["OBSERVED", "NO_VERIFIABLE_DATA"]).optional(),
   hiddenCount: z.number().int().nonnegative().optional(), observedAt: z.string().datetime().optional(), observationDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 }).strict();

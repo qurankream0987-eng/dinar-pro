@@ -1,4 +1,7 @@
+import { connectVaultKeyId } from "./connect/network";
 import { startOpsWatch } from "./lib/ops-watch";
+import { reportPaymentReadiness } from "./lib/sandbox-payments";
+import { applyApprovedChatAllowances } from "./lib/approved-chat-allowances";
 import app from "./app";
 import { remindPendingConfirmations, sendClosureReminders } from "./lib/order-closure";
 import { logger } from "./lib/logger";
@@ -23,6 +26,9 @@ import { startNotificationEmailWorker } from "./lib/notification-email-outbox";
 import { startRenewalReminderSweep } from "./lib/subscription-reminders";
 import { sweepBirdRewardContacts } from "./lib/ads/jassim-bird";
 import { startConnectCatalogRefresh } from "./connect/catalog-refresh";
+import { ensureDemoMarket } from "./lib/demo-market";
+import { startTestPaymentsCleanup } from "./lib/test-payments";
+import { closeTrialAccounts } from "./lib/trial-accounts";
 import { sweepDealThreads } from "./lib/deal-thread";
 import { sweepDealReminders } from "./lib/deal-reminders";
 import { sweepPlanAdvisorState } from "./lib/plan-advisor";
@@ -164,6 +170,14 @@ startOpsWatch();
 
 let stopSearchIndexMaintenance: (() => void) | undefined;
 let stopNotificationEmailWorker: (() => void) | undefined;
+// Acceptance only: demo products with every kind of ad, after the ad prices exist (lib/demo-market.ts).
+// Test payments (DINAR_TEST_PAYMENTS): what a closed test left is deleted (lib/test-payments.ts).
+startTestPaymentsCleanup();
+void reportPaymentReadiness().then(() => ensureDemoMarket());
+// Owner-approved chat allowances (lib/approved-chat-allowances.ts), only with DINAR_APPROVED_CHAT_ALLOWANCES=true.
+void applyApprovedChatAllowances();
+// Acceptance only: trial accounts of an earlier test are closed (lib/trial-accounts.ts).
+void closeTrialAccounts();
 const server = app.listen(port, (err) => {
   if (err) {
     logger.error({ err }, "Error listening on port");
@@ -171,13 +185,16 @@ const server = app.listen(port, (err) => {
   }
 
   logger.info({ port }, "Server listening");
+  if (process.env.DINAR_CONNECT_VAULT_KEY) logger.info({ event: "connect_vault", keyId: connectVaultKeyId() ?? "unusable" }, "Connect vault key");
   stopNotificationEmailWorker = startNotificationEmailWorker();
   // C1: build and refresh search documents in the background (search stays correct without them).
   stopSearchIndexMaintenance = startSearchIndexMaintenance();
 });
 installGracefulShutdown(server, {
   beforeShutdown: () => {
+    clearInterval(driverLocationSweep);
     clearInterval(reservationSweep);
+    clearInterval(birdContactSweep);
     stopVisualSearchExpirySweep();
     stopNotificationEmailWorker?.();
     stopSearchIndexMaintenance?.();

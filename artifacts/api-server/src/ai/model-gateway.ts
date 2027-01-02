@@ -1,8 +1,11 @@
 import { withoutVocabularyEcho } from "../lib/voice-dialect";
+import { noteModelCall, noteModelTokens } from "./call-ledger";
 import { createHash } from "node:crypto";
 import {resolveModelProfile, type AIModelProfile} from "./model-profiles";
 import OpenAI from "openai";
-import { fastCall, writtenStreaming } from "./fast-call";
+import { fastCall, OUTSIDE_ANSWER_MS, THOUGHTS_ONLY_MS, writtenStreaming } from "./fast-call";
+import { endsInLoop, withoutOpenRun, withoutStrayTags } from "./broken-answer";
+import type { AnswerProgress } from "./unfinished-answer";
 import { currentReplyDraftSink, extractReplyDraft, type ReplyDraftSink } from "./reply-draft-stream";
 import { toFile } from "openai/uploads";
 
@@ -17,7 +20,7 @@ export type AIProviderErrorCode =
 /** Why a provider answered without a usable DINAR turn (a model outcome, not a transport fault). */
 /** INCOMPLETE: the provider ended generation for a reason that leaves the call unfinished (DeepSeek `aborted`). */
 /** Disabled, unsupported, and over-context requests are local refusals: nothing was sent to the provider. */
-export type AIResponseDetail = "OUTPUT_LIMIT" | "REFUSAL" | "NO_TOOL_CALL" | "INCOMPLETE" | "DISABLED" | "CIRCUIT_OPEN" | "UNSUPPORTED_OPTION" | "MODEL_IDENTITY_MISMATCH" | "CONTEXT_TOO_LARGE";
+export type AIResponseDetail = "OUTPUT_LIMIT" | "REFUSAL" | "NO_TOOL_CALL" | "INCOMPLETE" | "DISABLED" | "CIRCUIT_OPEN" | "UNSUPPORTED_OPTION" | "MODEL_IDENTITY_MISMATCH" | "CONTEXT_TOO_LARGE" | "REPETITION";
 export const LOCAL_REFUSAL_DETAILS: readonly AIResponseDetail[] = ["DISABLED", "CIRCUIT_OPEN", "UNSUPPORTED_OPTION", "CONTEXT_TOO_LARGE"];
 /** An option this model cannot take (a per-call reasoning effort), refused before any request. */
 function unsupportedOption(provider: AIProvider, model: string): AIProviderError {
@@ -666,6 +669,8 @@ export type ModelCallOptions = {
   reasoningEffort?: ReasoningEffort;
   /** A streamed request that has said nothing by then fails as an outage, so it can be asked again. */
   firstWordMs?: number;
+  /** Filled while a streamed answer is written, so a deadline can tell silence from a long answer. */
+  progress?: AnswerProgress;
 };
 
 let modelGatewayCallCount = 0;
@@ -689,6 +694,19 @@ export function proposeThroughGateway(
   options?: ModelCallOptions,
 ): Promise<ProposedToolCall> {
   modelGatewayCallCount += 1;
+  noteModelCall(tools.find((tool) => tool.name === "dinarConversationTurn")?.name ?? tools[0]?.name);
+  return guardedProposal(gateway, messages, tools, options).then((call) => {
+    noteModelTokens(call.usage);
+    return call;
+  });
+}
+
+function guardedProposal(
+  gateway: ConversationModelGateway,
+  messages: ModelMessage[],
+  tools: ModelToolDefinition[],
+  options?: ModelCallOptions,
+): Promise<ProposedToolCall> {
   const provider = gateway.providerInfo?.provider;
   if (!provider) {
     // Without provider metadata nothing can be disabled, isolated or costed: production refuses it.
@@ -894,8 +912,9 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
     sink: ReplyDraftSink,
     timing: { firstDraftAt?: number } = {},
     firstWordMs?: number,
+    progress?: AnswerProgress,
   ): Promise<OpenAI.Chat.Completions.ChatCompletion> {
-    if (firstWordMs === undefined) return this.readStream(params, requestOptions, sink, timing);
+    if (firstWordMs === undefined) return this.readStream(params, requestOptions, sink, timing, undefined, progress);
     const silence = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     const silent = new Promise<never>((_, reject) => {
@@ -906,7 +925,7 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
     });
     const signal = requestOptions.signal ? AbortSignal.any([requestOptions.signal, silence.signal]) : silence.signal;
     try {
-      return await Promise.race([this.readStream(params, { ...requestOptions, signal }, sink, timing, () => clearTimeout(timer)), silent]);
+      return await Promise.race([this.readStream(params, { ...requestOptions, signal }, sink, timing, () => clearTimeout(timer), progress), silent]);
     } finally {
       clearTimeout(timer);
     }
@@ -918,10 +937,13 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
     sink: ReplyDraftSink,
     timing: { firstDraftAt?: number },
     onFirstWord?: () => void,
+    progress?: AnswerProgress,
   ): Promise<OpenAI.Chat.Completions.ChatCompletion> {
+    const startedAt = Date.now();
+    const stop = new AbortController();
     const stream = await this.client.chat.completions.create(
       { ...params, stream: true, stream_options: { include_usage: true } },
-      requestOptions,
+      { ...requestOptions, signal: requestOptions.signal ? AbortSignal.any([requestOptions.signal, stop.signal]) : stop.signal },
     );
     let id = "";
     let model = "";
@@ -930,6 +952,8 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
     let content = "";
     let refusal: string | null = null;
     const calls = new Map<number, { id: string; name: string; args: string }>();
+    let outsideAt: number | undefined;
+    let thoughtsAt: number | undefined;
     let lastDraft = "";
     let lastSentAt = 0;
     const emit = (text: string, force = false) => {
@@ -939,9 +963,11 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
       lastDraft = text;
       lastSentAt = now;
       timing.firstDraftAt ??= now;
+      if (progress) progress.firstTextAt ??= now;
       try { sink(text); } catch { /* a closed client never breaks the model call */ }
     };
     for await (const chunk of stream) {
+      if (progress) progress.firstChunkAt ??= Date.now();
       if (!id && chunk.id) id = chunk.id;
       if (!model && chunk.model) model = chunk.model;
       if (chunk.usage) usage = chunk.usage;
@@ -952,6 +978,18 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
       // The opening chunk often names only the role: that is not an answer yet.
       if (onFirstWord && delta && Object.entries(delta).some(([key, value]) => key !== "role" && value && (!Array.isArray(value) || value.length))) onFirstWord();
       if (delta?.content) content += delta.content;
+      // Another model stands ready: words that are no answer are not waited for to their end.
+      if (onFirstWord && this.fallback && delta && !choice.finish_reason && !calls.size && !delta.tool_calls?.length) {
+        const now = Date.now();
+        if (delta.content?.trim()) outsideAt ??= now;
+        else if (Object.entries(delta).some(([key, value]) => key.startsWith("reasoning") && value)) thoughtsAt ??= now;
+        if ((outsideAt !== undefined && now - outsideAt >= OUTSIDE_ANSWER_MS) || (thoughtsAt !== undefined && now - thoughtsAt >= THOUGHTS_ONLY_MS)) {
+          stop.abort();
+          const error = new AIProviderError(this.providerInfo.provider, "INVALID_RESPONSE", this.providerInfo.requestedModel, now - startedAt, undefined, model || undefined);
+          error.detail = "NO_TOOL_CALL";
+          throw error;
+        }
+      }
       if (delta?.refusal) refusal = (refusal ?? "") + delta.refusal;
       for (const part of delta?.tool_calls ?? []) {
         const slot = calls.get(part.index) ?? { id: "", name: "", args: "" };
@@ -959,9 +997,17 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
         if (part.function?.name) slot.name += part.function.name;
         if (part.function?.arguments) slot.args += part.function.arguments;
         calls.set(part.index, slot);
+        if (progress && part.index === 0) progress.arguments = slot.args;
         if (part.function?.arguments) {
+          // Nothing useful follows a loop, and every further token is paid for: stop here and let the next model answer.
+          if (endsInLoop(slot.args)) {
+            stop.abort();
+            const error = new AIProviderError(this.providerInfo.provider, "INVALID_RESPONSE", this.providerInfo.requestedModel, Date.now() - startedAt, undefined, model || undefined);
+            error.detail = "REPETITION";
+            throw error;
+          }
           const draft = extractReplyDraft(slot.args);
-          if (draft !== undefined) emit(draft);
+          if (draft !== undefined) emit(withoutStrayTags(withoutOpenRun(draft)));
         }
       }
     }
@@ -1080,7 +1126,7 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
       const draftSink = streams ? currentReplyDraftSink() : undefined;
       const timing: { firstDraftAt?: number } = {};
       const result = draftSink
-        ? await this.streamedCompletion(params, requestOptions, draftSink, timing, options.firstWordMs)
+        ? await this.streamedCompletion(params, requestOptions, draftSink, timing, options.firstWordMs, options.progress)
         : await this.client.chat.completions.create(params, requestOptions);
       const latencyMs = Date.now() - startedAt;
       const firstTokenMs = timing.firstDraftAt !== undefined ? Math.max(0, timing.firstDraftAt - startedAt) : undefined;

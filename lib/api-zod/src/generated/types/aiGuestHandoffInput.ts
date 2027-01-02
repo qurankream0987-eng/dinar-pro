@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AiGuestHandoffContinuation } from './aiGuestHandoffContinuation';
+import type { AiGuestHandoffInputCardsItem } from './aiGuestHandoffInputCardsItem';
 import type { AiGuestHandoffInputDraft } from './aiGuestHandoffInputDraft';
 import type { AiGuestHandoffMessage } from './aiGuestHandoffMessage';
 
@@ -26,6 +27,11 @@ export interface AiGuestHandoffInput {
   /** @maxItems 12 */
   messages: AiGuestHandoffMessage[];
   continuation?: AiGuestHandoffContinuation;
+  /**
+     * The search cards of the transferred replies. Only listing ids move: every listing is read again from the account's market, and a card with nothing left there is not restored.
+     * @maxItems 6
+     */
+  cards?: AiGuestHandoffInputCardsItem[];
   /** Guest-first: the guest's listing draft in progress. Re-validated server-side (guest draftable fields only, no images or phone, provenance at most user-declared), given a fresh draft id and restored for the seller's own review; never published by the handoff. */
   draft?: AiGuestHandoffInputDraft;
 }

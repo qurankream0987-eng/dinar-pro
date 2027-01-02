@@ -86,11 +86,16 @@ export type DeliveryPlan =
 
 const ASK: Record<DeliveryRequest["missing"][number], string> = { ORIGIN: "من أين أستلمه؟", DESTINATION: "إلى أين أوصله؟", ITEM: "ما الذي سيُوصَّل؟" };
 
-export async function planDelivery(input: { marketId: string; message: string }): Promise<DeliveryPlan | undefined> {
+export async function planDelivery(input: { marketId: string; message: string; home?: string }): Promise<DeliveryPlan | undefined> {
   // The general router reads it already: it answers (G2), not this route.
   if (connectIntentOf(input.message)) return undefined;
   const request = deliveryRequestOf(input.message);
   if (!request) return undefined;
+  // «وصل لي …» without a destination goes to the area the user saved; they see it before anything is sent.
+  if (input.home && !request.slots.DESTINATION && /(?:^|\s)(?:لي|لعندي)(?:\s|$)|(?:لي|لنا)(?=\s)/u.test(fold(input.message))) {
+    request.slots.DESTINATION = input.home;
+    request.missing = request.missing.filter((slot) => slot !== "DESTINATION");
+  }
   if (request.missing.length) {
     const { ORIGIN, DESTINATION, ITEM } = request.slots;
     const example = `وصّل ${ITEM ?? "<الغرض>"} من ${ORIGIN ?? "<مكان الاستلام>"} الى ${DESTINATION ?? "<مكان التسليم>"}`;

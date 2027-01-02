@@ -1981,6 +1981,7 @@ export const candidateProfiles = pgTable(
     // The account login phone is never used; a profile phone is chosen explicitly.
     contactMode: text("contact_mode").default("NO_DIRECT_CONTACT").notNull(),
     contactPhone: text("contact_phone"),
+    contactEmail: text("contact_email"),
     // Privacy-preserving default: a candidate must opt in to discovery.
     visibility: text("visibility").default("PRIVATE").notNull(),
     ...dates(),
@@ -2187,6 +2188,16 @@ export const driverProfiles = pgTable(
     serviceAreas: jsonb("service_areas").$type<string[]>().default([]).notNull(),
     workingHoursNote: text("working_hours_note"),
     bio: text("bio"),
+    /** 0132: set when the profile is a delivery company; it needs no vehicle type. */
+    companyName: text("company_name"),
+    /** 0135: the licence number the company declared; the admin checks it before approving. */
+    companyLicence: text("company_licence"),
+    /** 0145: how they work (DINAR_DRIVER_WORK). No document number is kept, only when they declared holding them. */
+    shipmentTypes: jsonb("shipment_types").$type<string[]>().default([]).notNull(),
+    zoneOnly: boolean("zone_only").default(false).notNull(),
+    headingArea: text("heading_area"),
+    headingUntil: timestamp("heading_until", { withTimezone: true }),
+    documentsDeclaredAt: timestamp("documents_declared_at", { withTimezone: true }),
     reviewedBy: text("reviewed_by").references(() => users.id),
     version: integer("version").default(1).notNull(),
     ...dates(),
@@ -4516,11 +4527,15 @@ export const storePromotionEvents = pgTable(
     dedupKey: text("dedup_key").notNull(),
     trafficClass: text("traffic_class").default("TEST").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    /** 0138: the order a CONVERSION names; never its price or its buyer. */
+    orderId: text("order_id"),
   },
   (t) => [
     uniqueIndex("store_promotion_events_dedup_unique").on(t.dedupKey),
     index("store_promotion_events_promotion_idx").on(t.storePromotionId, t.eventType),
-    check("store_promotion_events_event_valid", sql`${t.eventType} IN ('IMPRESSION', 'ENGAGEMENT')`),
+    // IDENTIFIED: a visitor's own earlier click, tied to the account they then opened; never counted.
+    check("store_promotion_events_event_valid", sql`${t.eventType} IN ('IMPRESSION', 'ENGAGEMENT', 'IDENTIFIED', 'CONVERSION')`),
+    check("store_promotion_events_order_valid", sql`(${t.eventType} = 'CONVERSION') = (${t.orderId} IS NOT NULL)`),
     check("store_promotion_events_traffic_valid", sql`${t.trafficClass} IN ('LIVE', 'TEST')`),
   ],
 );
@@ -4565,3 +4580,6 @@ export * from "./requests";
 export * from "./plan-advisor";
 export * from "./connect-trials";
 export * from "./connect-manual-requests";
+export * from "./sales-agent";
+export * from "./partner-registry";
+export * from "./ride-requests";

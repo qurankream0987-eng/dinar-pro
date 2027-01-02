@@ -1,3 +1,4 @@
+import { answerPayment, LastMessageContext } from "@/features/ai/pay-words";
 import { COMPOSE_EVENT, ActiveConversationContext } from "@/features/ai/active-conversation-context";
 import { commandTarget } from "@/features/ai/command-target";
 import { checkoutMode } from "@/lib/commerce-mode";
@@ -5,8 +6,9 @@ import "./AiChat.css";
 import "./PremiumMaterials.css";
 import { useStableCallback } from "@/hooks/use-stable-callback";
 import { VERIFICATION_BLOCK_MS, replyForTurn, unfinishedTurn, verificationPollInterval } from "@/features/ai/turn-recovery";
-import { mergeStreamDelta, preserveInterruptedTurn, reconcileCompletedTurn } from "@/features/ai/stream-ux";
-import { evaluateConversationScroll } from "@/features/ai/conversation-scroll";
+import { replacedTurns } from "@/features/ai/card-turns";
+import { mergeStreamDelta, preserveInterruptedTurn, reconcileCompletedTurn, withOfferStates } from "@/features/ai/stream-ux";
+import { createConversationFollower, evaluateConversationScroll } from "@/features/ai/conversation-scroll";
 import { ConversationStageSteps } from "@/features/ai/ConversationStageSteps";
 import { StreamStatusBanner } from "@/features/ai/StreamStatusBanner";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -19,6 +21,7 @@ import {
   openGuestDraft,
   earlierGuestTopics,
   GUEST_HANDOFF_KEY,
+  guestHandoffCards,
   guestHandoffMessages,
   isFinalHandoffRejection,
   isSafeGuestHandoffText,
@@ -31,7 +34,7 @@ import type {
 import { ChatComposer, type ReasoningEffort } from "@/features/ai/ChatComposer";
 import { publishCardSync, useCardSync } from "@/features/ai/card-sync";
 import { isChatVideoFile, uploadChatVideo, uploadListingPhoto, uploadVisualSearchPhoto } from "@/features/listing-photo-upload";
-import { isCatalogPdf, uploadCatalogPdf } from "@/features/ai/catalog-import/upload";
+import { isCatalogPdf, isPhotoZip, isPriceSheet, offerPhotosToCard, uploadCatalogPdf, uploadDocumentPdf } from "@/features/ai/catalog-import/upload";
 import { DEFAULT_PHOTO_SEARCH_MESSAGE, NEUTRAL_PHOTO_MESSAGE, NEUTRAL_PHOTOS_MESSAGE, isSearchPhoto, markSearchPhoto, saleRequested } from "@/features/ai/visual-search-photo";
 import { CardContinuityProvider, migrateCardContinuityScope } from "@/features/ai/surface/card-continuity";
 import {
@@ -40,8 +43,13 @@ import {
 } from "@/features/ai/ConversationHistory";
 import { retireWelcomeKey } from "@/features/ai/WelcomeSponsored";
 import { InteractiveCircuitBg } from "@/features/ai/InteractiveCircuitBg";
-import { SidebarSponsored, SponsoredShelf, TopBarSponsored } from "@/features/ai/DisplaySponsored";
-import { JassimBirdGuestStrip, JassimBirdStrip } from "@/features/ai/JassimBird";
+import { LISTING_REQUEST, type ListingRequest } from "@/lib/listing-request";
+import { HomeBanner, SidebarSponsored, SponsoredStrip, type AdPlace } from "@/features/ai/DisplaySponsored";
+import { DemandAlertStrip } from "@/features/ai/DemandAlertStrip";
+import { NewOrderStrip, OfferStrip } from "@/features/ai/DirectOrderCard";
+import { BirdTurn, NoticeSlot } from "@/features/ai/NoticeSlot";
+import { DeliveryJobs } from "@/features/ai/OrderCarrier";
+import { JassimBirdGuestStrip, JassimBirdStrip, birdResumeWaiting } from "@/features/ai/JassimBird";
 import {
   lazy,
   Suspense,
@@ -72,6 +80,12 @@ const MessageBubble = lazy(() =>
     default: m.MessageBubble,
   })),
 );
+const NoticeOrder = lazy(() => import("./OrderDetails").then((m) => ({ default: m.OrderInlineSurface })));
+const SponsoredProduct = lazy(() =>
+  import("@/features/ai/ConversationContent").then((m) => ({
+    default: m.SponsoredProduct,
+  })),
+);
 const SearchRefinements = lazy(() =>
   import("@/features/ai/ConversationContent").then((m) => ({
     default: m.SearchRefinements,
@@ -91,8 +105,10 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   Search,
+  Gift,
   ShoppingBag,
   ShoppingCart,
+  Store,
   Settings,
   SquarePen,
   SlidersHorizontal,
@@ -109,7 +125,7 @@ import { friendlyError } from "@/lib/errors";
 import { iconButtonClass, buttonClass } from "@/ui/Button";
 import { liveAvailable, type LiveChat } from "@/features/ai/live-call";
 import { ErrorState, Skeleton } from "@/ui/Feedback";
-import { ConfirmDialog } from "@/ui/Sheet";
+import { ConfirmDialog, Sheet } from "@/ui/Sheet";
 import { MarketChip } from "@/features/MarketSelector";
 import { Avatar, SmartImage } from "@/ui/Media";
 import { DinarMark, DinarWordmark } from "@/ui/DinarMark";
@@ -123,6 +139,7 @@ import {
   addAiListingToCartAction,
   normalizeDetail,
   sendAiConversationTurn,
+  sendGuestTurn,
   cancelAiConversationTurn,
   aiQueryKeys,
   useCreateAiConversation,
@@ -148,7 +165,15 @@ type PendingGuestHandoff = {
 };
 
 const UNSENT_DRAFT_KEY = "dinar-unsent-draft";
+const CALL_NEEDS_ACCOUNT = "المكالمة معي تحتاج حسابًا. أنشئ حسابك من البطاقة أدناه، أو سجّل دخولك إن كان لديك حساب، ثم اضغط زر المكالمة.";
 /** The draft stashed by a cart link before its navigation, removed once read. */
+/** The price file shown last in this conversation, if any; its card says whether it is still under review. */
+function lastCatalogImport(messages: AiMessage[]): string | undefined {
+  for (const message of [...messages].reverse())
+    for (const block of message.blocks)
+      if (block.type === "SURFACE" && block.payload.surface === "CATALOG_IMPORT" && typeof block.payload.importId === "string") return block.payload.importId;
+  return undefined;
+}
 function takeStashedDraft(): string {
   try {
     const value = sessionStorage.getItem(UNSENT_DRAFT_KEY) ?? "";
@@ -208,6 +233,8 @@ export default function AiPage() {
     market,
     marketChosen,
     checkoutEnabled,
+    directOrders,
+    birdOnRequest,
     refresh,
     refreshMarkets,
     loading: accountLoading,
@@ -248,6 +275,9 @@ export default function AiPage() {
   const [selectedPhotos, setSelectedPhotos] = useState<File[]>([]);
   const uploadedPhotoPaths = useRef(new Map<File, string>());
   const [historyQuery, setHistoryQuery] = useState("");
+  const [historySearchOpen, setHistorySearchOpen] = useState(false);
+  // An advertised product opened from the sidebar: its card shows in the conversation, nothing is sent.
+  const [adProduct, setAdProduct] = useState<{ id: string; label: string }>();
   useEffect(() => {
     try {
       window.localStorage.setItem("dinar-ai-sidebar-collapsed", String(sidebarCollapsed));
@@ -272,7 +302,7 @@ export default function AiPage() {
   const [localMessages, setLocalMessages] = useState<AiMessage[] | null>(null);
   const [streaming, setStreaming] = useState(false);
   const [stage, setStage] = useState<
-    "understanding" | "searching" | "uploading" | null
+    "understanding" | "searching" | "searchingWeb" | "uploading" | null
   >(null);
   const [error, setError] = useState("");
   const [pdfUploading, setPdfUploading] = useState("");
@@ -304,6 +334,13 @@ export default function AiPage() {
   const threadContentRef = useRef<HTMLDivElement>(null);
   const shouldAutoFollow = useRef(true);
   const previousScrollHeight = useRef<number | null>(null);
+  const [follower] = useState(() => createConversationFollower(() => {
+    shouldAutoFollow.current = false;
+    setShowJumpToBottom(true);
+  }));
+  useEffect(() => follower.stop, [follower]);
+  /** While a reply is written, and just after for its last lines and cards, the thread glides. */
+  const glideUntil = useRef(0);
   const userScrollUntil = useRef(0);
   /** The viewport geometry at the previous scroll event (W02-ULTRA scroll stability). */
   const lastScrollGeometry = useRef<{ top: number; height: number; client: number } | null>(null);
@@ -348,11 +385,21 @@ export default function AiPage() {
 
   // G-13: whether the server offers PDF catalog import (off by default in 1.0).
   const [catalogImportOn, setCatalogImportOn] = useState(false);
+  // «جاسم يقرأ PDF» (DINAR_PDF_READ): any PDF is read and can be asked about.
+  const [pdfReadOn, setPdfReadOn] = useState(false);
+  const [sheetImportOn, setSheetImportOn] = useState(false);
+  const [sheetPhotosOn, setSheetPhotosOn] = useState(false);
   const [liveOffered, setLiveOffered] = useState(false);
   const [calling, setCalling] = useState(false);
   const [callMuted, setCallMuted] = useState(false);
+  // A visitor pressed the call button: show Jassim's sentence, not the end of the long card under it.
+  const [callAsked, setCallAsked] = useState(0);
   useEffect(() => {
-    if (!user) return setLiveOffered(false);
+    if (!callAsked) return;
+    const cards = conversationViewportRef.current?.querySelectorAll('[data-testid="guest-sign-in-card"]');
+    cards?.[cards.length - 1]?.closest('[data-testid^="message-assistant-"]')?.scrollIntoView({ block: "start" });
+  }, [callAsked]);
+  useEffect(() => {
     let current = true;
     void liveAvailable().then((offered) => { if (current) setLiveOffered(offered); });
     return () => { current = false; };
@@ -361,7 +408,13 @@ export default function AiPage() {
     let alive = true;
     fetch("/api/auth/me", { credentials: "include" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((data: { catalogImport?: boolean } | null) => alive && setCatalogImportOn(data?.catalogImport === true))
+      .then((data: { catalogImport?: boolean; pdfRead?: boolean; sheetImport?: boolean; sheetPhotos?: boolean } | null) => {
+        if (!alive) return;
+        setCatalogImportOn(data?.catalogImport === true);
+        setPdfReadOn(data?.pdfRead === true);
+        setSheetImportOn(data?.sheetImport === true);
+        setSheetPhotosOn(data?.sheetPhotos === true);
+      })
       .catch(() => undefined);
     return () => { alive = false; };
   }, []);
@@ -376,13 +429,18 @@ export default function AiPage() {
       item.title.toLocaleLowerCase().includes(query),
     );
   }, [conversationList, historyQuery]);
-  const visibleConversations = useMemo(
-    () =>
-      !showAllConversations && !historyQuery.trim()
-        ? filteredConversations.slice(0, 5)
-        : filteredConversations,
-    [filteredConversations, historyQuery, showAllConversations],
-  );
+  // The list opens on the last seven days; «عرض الكل» brings the rest. With nothing recent, the newest five.
+  const visibleConversations = useMemo(() => {
+    if (showAllConversations || historyQuery.trim()) return filteredConversations;
+    const now = new Date();
+    const since = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7).getTime();
+    const recent = filteredConversations.filter((item) => new Date(item.updatedAt).getTime() >= since);
+    return recent.length ? recent.slice(0, 30) : filteredConversations.slice(0, 5);
+  }, [filteredConversations, historyQuery, showAllConversations]);
+  const repeatedTitles = useMemo(() => {
+    const seen = new Set<string>();
+    return new Set((conversations.data ?? []).map((item) => item.title).filter((title) => seen.has(title) || !seen.add(title)));
+  }, [conversations.data]);
   const conversationGroups = useMemo(() => {
     const now = new Date();
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -401,18 +459,49 @@ export default function AiPage() {
     return [...grouped].filter(([, conversations]) => conversations.length > 0);
   }, [visibleConversations]);
   const activeConversation = detail.data;
-  const messages = localMessages ?? activeConversation?.messages ?? [];
+  const messages = useMemo(
+    () => (localMessages ? withOfferStates(localMessages, activeConversation?.messages) : (activeConversation?.messages ?? [])),
+    [localMessages, activeConversation?.messages],
+  );
+  // What the ads read: the newest results on screen (their words, their listings, and whether an ad is among them).
+  const onScreen = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1)
+      for (const block of messages[index]!.blocks ?? []) {
+        const listings = block.type === "LISTING_RESULTS" ? ((block.payload.listings ?? []) as Listing[]) : [];
+        const searched = block.type === "LISTING_RESULTS" ? (block.payload.searchState as { search?: string } | undefined)?.search : undefined;
+        if (listings.length || searched)
+          return {
+            key: String(block.payload.resultSetId ?? messages[index]!.id),
+            search: (block.payload.searchState as { search?: string } | undefined)?.search || undefined,
+            listingIds: listings.map((listing) => listing.id),
+            hasAd: listings.some((listing) => (listing as { isSponsored?: boolean }).isSponsored),
+          };
+      }
+    return undefined;
+  }, [messages]);
+  // Above a conversation there is one thing at a time: what waits for this person, else the bird, else one ad.
+  const [topAd, setTopAd] = useState<AdPlace>("PENDING");
+  const [notices, setNotices] = useState(0);
+  // The sidebar's ad is asked for after the main one is known, so the two are never the same product;
+  // while a new one is being chosen above, the card already in the sidebar stays.
+  const sidebarAd = useRef<{ onScreen: typeof onScreen; refreshKey: string } | null>(null);
+  if (topAd !== "PENDING" || (messages.length > 0 && notices > 0))
+    sidebarAd.current = { onScreen, refreshKey: `${messages.length}:${String((messages.at(-1) as { id?: unknown } | undefined)?.id ?? "")}` };
+  const [allNotices, setAllNotices] = useState(false);
+  const [updateLines, setUpdateLines] = useState(0);
   const showWelcome =
     messages.length === 0 && !detail.isLoading && !detail.isError;
   const visibleMessages = messages.slice(-visibleMessageCount);
+  // A card whose button was pressed gives its place to the card that answers it.
+  const replaced = useMemo(() => replacedTurns(messages, streaming), [messages, streaming]);
   const hasOlderMessages = messages.length > visibleMessages.length;
   useLayoutEffect(() => {
-    if (!focusConversationSearchOnOpen.current || !showAllConversations) return;
+    if (!focusConversationSearchOnOpen.current || !historySearchOpen) return;
     const compactLayout = window.matchMedia("(max-width: 1023px)").matches;
     if (compactLayout && !sidebarOpen) return;
     focusConversationSearchOnOpen.current = false;
     conversationSearchRef.current?.focus();
-  }, [showAllConversations, sidebarOpen]);
+  }, [historySearchOpen, sidebarOpen]);
 
   useEffect(() => {
     if (accountLoading || !market) return;
@@ -525,7 +614,13 @@ export default function AiPage() {
         return;
       }
       handoffDecidedFor.current = undefined;
-      if (loadedGuestMarket.current !== market.id) {
+      if (loadedGuestMarket.current && loadedGuestMarket.current !== market.id && localMessages?.length) {
+        // The visitor changed market: their words stay on screen; what was searched in the other
+        // market (results, the pending purchase) does not follow them.
+        loadedGuestMarket.current = market.id;
+        guestContext.current = {};
+        authIntent.current = null;
+      } else if (loadedGuestMarket.current !== market.id) {
         loadedGuestMarket.current = market.id;
         const restored = restoreGuestConversation(
           sessionStorage.getItem(GUEST_HANDOFF_KEY),
@@ -616,8 +711,9 @@ export default function AiPage() {
   useEffect(() => {
     // A guest's account button summons the sign-in card in this conversation (no page change),
     // so the transcript and any pending action stay on screen and resume after sign-in.
-    const open = (surface: "ACCOUNT" | "SETTINGS" | "AUTH", authMode?: "LOGIN" | "REGISTER") => {
-      shouldAutoFollow.current = true;
+    const open = (surface: "ACCOUNT" | "SETTINGS" | "AUTH", authMode?: "LOGIN" | "REGISTER", forCall = false) => {
+      shouldAutoFollow.current = !forCall;
+      if (forCall) setCallAsked((count) => count + 1);
       userScrollUntil.current = 0;
       // On a guest's screen ACCOUNT and AUTH are the same sign-in card: never stack a second one.
       const same = (shown: string | undefined) =>
@@ -641,7 +737,9 @@ export default function AiPage() {
             role: "ASSISTANT",
             body:
               surface === "AUTH"
-                ? authMode === "REGISTER"
+                ? forCall
+                  ? CALL_NEEDS_ACCOUNT
+                  : authMode === "REGISTER"
                   ? "أنشئ حسابك من البطاقة أدناه، وستبقى محادثتك كما هي."
                   : "سجّل دخولك من البطاقة أدناه، وستتابع من حيث توقفت."
                 : surface === "ACCOUNT"
@@ -668,10 +766,11 @@ export default function AiPage() {
     const settings = () => open("SETTINGS");
     // «dinar:auth» is cancelable: a handled event tells a link not to leave the conversation.
     const auth = (event: Event) => {
-      const mode = (event as CustomEvent<{ mode?: string }>).detail?.mode === "REGISTER" ? "REGISTER" : "LOGIN";
+      const detail = (event as CustomEvent<{ mode?: string; forCall?: boolean }>).detail;
+      const mode = detail?.mode === "REGISTER" ? "REGISTER" : "LOGIN";
       event.preventDefault();
       if (user) open("ACCOUNT");
-      else open("AUTH", mode);
+      else open("AUTH", mode, detail?.forCall === true);
     };
     window.addEventListener("dinar:account", account);
     window.addEventListener("dinar:settings", settings);
@@ -710,6 +809,7 @@ export default function AiPage() {
       !(previousScope.current === `guest:${market.id}` && user) &&
       !restoringTargetedHandoff &&
       !resumingGuestMarket &&
+      !(previousScope.current.startsWith("guest:") && scope.startsWith("guest:")) &&
       !movedWithMarketSwitch
     ) {
       setActiveId(undefined);
@@ -766,9 +866,10 @@ export default function AiPage() {
         if (!response.ok) return setCheckoutNotice("تعذر العثور على عملية الدفع هذه.");
         const body = (await response.json()) as { paid?: boolean; status?: string; planName?: string };
         if (stopped) return;
-        if (body.paid) return setCheckoutNotice(`تم تأكيد الدفع من Whop، واشتراكك «${body.planName ?? ""}» نشط الآن.`);
+        if (body.paid) window.dispatchEvent(new Event("jassim-payment-confirmed"));
+        if (body.paid) return setCheckoutNotice(`تم تأكيد الدفع، واشتراكك «${body.planName ?? ""}» نشط الآن.`);
         if (body.status === "PAYMENT_FAILED") return setCheckoutNotice("لم يكتمل الدفع؛ لم تُفعَّل الخطة. يمكنك المحاولة مرة أخرى من المحادثة.");
-        setCheckoutNotice("بانتظار تأكيد Whop للدفع… لن تُفعَّل الخطة قبل وصول التأكيد الموقّع.");
+        setCheckoutNotice("بانتظار تأكيد الدفع… لن تُفعَّل الخطة قبل وصول تأكيد الدفع.");
         if (attempts < 12) setTimeout(() => void (stopped || check()), 5000);
       } catch {
         if (!stopped) setCheckoutNotice("تعذر التحقق من حالة الدفع الآن.");
@@ -880,6 +981,44 @@ export default function AiPage() {
     }
   }, [activeConversation, activeId, streaming, verifyingTurn?.messageId]);
 
+  // What is read from its first line, not from its last: cards taller than the screen, and details opened by a
+  // tap. It is held there while it loads; the reader's own hand ends the hold at once.
+  const HOLD_MS = 4000;
+  const held = useRef<{ place: () => Element | null; until: number } | null>(null);
+  const holdStart = (viewport: HTMLElement) => {
+    if (!held.current) return false;
+    if (Date.now() > held.current.until) {
+      held.current = null;
+      return false;
+    }
+    shouldAutoFollow.current = false;
+    follower.stop();
+    const place = held.current.place();
+    if (place?.isConnected) viewport.scrollTop += place.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 16;
+    return true;
+  };
+  // Written text keeps its end in view, and a reader who moved is left where they are.
+  const freshAnswer = useRef(false);
+  const startOfLongAnswer = (viewport: HTMLElement) => {
+    if (!freshAnswer.current || !shouldAutoFollow.current || !messages.at(-1)?.blocks.length) return false;
+    const answer = [...viewport.querySelectorAll<HTMLElement>('[data-testid^="message-assistant-"]')].at(-1);
+    if (!answer || answer.offsetHeight <= viewport.clientHeight) return false;
+    const written = [...answer.querySelectorAll<HTMLElement>(".ai-assistant-text")].reduce((sum, text) => sum + text.offsetHeight, 0);
+    if (written > viewport.clientHeight / 2) return false;
+    freshAnswer.current = false;
+    const id = answer.dataset.testid;
+    held.current = { place: () => viewport.querySelector(`[data-testid="${id}"]`), until: Date.now() + HOLD_MS };
+    return holdStart(viewport);
+  };
+  // Another conversation opens at its end; the first answer of a new one gives it its id and is still fresh.
+  const lastOpen = useRef(activeId);
+  useEffect(() => {
+    if (lastOpen.current) {
+      freshAnswer.current = false;
+      held.current = null;
+    }
+    lastOpen.current = activeId;
+  }, [activeId]);
   useLayoutEffect(() => {
     const viewport = conversationViewportRef.current;
     if (!viewport) return;
@@ -889,8 +1028,16 @@ export default function AiPage() {
       previousScrollHeight.current = null;
       return;
     }
+    if (streaming) {
+      glideUntil.current = Date.now() + 1500;
+      freshAnswer.current = true;
+      held.current = null;
+    } else if (startOfLongAnswer(viewport)) return;
+    // While the end is followed the browser must not hold on to a line of its own: when an answer replaces
+    // what stood there, that hold moves the thread up and would read as the reader's own hand.
+    viewport.style.overflowAnchor = shouldAutoFollow.current ? "none" : "";
     if (shouldAutoFollow.current) {
-      viewport.scrollTop = viewport.scrollHeight;
+      follower.follow(viewport, Date.now() < glideUntil.current);
       setShowJumpToBottom(false);
     }
     setCanScrollUp(viewport.scrollTop > 72);
@@ -909,10 +1056,12 @@ export default function AiPage() {
     const content = threadContentRef.current;
     if (!viewport || !content) return;
     const observer = new ResizeObserver(() => {
+      holdStart(viewport);
+      if (!streaming) startOfLongAnswer(viewport);
       const distanceFromBottom =
         viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
       if (shouldAutoFollow.current) {
-        viewport.scrollTop = viewport.scrollHeight;
+        follower.follow(viewport, Date.now() < glideUntil.current);
         setShowJumpToBottom(false);
       } else {
         setShowJumpToBottom(distanceFromBottom >= 96);
@@ -922,9 +1071,10 @@ export default function AiPage() {
     observer.observe(content);
     observer.observe(viewport);
     return () => observer.disconnect();
-  }, [messages.length, visibleMessages.length]);
+  }, [messages.length, visibleMessages.length, streaming]);
 
   const refreshConversationData = (conversationId: string) => {
+    void queryClient.invalidateQueries({ queryKey: ["offers-awaiting"] });
     void queryClient.invalidateQueries({
       queryKey: aiQueryKeys().conversations,
     });
@@ -996,6 +1146,7 @@ export default function AiPage() {
     value: string,
     retryId?: string,
     resume?: { marketId: string; messageId: string },
+    fromCard?: string,
   ) => {
     const targetMarketId = resume?.marketId ?? market?.id;
     if (!targetMarketId) {
@@ -1036,7 +1187,10 @@ export default function AiPage() {
             body: text,
             createdAt: now,
             blocks: [],
+            ...(fromCard ? { fromCard } : {}),
           };
+    // The answer while it is being written; the server's final one takes its place.
+    const writtenId = `local-assistant-${crypto.randomUUID()}`;
     const historyMessages = resume
       ? transcript.slice(0, resumeIndex)
       : transcript;
@@ -1056,7 +1210,7 @@ export default function AiPage() {
         entry,
       ]);
     try {
-      const response = await api("/ai/preview", "POST", {
+      const response = await sendGuestTurn({
         message: text,
         marketId: targetMarketId,
         reasoningEffort,
@@ -1069,6 +1223,16 @@ export default function AiPage() {
         earlierUserTopics: earlierGuestTopics(historyMessages),
         ...requestContext,
         ...(openGuestDraft(historyMessages) ? { sellDraft: openGuestDraft(historyMessages) } : {}),
+      }, (body) => {
+        if (epoch !== requestEpoch.current) return;
+        setStage(null);
+        const written: AiMessage = { id: writtenId, role: "ASSISTANT", body, createdAt: now, blocks: [] };
+        setLocalMessages((prior) => {
+          const current = prior ?? [];
+          return current.some((message) => message.id === writtenId)
+            ? current.map((message) => (message.id === writtenId ? written : message))
+            : [...current, written];
+        });
       });
       if (epoch !== requestEpoch.current) return;
       // «سجلني» after «أضف للسلة» opens the sign-in card for that same pending action: the
@@ -1076,14 +1240,17 @@ export default function AiPage() {
       const opensAuthCard = (response.blocks ?? []).some(
         (block: AiUiBlock) => block.type === "SURFACE" && block.payload.surface === "AUTH",
       );
+      const chosenListingId = (response.blocks ?? []).find((block: AiUiBlock) => block.type === "SURFACE" && block.payload.surface === "AUTH")
+        ?.payload.resourceIds?.[0] as string | undefined;
       authIntent.current =
         response.requiresAuth === true && isSafeGuestHandoffText(text)
           ? {
               messageId: entry.id,
               marketId: targetMarketId,
               message: text,
-              ...(requestContext.resourceIds?.length === 1
-                ? { listingId: requestContext.resourceIds[0] }
+              // The server names the listing a request was about («اشتري العرض 3»).
+              ...(chosenListingId ?? (requestContext.resourceIds?.length === 1 ? requestContext.resourceIds[0] : undefined)
+                ? { listingId: chosenListingId ?? requestContext.resourceIds![0] }
                 : {}),
             }
         : opensAuthCard && authIntent.current?.marketId === targetMarketId
@@ -1135,17 +1302,19 @@ export default function AiPage() {
             ? { searchState: response.searchState }
             : {}),
         };
+      // The market card, the sign-in card and a comparison answer a request about the same results:
+      // those results stay the ones «العرض 3» counts in.
       else if (
         responseBlocks.some(
           (block) =>
             block.type === "SURFACE" &&
-            block.payload.surface === "MARKET_SELECTOR",
+            ["MARKET_SELECTOR", "AUTH", "COMPARISON"].includes(String(block.payload.surface)),
         )
       )
         guestContext.current = requestContext;
       else guestContext.current = {};
       setLocalMessages((prior) => {
-        const current = prior ?? [];
+        const current = (prior ?? []).filter((message) => message.id !== writtenId);
         const withoutResumedSelector = resume
           ? current.map((message) => ({
               ...message,
@@ -1172,6 +1341,7 @@ export default function AiPage() {
       });
     } catch (cause) {
       if (epoch !== requestEpoch.current) return;
+      setLocalMessages((prior) => prior?.filter((message) => message.id !== writtenId) ?? prior);
       setError(friendlyError(cause));
       setDraft((current) => current || text);
       setFailedTurn({ text, messageId: entry.id });
@@ -1229,6 +1399,7 @@ export default function AiPage() {
   const startConversation = async (
     firstMessage?: string,
     photos: File[] = selectedPhotos,
+    fromCard?: string,
   ) => {
     if (
       streaming ||
@@ -1252,7 +1423,7 @@ export default function AiPage() {
         setError(photos.some(isSearchPhoto) ? "سجّل الدخول للبحث بصورة." : "سجّل الدخول لرفع صور الإعلان.");
         return;
       }
-      if (firstMessage) await guestTurn(firstMessage);
+      if (firstMessage) await guestTurn(firstMessage, undefined, undefined, fromCard);
       else {
         setLocalMessages([]);
         guestContext.current = {};
@@ -1388,6 +1559,7 @@ export default function AiPage() {
     photos: File[] = selectedPhotos,
     retryImageObjectPaths?: string[],
     location?: LocationSubmission,
+    fromCard?: string,
   ) => {
     const text = value.trim();
     if (!text || streaming || createConversation.isPending || sending.current || verifyingTurn?.conversationId === conversationId)
@@ -1406,6 +1578,7 @@ export default function AiPage() {
       body: text,
       createdAt: now,
       blocks: [],
+      ...(fromCard ? { fromCard } : {}),
     };
     const assistantId = `local-assistant-${now}`;
     const assistantMessage: AiMessage = {
@@ -1450,6 +1623,7 @@ export default function AiPage() {
       transport.turn = { conversationId, messageId: userMessage.id };
       // G-05: a provisional draft replaces itself; the final delta always replaces the draft.
       let lastDraftSeq = 0;
+      let draftText = "";
       await sendAiConversationTurn(
         conversationId,
         text,
@@ -1459,13 +1633,20 @@ export default function AiPage() {
           if (event.type === "draft") {
             if (event.seq <= lastDraftSeq) return;
             lastDraftSeq = event.seq;
+            const body = (draftText = draftText.slice(0, event.at) + event.text);
             setStage(null);
             setLocalMessages((current) =>
               (current ?? []).map((message) =>
-                message.id === assistantId ? { ...message, body: event.text } : message,
+                message.id === assistantId ? { ...message, body } : message,
               ),
             );
           }
+          if (event.type === "cards")
+            setLocalMessages((current) =>
+              (current ?? []).map((message) =>
+                message.id === assistantId ? { ...message, blocks: [event.block] } : message,
+              ),
+            );
           if (event.type === "delta") {
             setStage(null);
             const replaceDraft = lastDraftSeq > 0;
@@ -1540,6 +1721,7 @@ export default function AiPage() {
         // The card the user has in view when they wrote; the server checks it before using it.
         latestCardReference(prior),
         calling,
+        fromCard,
       );
     } catch (cause) {
       if (epoch !== requestEpoch.current) return;
@@ -1704,11 +1886,73 @@ export default function AiPage() {
     }
   };
 
+  /**
+   * «جاسم يقرأ PDF»: the server reads the file (no model) into this conversation; a question typed
+   * with it is then sent as an ordinary turn, which carries the file's matching passages.
+   */
+  const submitDocumentPdf = async (file: File, question: string) => {
+    if (streaming || createConversation.isPending || sending.current) return;
+    sending.current = true;
+    setError("");
+    setPdfUploading(file.name);
+    let conversationId = activeId;
+    let written: AiMessage[] | undefined;
+    try {
+      if (!conversationId) {
+        const conversation = await createConversation.mutateAsync();
+        conversationId = conversation.id;
+        setActiveId(conversation.id);
+      }
+      const result = await uploadDocumentPdf(file, conversationId, question);
+      setSelectedPhotos([]);
+      if (result.mode === "CATALOG") {
+        setDraft("");
+        initializedId.current = undefined;
+        setLocalMessages(null);
+        refreshConversationData(conversationId);
+        return;
+      }
+      written = result.messages;
+    } catch (cause) {
+      setError(friendlyError(cause, "تعذر قراءة الملف الآن."));
+      return;
+    } finally {
+      sending.current = false;
+      setPdfUploading("");
+    }
+    if (question && conversationId) {
+      await sendMessage(conversationId, question, [...messages, ...(written ?? [])], undefined, []);
+      return;
+    }
+    setDraft("");
+    initializedId.current = undefined;
+    setLocalMessages(null);
+    if (conversationId) refreshConversationData(conversationId);
+  };
+
   const submit = async () => {
+    // «نعم» to the one price a card is asking about pays it there; it is not a chat message.
+    if (activeId && !selectedPhotos.length && answerPayment(draft)) {
+      setDraft("");
+      return;
+    }
+    const sheet = selectedPhotos.find((file) => isPriceSheet(file) || isPhotoZip(file));
+    if (sheet) {
+      await submitCatalogPdf(sheet);
+      return;
+    }
     const pdf = selectedPhotos.find(isCatalogPdf);
     if (pdf) {
-      await submitCatalogPdf(pdf);
+      await (pdfReadOn ? submitDocumentPdf(pdf, draft.trim()) : submitCatalogPdf(pdf));
       return;
+    }
+    // Photos alone, while a price file is under review here, are its products' photos.
+    if (sheetPhotosOn && selectedPhotos.length && !draft.trim() && !openDraftMessageId && selectedPhotos.every((file) => file.type.startsWith("image/") && !isSearchPhoto(file))) {
+      const importId = lastCatalogImport(messages);
+      if (importId && offerPhotosToCard(importId, selectedPhotos)) {
+        setSelectedPhotos([]);
+        return;
+      }
     }
     // One brain: an attached picture is not assumed to be a product for sale. It is a listing photo
     // only for an open draft or an explicit sale request; otherwise the brain reads it like any image.
@@ -1752,13 +1996,13 @@ export default function AiPage() {
     creating: createConversation.isPending,
   };
   const sendQuickReply = useCallback(
-    (text: string, location?: LocationSubmission) => {
+    (text: string, location?: LocationSubmission, fromCard?: string) => {
       const current = quickReplyState.current;
       if (current.streaming || current.creating || sending.current) return;
       if (!current.activeId) {
         // Guest choices follow the same preview path as typing. Location submissions
         // still require an authenticated conversation and its server-owned request.
-        if (!location) void current.startConversation(text);
+        if (!location) void current.startConversation(text, undefined, fromCard);
         return;
       }
       // Quick replies keep the existing photo behaviour; a location turn never carries photos.
@@ -1770,10 +2014,28 @@ export default function AiPage() {
         location ? [] : undefined,
         undefined,
         location,
+        fromCard,
       );
     },
     [],
   );
+
+  // A card further up the conversation, or its details: the request names its own listing, never a number
+  // that now counts in newer results. A visitor's goes with that listing alone, and the numbering stays.
+  useEffect(() => {
+    const act = (event: Event) => {
+      const { action, listingId, title } = (event as CustomEvent<ListingRequest>).detail;
+      event.preventDefault();
+      const current = quickReplyState.current;
+      if (user || current.activeId) return sendQuickReply(`قدّم عرض سعر على «${title}»`); // buying opens the order card in place
+      if (current.streaming || current.creating || sending.current) return;
+      const numbered = guestContext.current;
+      guestContext.current = { resourceIds: [listingId] };
+      void current.startConversation(action === "OFFER" ? "قدّم عرض سعر" : "أشتري هذا").finally(() => { guestContext.current = numbered; });
+    };
+    window.addEventListener(LISTING_REQUEST, act);
+    return () => window.removeEventListener(LISTING_REQUEST, act);
+  }, [user?.id, sendQuickReply]);
 
   const retryTurn = async () => {
     if (!failedTurn || sending.current || streaming || !online) return;
@@ -1867,7 +2129,9 @@ export default function AiPage() {
   const jumpToTopOrMessageStart = () => {
     const viewport = conversationViewportRef.current;
     if (!viewport) return;
+    held.current = null;
     shouldAutoFollow.current = false;
+    follower.stop();
     userScrollUntil.current = Date.now() + 3000;
     const assistantEls = viewport.querySelectorAll<HTMLElement>('[data-testid^="message-assistant-"]');
     const latestAssistant = assistantEls.length ? assistantEls[assistantEls.length - 1] : null;
@@ -1891,20 +2155,20 @@ export default function AiPage() {
   const jumpToLatest = () => {
     const viewport = conversationViewportRef.current;
     if (!viewport) return;
+    held.current = null;
     shouldAutoFollow.current = true;
     userScrollUntil.current = 0;
     setShowJumpToBottom(false);
     setCanScrollUp(false);
-    viewport.scrollTo({
-      top: viewport.scrollHeight,
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "auto"
-        : "smooth",
-    });
+    follower.follow(viewport, true);
   };
 
   const handleConversationScroll = (event: UIEvent<HTMLDivElement>) => {
     const viewport = event.currentTarget;
+    if (held.current && Date.now() < held.current.until) {
+      setCanScrollUp(viewport.scrollTop > 72);
+      return;
+    }
     const current = {
       top: viewport.scrollTop,
       height: viewport.scrollHeight,
@@ -1919,6 +2183,8 @@ export default function AiPage() {
       userScrolledRecently: Date.now() < userScrollUntil.current,
     });
     shouldAutoFollow.current = decision.autoFollow;
+    viewport.style.overflowAnchor = decision.autoFollow ? "none" : "";
+    if (!decision.autoFollow) follower.stop();
     setShowJumpToBottom(decision.showJumpToLatest);
     setCanScrollUp(current.top > 72);
   };
@@ -1972,12 +2238,24 @@ export default function AiPage() {
           (block.payload.purchaseReview as { status?: unknown } | undefined)?.status === "PENDING",
       ),
     )?.id;
+  // The same for a price offer: its newest card keeps its buttons after a side question, and once the
+  // server marks it EXPIRED it offers the review again. A card confirmed or cancelled is only history.
+  const newestNegotiation = messages.findLast((item) =>
+    item.blocks.some((block) => block.type === "SURFACE" && Boolean(block.payload.negotiation)),
+  );
+  const openOfferMessageId = newestNegotiation?.blocks.some((block) => {
+    const review = block.type === "SURFACE" ? (block.payload.negotiation as { view?: unknown; status?: unknown } | undefined) : undefined;
+    return review?.view === "REVIEW" && (review.status === "PENDING" || review.status === "EXPIRED");
+  })
+    ? newestNegotiation.id
+    : undefined;
   const latestContextBlock = [...messages]
     .reverse()
     .flatMap((message) => [...message.blocks].reverse())
     .find(
       (block) =>
-        block.type === "LISTING_RESULTS" || block.type === "SURFACE",
+        // The sign-in card asks something about the results on screen; it does not replace them.
+        block.type === "LISTING_RESULTS" || (block.type === "SURFACE" && block.payload.surface !== "AUTH"),
     );
   const currentSearchState =
     latestContextBlock?.type === "LISTING_RESULTS"
@@ -2032,7 +2310,7 @@ export default function AiPage() {
   // An answer card's choice is sent as the user's next message in the open conversation.
   useEffect(() => {
     const onCompose = (event: Event) => {
-      const text = String((event as CustomEvent).detail ?? "").trim().slice(0, 200);
+      const text = String((event as CustomEvent).detail ?? "").trim().slice(0, 1_800);
       if (!text) return;
       if (activeId) void sendMessage(activeId, text);
       else void startConversation(text, []);
@@ -2040,14 +2318,51 @@ export default function AiPage() {
     window.addEventListener(COMPOSE_EVENT, onCompose);
     return () => window.removeEventListener(COMPOSE_EVENT, onCompose);
   });
-  const runCommand = (value: string) => {
+  const runCommand = (value: string, fresh = false) => {
     setSidebarOpen(false);
     const unsent = draft || takeStashedDraft();
     const restore = () => { if (unsent.trim()) setDraft((current) => current || unsent); };
     // Owner rule: stay in the open conversation; never open a new one for a called-up surface.
-    if (commandTarget({ activeId, loadFailed: detail.isError }) === "CURRENT") void sendMessage(activeId!, value).finally(restore);
+    if (!fresh && commandTarget({ activeId, loadFailed: detail.isError }) === "CURRENT") void sendMessage(activeId!, value).finally(restore);
     else void startConversation(value, []).finally(restore);
   };
+  const openAdProduct = useStableCallback((id: string, label: string) => {
+    setSidebarOpen(false);
+    shouldAutoFollow.current = false;
+    follower.stop();
+    setAdProduct({ id, label });
+  });
+  // It belongs to the conversation it was opened in, and to the newest thing on screen.
+  useEffect(() => setAdProduct(undefined), [activeId, market?.id, messages.length]);
+  const adProductCard = adProduct && (
+    <Suspense fallback={<Skeleton className="h-40 w-full rounded-2xl" />}>
+      <SponsoredProduct key={adProduct.id} listingId={adProduct.id} label={adProduct.label} onClose={() => setAdProduct(undefined)} />
+    </Suspense>
+  );
+  // «هل استلمت طلبك؟» and every other order notice name their order: it opens at once, and no message is sent.
+  const [openedOrder, setOpenedOrder] = useState("");
+  // «طلب توصيل جديد» opens the driver's deliveries the same way.
+  const [deliveriesOpen, setDeliveriesOpen] = useState(false);
+  const noticeSlot = user && (
+    <NoticeSlot all={allNotices} onAll={setAllNotices} also={updateLines} onCount={setNotices}>
+      <OfferStrip onOpen={runCommand} busy={streaming || !online} />
+      {directOrders && <><NewOrderStrip onOpen={runCommand} busy={streaming || !online} /><DeliveryJobs open={deliveriesOpen} onOpenChange={setDeliveriesOpen} /></>}
+      <DemandAlertStrip onOpen={runCommand} busy={streaming || !online} />
+    </NoticeSlot>
+  );
+  const bird = (home: boolean) => (
+    // At home the banner is seen first; a round chosen before signing in opens at once.
+    <BirdTurn ready={!user || birdResumeWaiting() || !notices} after={home && topAd !== "NONE" ? 15_000 : user && !birdResumeWaiting() ? 1_200 : 0}>
+      {user ? <JassimBirdStrip /> : <JassimBirdGuestStrip />}
+    </BirdTurn>
+  );
+  // An update opened while the conversation is already on screen arrives as an event: the page does not load again.
+  const [surfaceRequest, setSurfaceRequest] = useState(0);
+  useEffect(() => {
+    const onRequest = () => { ordersEntryHandled.current = false; setSurfaceRequest((n) => n + 1); };
+    window.addEventListener("dinar:open-surface", onRequest);
+    return () => window.removeEventListener("dinar:open-surface", onRequest);
+  }, []);
   useEffect(() => {
     if (ordersEntryHandled.current || accountLoading || identityVerifying || !market || detail.isLoading)
       return;
@@ -2060,9 +2375,25 @@ export default function AiPage() {
       ["sales", "جاسم، أعطني إحصائيات مبيعاتي"],
       ["dues", "اعرض مستحقاتي"],
       ["deals", "اعرض صندوق الصفقات"],
+      ["offers", "شو في جديد عندي؟"],
+      ["orders", "طلباتي"],
     ]);
     const surface = params.get("openSurface") ?? "";
     const inquiryId = params.get("inquiryId")?.trim() ?? "";
+    const orderId = params.get("orderId")?.trim() ?? "";
+    if (user && surface === "orders" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId)) {
+      ordersEntryHandled.current = true;
+      window.history.replaceState(null, "", window.location.pathname);
+      setOpenedOrder(orderId);
+      return;
+    }
+    if (user && surface === "deliveries") {
+      ordersEntryHandled.current = true;
+      window.history.replaceState(null, "", window.location.pathname);
+      setDeliveriesOpen(true);
+      void queryClient.invalidateQueries({ queryKey: ["delivery-jobs"] });
+      return;
+    }
     const command = params.get("openOrders") === "1"
       ? "طلباتي"
       : surface === "deals" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(inquiryId)
@@ -2072,7 +2403,7 @@ export default function AiPage() {
     ordersEntryHandled.current = true;
     if (params.has("openSurface")) window.history.replaceState(null, "", window.location.pathname);
     runCommand(command);
-  }, [accountLoading, identityVerifying, market?.id, detail.isLoading, runCommand]);
+  }, [accountLoading, identityVerifying, market?.id, detail.isLoading, runCommand, surfaceRequest]);
   useEffect(() => {
     if (sellEntryHandled.current || accountLoading || !market || detail.isLoading)
       return;
@@ -2107,8 +2438,8 @@ export default function AiPage() {
           testId: "nav-my-listings",
           onSelect: () => runCommand("اعرض إعلاناتي"),
         },
-        // G-16: orders exist only in CHECKOUT mode.
-        ...(checkoutEnabled
+        // G-16: orders exist only in CHECKOUT mode or with direct orders.
+        ...(checkoutEnabled || directOrders
           ? [{
               label: "طلباتي",
               icon: ShoppingBag,
@@ -2116,12 +2447,27 @@ export default function AiPage() {
               onSelect: () => runCommand("طلباتي"),
             }]
           : []),
+        {
+          label: "متجري",
+          icon: Store,
+          testId: "nav-my-store",
+          onSelect: () => runCommand("متجري"),
+        },
+        ...(birdOnRequest
+          ? [{
+              label: "العب واربح",
+              icon: Gift,
+              testId: "nav-jassim-bird",
+              // Playing is its own conversation: it does not land in the middle of a purchase.
+              onSelect: () => runCommand("شو أقدر أعمل مع جاسم الطائر؟", true),
+            }]
+          : []),
       ]
     : [];
   const openConversationSearch = () => {
     focusConversationSearchOnOpen.current = true;
     setSidebarCollapsed(false);
-    setShowAllConversations(true);
+    setHistorySearchOpen(true);
     if (window.matchMedia("(max-width: 1023px)").matches) setSidebarOpen(true);
     window.requestAnimationFrame(() => conversationSearchRef.current?.focus());
   };
@@ -2169,6 +2515,16 @@ export default function AiPage() {
     setDeleteConversationError("");
     setConversationToDelete(item);
   });
+  // «احذف هذه المحادثة» in the conversation opens the same confirmation dialog as the history menu.
+  useEffect(() => {
+    const onDelete = (event: Event) => {
+      const id = (event as CustomEvent<{ id?: string }>).detail?.id;
+      if (!id || id !== activeConversation?.id) return;
+      handleDeleteConversationItem({ id, title: activeConversation.title || "هذه المحادثة" });
+    };
+    window.addEventListener("dinar:delete-conversation", onDelete);
+    return () => window.removeEventListener("dinar:delete-conversation", onDelete);
+  }, [activeConversation?.id, activeConversation?.title, handleDeleteConversationItem]);
   const handleUsePremiumTrial = useStableCallback(() => {
     setModelPreference("PREMIUM_TRIAL");
   });
@@ -2209,7 +2565,7 @@ export default function AiPage() {
             نصائح من جاسم
           </h3>
           <p>رأي مبني على نتائج هذا البحث داخل جاسم فقط، مع ذكر ما لا نعرفه.</p>
-          <button type="button" className="ai-context-link" disabled={streaming} onClick={() => sendQuickReply("وش تنصحني؟")} data-testid="button-context-advice">
+          <button type="button" className="ai-context-link" disabled={streaming} onClick={() => sendQuickReply("شو تنصحني؟")} data-testid="button-context-advice">
             اطلب نصيحة جاسم
             <ChevronLeft size={16} aria-hidden />
           </button>
@@ -2266,14 +2622,14 @@ export default function AiPage() {
     const epoch = requestEpoch.current;
     void (async () => {
       try {
+        const moved = guestHandoffMessages(handoff.messages, handoff.authIntent?.messageId);
+        const cards = guestHandoffCards(handoff.messages, moved.map((message) => message.id));
         const result = await createAiGuestHandoff({
           handoffId: handoff.handoffId,
           userId: handoff.targetUserId,
           marketId: handoff.marketId,
-          messages: guestHandoffMessages(
-            handoff.messages,
-            handoff.authIntent?.messageId,
-          ),
+          messages: moved,
+          ...(cards.length ? { cards } : {}),
           ...(openGuestDraft(handoff.messages) ? { draft: openGuestDraft(handoff.messages) } : {}),
           ...(handoff.authIntent
             ? {
@@ -2370,9 +2726,22 @@ export default function AiPage() {
     };
   }, []);
 
+  // «إرسال» pressed before the page knows the account and the market used to be lost without a word.
+  // It now waits for them, and sends only what was written when it was pressed.
+  const pageReady = !accountLoading && !identityVerifying && Boolean(market);
+  const [sendWhenReady, setSendWhenReady] = useState<string | null>(null);
   const handleComposerSubmit = useStableCallback(() => {
-    void submit();
+    if (pageReady) void submit();
+    else setSendWhenReady(draft);
   });
+  useEffect(() => {
+    if (sendWhenReady === null) return;
+    if (sendWhenReady !== draft) setSendWhenReady(null);
+    else if (pageReady) {
+      setSendWhenReady(null);
+      handleComposerSubmit();
+    }
+  }, [sendWhenReady, draft, pageReady, handleComposerSubmit]);
   const handleComposerStop = useStableCallback(() => {
     // G-06: only an explicit Stop cancels the server turn; leaving the page or a network drop does not.
     const turn = activeStream.current?.dispatched ? activeStream.current.turn : undefined;
@@ -2401,7 +2770,15 @@ export default function AiPage() {
   }), []);
   const lastReply = liveView.current.messages.at(-1);
   const cardsInReply = lastReply?.role === "ASSISTANT" && !lastReply.id.startsWith("local-") && lastReply.blocks?.length ? lastReply.id : undefined;
-  const startLive = useStableCallback(() => { setError(""); setCallMuted(false); setCalling(true); });
+  const startLive = useStableCallback(() => {
+    if (!user) {
+      // The sign-in page is already on screen there; elsewhere Jassim asks in the conversation.
+      if (authRoute) setError("سجّل الدخول أو أنشئ حسابًا لتتكلم مع جاسم بالصوت.");
+      else window.dispatchEvent(new CustomEvent("dinar:auth", { cancelable: true, detail: { mode: "REGISTER", forCall: true } }));
+      return;
+    }
+    setError(""); setCallMuted(false); setCalling(true);
+  });
   const endLive = useStableCallback((fault?: string) => { setCalling(false); if (fault) setError(fault); });
   const hangUp = useStableCallback(() => endLive());
   const canStopActiveStream = Boolean(
@@ -2411,9 +2788,12 @@ export default function AiPage() {
   const chatComposer = (
     <ChatComposer
       allowCatalogPdf={catalogImportOn}
+      pdfRead={pdfReadOn}
+      sheetImport={sheetImportOn}
+      sheetPhotos={sheetPhotosOn}
       calling={calling}
       signedIn={Boolean(user)}
-      onCall={user && liveOffered && !calling ? startLive : undefined}
+      onCall={!accountLoading && liveOffered && !calling ? startLive : undefined}
       onEndCall={hangUp}
       muted={callMuted}
       onMute={setCallMuted}
@@ -2436,10 +2816,10 @@ export default function AiPage() {
   const composerRegion = (
     <div className="dinar-chat-dock">
       <p className="sr-only" role="status" aria-live="polite" data-testid="cart-confirmation-status">{cartNotice}</p>
-      {calling && user && <Suspense fallback={null}><LiveCall chat={liveChat} small={Boolean(cardsInReply)} muted={callMuted} searching={stage === "searching"} onClose={endLive} /></Suspense>}
+      {calling && user && <Suspense fallback={null}><LiveCall chat={liveChat} small={Boolean(cardsInReply)} muted={callMuted} searching={stage === "searching"} searchingWeb={stage === "searchingWeb"} onClose={endLive} /></Suspense>}
       {pdfUploading && (
         <p className="mx-4 mb-2 rounded-lg bg-muted px-3 py-2 text-sm md:mx-10" role="status" aria-live="polite" data-testid="status-pdf-uploading">
-          استلمتُ «{pdfUploading}» وأقرأ منتجاته الآن… لن يُحفظ شيء قبل موافقتك.
+          {pdfReadOn ? <>استلمتُ «{pdfUploading}» وأقرؤه الآن…</> : <>استلمتُ «{pdfUploading}» وأقرأ منتجاته الآن… لن يُحفظ شيء قبل موافقتك.</>}
         </p>
       )}
       {error && (
@@ -2550,7 +2930,7 @@ export default function AiPage() {
       )}
       {user && (
         <Suspense fallback={null}>
-          <ChatPushPromptCard userId={user.id} />
+          <ChatPushPromptCard userId={user.id} quiet={notices > 0 && !allNotices} all={allNotices} onLines={setUpdateLines} />
         </Suspense>
       )}
       {chatComposer}
@@ -2708,7 +3088,7 @@ export default function AiPage() {
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    aria-label={user ? `حسابي، ${user.displayName}` : "تسجيل الدخول"}
+                    aria-label={user ? `حسابي، ${user.displayName}` : accountLoading ? "الحساب" : "تسجيل الدخول"}
                     data-testid="button-rail-account"
                     className="ai-rail-profile pressable"
                     onClick={() => window.dispatchEvent(new Event("dinar:account"))}
@@ -2720,7 +3100,7 @@ export default function AiPage() {
                     )}
                   </button>
                 </TooltipTrigger>
-                {tip(user ? "حسابي" : "تسجيل الدخول")}
+                {tip(user ? "حسابي" : accountLoading ? "الحساب" : "تسجيل الدخول")}
               </Tooltip>
             </TooltipProvider>
           </nav>
@@ -2755,78 +3135,85 @@ export default function AiPage() {
                 <X size={19} aria-hidden />
               </button>
             </div>
-            <button
-              type="button"
-              className="ai-sidebar-new pressable"
-              disabled={streaming || createConversation.isPending}
-              aria-busy={createConversation.isPending || undefined}
-              aria-keyshortcuts="Control+Shift+O Meta+Shift+O"
-              onClick={() => void startConversation()}
-              data-testid="button-new-conversation"
-            >
-              <SquarePen size={17} aria-hidden />
-              <span>محادثة جديدة</span>
-              <kbd dir="ltr" className="max-[1023px]:hidden">Ctrl ⇧ O</kbd>
-            </button>
-            {user ? (
-              <Suspense
-                fallback={
-                  <div
-                    className="mx-3 my-2 rounded-xl border border-border bg-card px-3 py-2 text-xs text-muted-foreground"
-                    aria-busy="true"
-                  >
-                    جارٍ تحميل الاستخدام…
-                  </div>
-                }
+            <div className="ai-sidebar-top">
+              <button
+                type="button"
+                className="ai-sidebar-new pressable"
+                disabled={streaming || createConversation.isPending}
+                aria-busy={createConversation.isPending || undefined}
+                aria-keyshortcuts="Control+Shift+O Meta+Shift+O"
+                title="محادثة جديدة (Ctrl ⇧ O)"
+                onClick={() => void startConversation()}
+                data-testid="button-new-conversation"
               >
-                <UsageSidebarCard
-                  disabled={streaming}
-                  premiumTrialSelected={modelPreference === "PREMIUM_TRIAL"}
-                  onUsePremiumTrial={handleUsePremiumTrial}
-                  onOpenInChat={handleOpenUsageInChat}
-                />
-              </Suspense>
-            ) : (
-              <section
-                className="mx-3 my-2 rounded-xl border border-border bg-card px-3 py-2 text-xs leading-5 text-muted-foreground"
-                data-testid="sidebar-account-usage"
-              >
-                سجّل الدخول لعرض باقتك واستخدامك.
-              </section>
-            )}
-            <label className="ai-history-search">
-              <Search size={16} aria-hidden />
-              <input
-                ref={conversationSearchRef}
-                id="input-conversation-search"
-                type="search"
-                value={historyQuery}
-                onChange={(event) => setHistoryQuery(event.target.value)}
-                placeholder="ابحث في محادثاتك"
+                <SquarePen size={17} aria-hidden />
+                <span>محادثة جديدة</span>
+              </button>
+              <button
+                type="button"
+                className="ai-sidebar-search-toggle"
                 aria-label="البحث في المحادثات"
-                data-testid="input-conversation-search"
-              />
-            </label>
-            <div className="ai-history-heading">
-              <p>
-                {showAllConversations ? "كل المحادثات" : "المحادثات الأخيرة"}
-              </p>
-              {conversations.data && conversations.data.length > 5 && (
-                <button
-                  type="button"
-                  className="ai-history-toggle"
-                  aria-controls="conversation-history-list"
-                  aria-expanded={showAllConversations}
-                  data-testid="button-toggle-all-conversations"
-                  onClick={() => {
-                    setShowAllConversations((showAll) => !showAll);
-                    setHistoryQuery("");
-                  }}
-                >
-                  {showAllConversations ? "عرض الأحدث" : "عرض الكل"}
-                </button>
-              )}
+                title="البحث في المحادثات"
+                aria-expanded={historySearchOpen}
+                aria-controls="ai-history-search"
+                data-testid="button-sidebar-search"
+                onClick={() => {
+                  if (historySearchOpen) { setHistorySearchOpen(false); setHistoryQuery(""); }
+                  else openConversationSearch();
+                }}
+              >
+                {historySearchOpen ? <X size={18} aria-hidden /> : <Search size={18} aria-hidden />}
+              </button>
             </div>
+            {historySearchOpen && (
+              <label className="ai-history-search" id="ai-history-search">
+                <Search size={16} aria-hidden />
+                <input
+                  ref={conversationSearchRef}
+                  id="input-conversation-search"
+                  type="search"
+                  value={historyQuery}
+                  onChange={(event) => setHistoryQuery(event.target.value)}
+                  placeholder="ابحث في محادثاتك"
+                  aria-label="البحث في المحادثات"
+                  data-testid="input-conversation-search"
+                />
+              </label>
+            )}
+            {(navItems.length > 0 || checkoutMode) && (
+              <nav className="ai-sidebar-shortcuts" aria-label="إدارة جاسم">
+                {navItems.map(({ label, icon: Icon, testId, onSelect }) => (
+                  <button
+                    key={testId}
+                    type="button"
+                    className="ai-sidebar-shortcut"
+                    data-testid={testId}
+                    disabled={streaming}
+                    onClick={onSelect}
+                  >
+                    <Icon size={18} aria-hidden />
+                    <span>{label}</span>
+                  </button>
+                ))}
+                {checkoutMode && (
+                  <Link
+                    href="/cart"
+                    onClick={stashDraft}
+                    className="ai-sidebar-shortcut"
+                    data-testid="footer-cart"
+                    aria-label={unitCount ? `السلة، ${unitCount} وحدة` : "السلة"}
+                  >
+                    <ShoppingCart size={18} aria-hidden />
+                    <span>السلة</span>
+                    {unitCount > 0 && (
+                      <span className="ai-sidebar-cart-count num" data-testid="badge-cart-units">
+                        {unitCount > 99 ? "99+" : unitCount}
+                      </span>
+                    )}
+                  </Link>
+                )}
+              </nav>
+            )}
             <div id="conversation-history-list" className="ai-history-list">
               {accountLoading ? (
                 <div className="space-y-2 px-2" aria-busy="true">
@@ -2858,6 +3245,7 @@ export default function AiPage() {
                         <ConversationItem
                           key={conversation.id}
                           conversation={conversation}
+                          repeated={repeatedTitles.has(conversation.title)}
                           active={activeId === conversation.id}
                           deleteDisabled={streaming || deleteConversation.isPending || copyConversation.isPending}
                           copyDisabled={streaming || copyConversation.isPending}
@@ -2871,81 +3259,62 @@ export default function AiPage() {
                   ))}
                 </div>
               )}
-            </div>
-            <SidebarSponsored conversationId={activeId} refreshKey={`${messages.length}:${String((messages.at(-1) as { id?: unknown } | undefined)?.id ?? "")}`} />
-            <div className="ai-sidebar-footer">
-              {navItems.length > 0 && (
-                <nav className="ai-sidebar-management" aria-label="إدارة جاسم">
-                  {navItems.map(({ label, icon: Icon, testId, onSelect }) => (
-                    <button
-                      key={testId}
-                      type="button"
-                      className="ai-sidebar-management-link"
-                      data-testid={testId}
-                      disabled={streaming}
-                      onClick={onSelect}
-                    >
-                      <Icon size={16} aria-hidden />
-                      <span>{label}</span>
-                    </button>
-                  ))}
-                </nav>
+              {user && !historyQuery.trim() && (showAllConversations || visibleConversations.length < conversationList.length) && (
+                <button
+                  type="button"
+                  className="ai-history-toggle"
+                  aria-controls="conversation-history-list"
+                  aria-expanded={showAllConversations}
+                  data-testid="button-toggle-all-conversations"
+                  onClick={() => setShowAllConversations((showAll) => !showAll)}
+                >
+                  {showAllConversations ? "عرض الأحدث" : "عرض الكل"}
+                </button>
               )}
-{checkoutMode && (
-              <Link
-                href="/cart"
-        onClick={stashDraft}
-                className="ai-sidebar-cart pressable"
-                data-testid="footer-cart"
-                aria-label={unitCount ? `السلة، ${unitCount} وحدة` : "السلة"}
+            </div>
+            {sidebarAd.current && <SidebarSponsored collapsed={sidebarCollapsed} onOpenListing={openAdProduct} conversationId={activeId} {...sidebarAd.current} />}
+            <div className="ai-sidebar-footer">
+              <button
+                type="button"
+                onClick={() => {
+                  setSidebarOpen(false);
+                  window.dispatchEvent(new Event("dinar:account"));
+                }}
+                className="ai-sidebar-account"
+                aria-label={user ? `حسابي: ${user.displayName}` : accountLoading ? "الحساب" : "تسجيل الدخول"}
+                data-testid="link-history-account"
               >
-                <ShoppingCart size={16} aria-hidden />
-                <span>السلة</span>
-                {unitCount > 0 && (
-                  <span
-                    className="ai-sidebar-cart-count num"
-                    data-testid="badge-cart-units"
-                  >
-                    {unitCount > 99 ? "99+" : unitCount}
-                  </span>
+                {user ? (
+                  <Avatar name={user.displayName} src={user.avatarObjectPath ? `/api/storage${user.avatarObjectPath}` : undefined} size={32} />
+                ) : (
+                  <span className="ai-sidebar-account-guest" aria-hidden><UserRound size={17} /></span>
                 )}
-              </Link>
-)}
-              <MarketChip className="ai-sidebar-market w-full justify-between" />
-              <div className="ai-sidebar-account-row">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSidebarOpen(false);
-                    window.dispatchEvent(new Event("dinar:account"));
-                  }}
-                  className="ai-sidebar-account"
-                  data-testid="link-history-account"
-                >
-                  {user ? (
-                    <Avatar name={user.displayName} src={user.avatarObjectPath ? `/api/storage${user.avatarObjectPath}` : undefined} size={32} />
-                  ) : (
-                    <span className="ai-sidebar-account-guest" aria-hidden><UserRound size={17} /></span>
-                  )}
-                  <span className="min-w-0 flex-1 text-start">
-                    <strong>{user ? user.displayName : "تسجيل الدخول"}</strong>
-                    <span className="block truncate">{user ? "حسابي" : "احفظ محادثاتك وأدِر أعمالك"}</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSidebarOpen(false);
-                    window.dispatchEvent(new Event("dinar:settings"));
-                  }}
-                  className="ai-sidebar-settings"
-                  aria-label="الإعدادات"
-                  title="الإعدادات"
-                  data-testid="link-history-settings"
-                >
-                  <Settings size={18} aria-hidden />
-                </button>
-              </div>
+                <strong dir="auto">{user ? user.displayName : accountLoading ? "الحساب" : "تسجيل الدخول"}</strong>
+              </button>
+              {user && (
+                <Suspense fallback={null}>
+                  <UsageSidebarCard
+                    disabled={streaming}
+                    premiumTrialSelected={modelPreference === "PREMIUM_TRIAL"}
+                    onUsePremiumTrial={handleUsePremiumTrial}
+                    onOpenInChat={handleOpenUsageInChat}
+                  />
+                </Suspense>
+              )}
+              <MarketChip compact className="ai-sidebar-market" />
+              <button
+                type="button"
+                onClick={() => {
+                  setSidebarOpen(false);
+                  window.dispatchEvent(new Event("dinar:settings"));
+                }}
+                className="ai-sidebar-settings"
+                aria-label="الإعدادات"
+                title="الإعدادات"
+                data-testid="link-history-settings"
+              >
+                <Settings size={18} aria-hidden />
+              </button>
             </div>
           </ConversationSidebar>
 
@@ -2994,7 +3363,11 @@ export default function AiPage() {
                       // Login and registration inside the conversation (approved interface): same ground, sidebar, composer.
                       <AuthPage register={authRoute === "register"} frame="chat" />
                     ) : (<>
-                    {user ? <JassimBirdStrip /> : <JassimBirdGuestStrip />}
+                    {noticeSlot}
+                    <div className="ai-home-top">
+                      {!accountLoading && <HomeBanner key={user?.id ?? "guest"} onOpenListing={openAdProduct} onState={setTopAd} />}
+                      {bird(true)}
+                    </div>
                     {user && !activeId && (
                       <UnfinishedOperations
                         userId={user.id}
@@ -3006,6 +3379,7 @@ export default function AiPage() {
                         }}
                       />
                     )}
+                    {adProductCard}
                     <Welcome
                       onStarter={handleWelcomeStarter}
                       onCompose={composeStarter}
@@ -3018,17 +3392,22 @@ export default function AiPage() {
               </>
             ) : (
               <div className="ai-thread-region">
-                {/* Jassim Bird: signed-in users only, in the page flow so it never covers the composer. */}
-                {user ? <JassimBirdStrip /> : <JassimBirdGuestStrip />}
-                <TopBarSponsored conversationId={activeId ?? undefined} />
-                {/* One shelf, four shapes: featured store, store boost, category, seasonal. */}
-                <SponsoredShelf conversationId={activeId ?? undefined} />
+                {noticeSlot}
+                {bird(false)}
+                {(onScreen || !streaming) && !notices && <SponsoredStrip key={activeId ?? "guest"} conversationId={activeId ?? undefined} onScreen={onScreen} resultsHaveAd={onScreen?.hasAd} onOpenListing={openAdProduct} onState={setTopAd} />}
                 <div
                   ref={conversationViewportRef}
                   role="log"
                   aria-live="off"
                   onScroll={handleConversationScroll}
+                  onClickCapture={(event) => {
+                    const target = event.target as Element;
+                    const results = target.closest("[data-opens-details]")?.closest('[data-testid^="ai-results-"]:is(section)');
+                    held.current = results ? { place: () => results.querySelector("[data-shown-details]"), until: Date.now() + HOLD_MS } : null;
+                    if (results) shouldAutoFollow.current = false;
+                  }}
                   onWheel={(event) => {
+                    held.current = null;
                     if (event.deltaY)
                       userScrollUntil.current = Date.now() + 1500;
                   }}
@@ -3045,6 +3424,7 @@ export default function AiPage() {
                       };
                   }}
                   onTouchMove={(event) => {
+                    held.current = null;
                     const touch = event.touches[0];
                     const origin = touchOrigin.current;
                     if (
@@ -3107,6 +3487,8 @@ export default function AiPage() {
                           (message) => message.body || message.blocks.length,
                         )
                         .map((message) => {
+                          // Its place is still marked, so what follows the conversation's messages counts them all.
+                          if (replaced.get(message.id) === "GONE") return <article key={message.id} hidden data-testid={`message-${message.role.toLowerCase()}-${message.id}`} />;
                           const turnBusy =
                             streaming ||
                             createConversation.isPending ||
@@ -3125,14 +3507,16 @@ export default function AiPage() {
                               ? addingListingId
                               : undefined;
                           return (
+                            <LastMessageContext.Provider key={message.id} value={message.id === messages.at(-1)?.id}>
                             <MessageBubble
-                              key={message.id}
                               message={message}
+                              wordsOnly={replaced.has(message.id)}
                               onEdit={user && activeId ? editOwnMessage : undefined}
                               activeWorkflow={
                                 message.id === latestWorkflowMessageId ||
                                 message.id === openDraftMessageId ||
                                 message.id === openReviewMessageId ||
+                                message.id === openOfferMessageId ||
                                 (Boolean(reopenRequest) && message.id === newestReview?.id)
                               }
                               resumeRequest={message.id === newestReview?.id ? reopenRequest : undefined}
@@ -3149,9 +3533,11 @@ export default function AiPage() {
                               busy={messageBusy}
                               newest={message.id === visibleMessages.at(-1)?.id}
                             />
+                            </LastMessageContext.Provider>
                           );
                         })}
                     </Suspense>
+                    {adProductCard}
                     {/* In a call the ball shows the work, as in any talk. */}
                     {stage && !calling && (
                       <div
@@ -3267,6 +3653,9 @@ export default function AiPage() {
           )}
         </div>
       </div>
+      <Sheet open={Boolean(openedOrder)} onOpenChange={(open) => { if (!open) setOpenedOrder(""); }} title="الطلب" testId="notice-order-sheet">
+        {openedOrder && <Suspense fallback={<Skeleton className="m-4 h-40 rounded-xl" />}><NoticeOrder orderId={openedOrder} /></Suspense>}
+      </Sheet>
       <ConfirmDialog
         open={Boolean(conversationToDelete)}
         onOpenChange={(open) => {

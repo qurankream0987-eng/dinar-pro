@@ -10,6 +10,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
@@ -20,7 +21,7 @@ const dist = path.resolve(here, "../../dinar/dist/public");
 assert.ok(existsSync(path.join(dist, "index.html")), "build the web app first");
 process.env.DINAR_WEB_DIST = dist;
 const { default: app } = await import("../src/app");
-const { pool } = await import("@workspace/db");
+const { pool, db, policyAcceptances } = await import("@workspace/db");
 app.locals.conversationModelGateway = {
   providerInfo: { provider: "OPENAI_COMPATIBLE", requestedModel: "fx/ui" },
   async proposeToolCall() {
@@ -173,14 +174,46 @@ test("signup: one unchecked acknowledgement; submitting without it is refused in
   await page.goto(`${origin}/register`, { waitUntil: "networkidle" });
   const ack = page.getByTestId("terms-acknowledgement");
   await ack.waitFor({ timeout: 20_000 });
-  assert.match(await ack.innerText(), /أقر بأنني قرأت وأوافق على شروط الاستخدام وسياسة الخصوصية وبقية سياسات جاسم/u);
+  assert.match(await ack.innerText(), /أقر بأنني قرأت وأوافق على شروط الاستخدام وسياسة الخصوصية وسياسة الإلغاء والاسترجاع وبقية سياسات جاسم/u);
   const box = page.locator('input[name="acceptTerms"]');
   assert.equal(await box.isChecked(), false, "not preselected");
   assert.equal(await ack.locator('a[href="/terms"]').count(), 1);
   assert.equal(await ack.locator('a[href="/privacy"]').count(), 1);
+  assert.equal(await ack.locator('a[href="/policies/disputes-refunds"]').count(), 1);
   const optional = await page.locator('input[type="checkbox"]:checked').count();
   assert.equal(optional, 0, "no optional consent is preselected");
   if (shots) await page.screenshot({ path: path.join(shots, "signup-390.png"), fullPage: true });
+  await context.close();
+});
+
+test("an account that agreed to an older version meets the agreement on entry, reads the text, accepts once and goes on", async () => {
+  const cookie = await account();
+  const me = await request("/auth/me", "GET", undefined, cookie);
+  await db.update(policyAcceptances).set({ policyVersion: "2026-10-02" }).where(eq(policyAcceptances.userId, me.data.user.id));
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: "ar" });
+  const [name, value] = cookie.split("="); await context.addCookies([{ name, value, url: origin }]);
+  const page = await context.newPage();
+  await page.route(/fonts\.(googleapis|gstatic)\.com/u, (route: any) => route.fulfill({ status: 200, body: "" }));
+  await page.goto(`${origin}/ai`, { waitUntil: "networkidle" });
+  const accept = page.getByTestId("button-policies-accept");
+  await accept.waitFor({ timeout: 20_000 });
+  for (const key of ["terms", "privacy", "disputes-refunds"]) assert.equal(await page.getByTestId(`link-accept-${key}`).count(), 1, key);
+  await page.keyboard.press("Escape");
+  assert.equal(await accept.isVisible(), true, "it cannot be passed over");
+  if (shots) await page.screenshot({ path: path.join(shots, "policy-gate-390.png") });
+  await page.getByTestId("link-accept-disputes-refunds").click();
+  await page.getByTestId("policy-disputes-refunds").waitFor({ timeout: 10_000 });
+  if (shots) await page.screenshot({ path: path.join(shots, "policy-refunds-390.png"), fullPage: true });
+  await page.goto(`${origin}/terms`, { waitUntil: "networkidle" });
+  if (shots) await page.screenshot({ path: path.join(shots, "policy-terms-390.png"), fullPage: true });
+  await page.goto(`${origin}/ai`, { waitUntil: "networkidle" });
+  await accept.click();
+  await accept.waitFor({ state: "detached", timeout: 10_000 });
+  await page.reload({ waitUntil: "networkidle" });
+  await page.getByTestId("input-ai-composer").waitFor({ timeout: 20_000 });
+  assert.equal(await accept.count(), 0, "asked once");
+  const status = await request("/account/policy-acceptances", "GET", undefined, cookie);
+  assert.ok(status.data.every((row: any) => row.status === "ACCEPTED" && row.acceptedAt));
   await context.close();
 });
 

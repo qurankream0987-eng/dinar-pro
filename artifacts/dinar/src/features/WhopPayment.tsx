@@ -77,12 +77,12 @@ export function WhopPaymentPanel({
 
   return (
     <Card testId="whop-payment-panel">
-      <CardTitle>الدفع بالبطاقة عبر Whop</CardTitle>
+      <CardTitle>الدفع بالبطاقة</CardTitle>
       {payment.status === "NONE" && (
         <>
           <p className="mt-1 text-sm leading-6 text-muted-foreground">
             يُخصم المبلغ بالدولار بسعر تحويل ثابت، ويستلم البائع مستحقاته بعد خصم عمولة
-            المنصة. تُفعّل الطلبية بعد تأكيد Whop للدفع.
+            المنصة. تُفعّل الطلبية بعد تأكيد الدفع.
           </p>
           <Button
             className="mt-3"
@@ -99,7 +99,7 @@ export function WhopPaymentPanel({
       {payment.status === "CREATED" && payment.purchaseUrl && (
         <>
           <InlineAlert tone="warning" title="لم يُستلم الدفع بعد">
-            أُعدّت صفحة الدفع ولم يكتمل تأكيد Whop. أكمل الدفع أو أعد المحاولة.
+            أُعدّت صفحة الدفع ولم يكتمل التأكيد. أكمل الدفع أو أعد المحاولة.
           </InlineAlert>
           <Button
             className="mt-3"
@@ -109,13 +109,13 @@ export function WhopPaymentPanel({
             onClick={() => window.location.assign(payment.purchaseUrl!)}
             data-testid="button-whop-resume"
           >
-            إكمال الدفع في Whop
+            إكمال الدفع
           </Button>
         </>
       )}
       {payment.status === "SUCCEEDED" && (
         <InlineAlert tone="success" title="تم استلام الدفعة">
-          استلمت Whop {usd(payment.amountUsd)}. لا حاجة لأي إجراء إضافي.
+          استُلم {usd(payment.amountUsd)}. لا حاجة لأي إجراء إضافي.
         </InlineAlert>
       )}
       {payment.status === "REFUND_DUE" && (
@@ -126,7 +126,7 @@ export function WhopPaymentPanel({
       )}
       {(payment.status === "FAILED" || payment.status === "CANCELED") && (
         <InlineAlert tone="danger" title="لم تكتمل الدفعة">
-          لم تسجّل Whop دفعة ناجحة لهذا الطلب. يمكنك إعادة المحاولة من صفحة الدفع.
+          لم تُسجَّل دفعة ناجحة لهذا الطلب. يمكنك إعادة المحاولة من صفحة الدفع.
         </InlineAlert>
       )}
       {start.isError && (
@@ -137,8 +137,8 @@ export function WhopPaymentPanel({
       <p className="mt-3 flex items-center gap-1.5 text-2xs text-muted-foreground">
         <ShieldCheck size={14} aria-hidden />
         {query.data.environment === "sandbox"
-          ? "بيئة اختبار Whop — لا تُخصم أموال حقيقية."
-          : "الدفع مؤمّن عبر Whop."}
+          ? "بيئة اختبار: لا تُخصم أموال حقيقية."
+          : "الدفع مؤمّن."}
       </p>
     </Card>
   );

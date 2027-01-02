@@ -477,6 +477,7 @@ export function OptionList({ label, layout, items, onSend }: Omit<Section<"optio
             {item.badge && <SurfaceBadge {...item.badge} />}
           </div>
           {item.subtitle && <p className="ds-option-subtitle" data-muted={item.subtitleMuted || undefined}><bdi>{item.subtitle}</bdi></p>}
+          {item.benefits?.length ? <ul className="space-y-1.5 text-sm leading-6">{item.benefits.map((line) => <li key={line} className="flex gap-2"><Check size={16} aria-hidden className="mt-1 shrink-0 text-primary" /><span>{line}</span></li>)}</ul> : null}
           {item.facts?.length ? <FactList className="ds-facts-compact" rows={item.facts} /> : null}
           {item.actions?.some((action) => action.kind !== "SEND" || onSend) ? (
             <div className="ds-option-action">

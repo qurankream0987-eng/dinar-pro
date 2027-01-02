@@ -8,7 +8,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decideGuestHandoff, EARLIER_MARKET_RESULTS_NOTE, historyOnlyTranscript, isFinalHandoffRejection } from "../src/features/ai/conversation-storage";
+import { decideGuestHandoff, guestHandoffCards, EARLIER_MARKET_RESULTS_NOTE, historyOnlyTranscript, isFinalHandoffRejection } from "../src/features/ai/conversation-storage";
 import type { AiMessage } from "../src/features/ai/ai-api";
 
 const A = "user-a";
@@ -115,4 +115,18 @@ test("final server refusals end a handoff; transient failures stay retryable", (
   for (const status of [400, 403, 404, 409, 422]) assert.equal(isFinalHandoffRejection({ status }), true, String(status));
   for (const status of [401, 408, 429, 500, 502, 503]) assert.equal(isFinalHandoffRejection({ status }), false, String(status));
   assert.equal(isFinalHandoffRejection(new TypeError("Failed to fetch")), false, "offline is retryable");
+});
+
+test("the trial links never enter the account they open; what was said around them still does", () => {
+  const links = [message("t1", "USER", "أعطني حسابات التجربة"), message("t2", "ASSISTANT", "- [ادخل كمشترٍ](https://example.test/api/auth/trial/abc)")];
+  assert.deepEqual(decideGuestHandoff({ userId: A, marketId: "JO", raw: record({ messages: links }), cameFromGuest: true, localMessages: links }), { kind: "NONE", clearStored: true });
+  const both = [...guest, ...links];
+  const decision = decideGuestHandoff({ userId: A, marketId: "JO", raw: record({ messages: both }), cameFromGuest: false, localMessages: null });
+  assert.deepEqual(decision.kind === "CAPTURE" && decision.messages.map((item) => item.id), ["g1", "g2"]);
+});
+
+test("the search card moves by its listing ids, without the ad and without its prices", () => {
+  const reply = { ...guest[1]!, blocks: [{ type: "LISTING_RESULTS", version: 1, payload: { listings: [{ id: "l1", unitPrice: "5" }, { id: "ad", isSponsored: true }], searchState: { search: "لابتوب", filters: [] } } }] } as unknown as AiMessage;
+  assert.deepEqual(guestHandoffCards([guest[0]!, reply], ["g1", "g2"]), [{ messageId: "g2", resourceIds: ["l1"], searchState: { search: "لابتوب", filters: [] } }]);
+  assert.deepEqual(guestHandoffCards([guest[0]!, reply], ["g1"]), []);
 });

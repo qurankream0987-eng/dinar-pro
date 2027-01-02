@@ -24,9 +24,10 @@ export async function appendCommercialPolicy(input: { marketId?: string; policy:
     .select({ version: sql<number>`coalesce(max(${commercialPolicies.version}), 0)::int` })
     .from(commercialPolicies)
     .where(input.marketId ? eq(commercialPolicies.marketId, input.marketId) : sql`${commercialPolicies.marketId} is null`);
+  // The reader compares with this clock too; the database's finer one could hide a new policy for a moment.
   const [row] = await db
     .insert(commercialPolicies)
-    .values({ id: randomUUID(), marketId: input.marketId ?? null, version: (latest?.version ?? 0) + 1, policy: merged, createdBy: input.actorId })
+    .values({ id: randomUUID(), marketId: input.marketId ?? null, version: (latest?.version ?? 0) + 1, policy: merged, createdBy: input.actorId, effectiveFrom: new Date() })
     .returning();
   return { id: row!.id, marketId: row!.marketId, version: row!.version, policy: row!.policy };
 }

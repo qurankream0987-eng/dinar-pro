@@ -79,3 +79,13 @@
   .dinar-button:hover:not(:disabled):not([aria-disabled="true"]),
   .dinar-button:active:not(:disabled):not([aria-disabled="true"]) { transform: none; }
 }
+
+/* Sheets open outside the conversation, so its colours do not reach them: the page's own tokens do. */
+.sheet-content .dinar-button--secondary { background: hsl(var(--card)); border-color: hsl(var(--border)); color: hsl(var(--foreground)); }
+.sheet-content .dinar-button--ghost { color: hsl(var(--foreground) / .78); }
+.sheet-content .dinar-button--danger-soft { background: hsl(var(--destructive) / .08); border-color: hsl(var(--destructive) / .35); color: hsl(var(--destructive)); }
+.sheet-content :is(.dinar-button:disabled, .dinar-button[aria-disabled="true"]) { background: hsl(var(--muted)); color: hsl(var(--muted-foreground)); border-color: hsl(var(--border)); opacity: .8; }
+@media (hover: hover) {
+  .sheet-content .dinar-button--secondary:hover:not(:disabled) { background-color: hsl(var(--muted)); }
+  .sheet-content .dinar-button--ghost:hover:not(:disabled) { background: hsl(var(--muted)); color: hsl(var(--foreground)); }
+}

@@ -21,6 +21,10 @@ import {
   priceRepresentationOf,
   proposalCeilingMinor,
 } from "@workspace/api-zod/listing-pricing";
+import { shownTemporaryPrice } from "./offer-metadata";
+import { closeDearerOrders } from "./open-direct-order";
+import { announceOrder } from "./order-events";
+import { salesNoteFor } from "./sales-agent";
 import type { marketFor } from "./markets";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -142,7 +146,7 @@ export function resolveCommercialUnitPrice(
     return null;
   return {
     source: "LISTING_PRICE",
-    unitPriceMinor: listing.unitPriceMinor,
+    unitPriceMinor: shownTemporaryPrice(listing) ?? listing.unitPriceMinor,
     listedUnitPriceMinor: listing.unitPriceMinor,
   };
 }
@@ -290,6 +294,7 @@ export async function decideNegotiation(input: {
   amountMinor?: number;
   expectedVersion?: number;
 }): Promise<Negotiation> {
+  let closed: string[] = [];
   const outcome = await db.transaction(async (tx): Promise<Negotiation | "EXPIRED"> => {
     await activeActor(input.actorId, input.market, tx);
     const [row] = await tx
@@ -324,6 +329,9 @@ export async function decideNegotiation(input: {
       await recordEvent(tx, updated!, { actorId: input.actorId, actorRole: role, eventType: "REJECT", amountMinor: currentAmountMinor(row) });
       return updated!;
     }
+    // The buyer's order still waiting at the earlier price ends first, so its stock is free for the agreed one.
+    const onTable = status === "COUNTERED" ? row.counterAmountMinor : row.offerAmountMinor;
+    if (input.decision === "ACCEPT" && onTable !== null) closed = await closeDearerOrders(tx, row, onTable, now);
     const [listing] = await tx.select().from(offers).where(eq(offers.id, row.listingId)).for("update");
     const problem = listingProblem(listing, input.market, row.buyerId, row.quantity);
     if (problem) throw fail(409, problem);
@@ -387,6 +395,7 @@ export async function decideNegotiation(input: {
     return updated!;
   });
   if (outcome === "EXPIRED") throw fail(409, "انتهت صلاحية عرض السعر");
+  for (const id of closed) announceOrder(id, "cancelled", input.actorId);
   return outcome;
 }
 
@@ -462,6 +471,7 @@ export async function negotiationView(row: Negotiation, actorId: string) {
     .orderBy(negotiationEvents.version);
   const status = effectiveStatus(row);
   const awaiting = awaitingRole(row);
+  const agentNote = await salesNoteFor(row);
   return {
     negotiationId: row.id,
     listingId: row.listingId,
@@ -490,6 +500,8 @@ export async function negotiationView(row: Negotiation, actorId: string) {
     decisions: negotiationDecisions({ role, status, amountOnTable: currentAmountMinor(row) !== null }),
     yourTurn: awaiting === role,
     ordered: Boolean(row.orderId),
+    /** «روح بِع لي»: what Jassim answered for the seller at this step. */
+    ...(agentNote ? { agentNote } : {}),
     expiresAt: row.expiresAt.toISOString(),
   };
 }

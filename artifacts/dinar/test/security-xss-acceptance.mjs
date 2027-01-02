@@ -246,9 +246,9 @@ try {
     .locator('input[name="acceptTerms"]')
     .check({ force: true });
   await anonymous.page.getByTestId("button-auth-submit").click();
-  const neutralRegistrationError =
-    "تعذر إكمال التسجيل بهذه البيانات. تحقق من البيانات أو استخدم تسجيل الدخول.";
-  await anonymous.page.getByText(neutralRegistrationError, { exact: true }).waitFor({
+  const registeredNumberError =
+    "رقم الهاتف هذا مسجّل بحساب موجود. سجّل الدخول به، أو استخدم رقمًا آخر.";
+  await anonymous.page.getByText(registeredNumberError, { exact: true }).first().waitFor({
     state: "visible",
     timeout: 10_000,
   });

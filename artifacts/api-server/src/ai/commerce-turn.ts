@@ -8,10 +8,13 @@
  * business). Payloads are rebuilt from live server state; the client only renders them.
  * No model output can credit, charge, grant, activate or change any number here.
  */
+import { quickPromoteEnabled } from "./quick-promote";
+import { daysLabel } from "../lib/promotion-campaigns";
 import { cancelSubscriptionEverywhere, configuredAppOrigin, startSubscriptionCheckout, subscriptionProviderName, subscriptionTaxNote } from "../lib/subscription-checkout";
 import { sellingInsights, adCopyDrafts, sellerAdsListings } from "../lib/jassim-ads";
 import { promotionPaymentAvailability, promotionReviewNote, providerDirectApplies, startPromotionCheckout } from "../lib/promotion-payments";
 import { campaignResults, placementCatalog, sellerStore, suggestPlacementSets, type CampaignSubject } from "../lib/promotion-campaigns";
+import { cancelUnpaid, resumeUnpaid, singlePromotions, unpaidOnListing, unpaidPromotions, type UnpaidPromotion } from "../lib/unpaid-promotions";
 import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, gt, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -42,9 +45,11 @@ import {
   listEntitlements,
   listSellerPromotions,
   promotableListings,
+  promotionRefusalLine,
   purchaseCommercialProduct,
   reviewCommercialPurchase,
   type CommercialPaymentSource,
+  subscriberDiscountNote,
 } from "../lib/promotions";
 import { isPromotionFeatureEnabled } from "../lib/promotion-policy";
 import {
@@ -52,9 +57,11 @@ import {
   businessPlans,
   getBusinessStatus,
   reviewBusinessSubscription,
+  reviewProviderSubscription,
   subscribeBusiness,
 } from "../lib/business";
 import { approximate, insightView, marketPulse, type PulseMode } from "../lib/market-pulse";
+import { adsDaysIn } from "./task-session/ads-conversation-intent.ts";
 import { needCoverage, needTokens } from "../lib/demand-normalization";
 import { listMarketplaceCategories } from "../lib/marketplace-categories";
 import { publishedListingCities } from "../lib/marketplace-listings";
@@ -62,16 +69,17 @@ import { markLatestNeedUnsatisfied, needFromSearch } from "../lib/demand-signals
 import { demandOptions } from "../lib/demand-rescue";
 import { normalizeSearch } from "./search-context";
 import { findOrdinalMention, foldArabicLetters, normalizeDigits, parseResultReference } from "./arabic-normalization";
-import { promotionIntent } from "./intent";
+import { accountNeed, savedCardWish, wantsJassimPlan, promotionIntent, type AccountNeed } from "./intent";
 import { aiUsageSummary } from "../lib/ai-usage";
 import { planAdvisorEnabled, planCardForFeature } from "../lib/plan-advisor";
-import { PremiumAdsPlanRequired } from "../lib/premium-ads-gate";
-import { premiumAdsRefusalTurn } from "./premium-ads-turn";
+import { PREMIUM_AD_PRODUCT_TYPES, PREMIUM_ADS_REFUSAL, PremiumAdsPlanRequired, premiumAdsAllowed, subscriberPromotionPrice } from "../lib/premium-ads-gate";
 import { plansCardPrompt, plansCardView, usageCardPrompt, usageCardView, usageProjection } from "./usage-turn";
 import { AI_USAGE_QUESTION, EXTRAS_QUESTION } from "./usage-intent";
-import { listingLimitsEnabled, paidExtrasEnabled } from "../lib/paid-extras";
+import { listingLimitsEnabled, paidExtrasEnabled, lastUnpaidExtra } from "../lib/paid-extras";
+import { jassimPayEnabled } from "../lib/saved-card";
 import { resumeConversationDraftById } from "./draft-actions";
 import type { ToolResult } from "./tool-registry";
+import { businessPaperwork } from "./journey-words";
 import { businessIntent, isPossibleBusinessMessage, normalizeBusinessText, type BusinessIntent } from "./business-intent";
 import { subscriptionPlansOverview } from "../lib/subscription-overview";
 import {
@@ -79,6 +87,7 @@ import {
   getOwnBusiness,
   listOwnBusinesses,
   startBusinessVerification,
+  REGISTERED_LABEL,
   submitBusinessForReview,
   updateBusinessProfile,
   businessVerificationReadiness,
@@ -152,6 +161,8 @@ const CommerceQuery = z
       .optional(),
     upsell: z.boolean().optional(),
     usageQuestion: z.enum(["SUMMARY", "RENEWAL", "WHY_STOPPED"]).optional(),
+    /** «جاسم ادفع»: the extra the person asked for, prepared on the card; it is paid only after their yes there. */
+    payFocus: z.enum(["VOICE_TOPUP", "EXTRA_LISTINGS"]).optional(),
     planFocus: z.enum(["BUSINESS_GO", "BUSINESS_PRO"]).optional(),
     /** D1: a public plan the user asked about (comparison or Business explanation). */
     publicPlanFocus: z.array(z.enum(PLAN_CODES)).max(3).optional(),
@@ -166,11 +177,13 @@ const CommerceQuery = z
       .optional(),
     /** Jassim Ads: the provider page for one promotion (it starts only after a signed confirmation). */
     promotionCheckout: z
-      .object({ promotionId: z.string().uuid(), url: z.string().max(600).regex(/^https:\/\/[^\s]+$/), amountLabel: z.string().max(60), note: z.string().max(400), providerName: z.string().max(60).optional() })
+      .object({ promotionId: z.string().uuid(), url: z.string().max(600).regex(/^https:\/\/[^\s]+$/), amountLabel: z.string().max(60), note: z.string().max(400), providerName: z.string().max(60).optional(), /** promotionId names a multi-placement campaign. */ campaign: z.literal(true).optional() })
       .strict()
       .optional(),
     status: z.enum(["PENDING", "CONFIRMED", "CANCELLED", "EXPIRED", "REJECTED"]).optional(),
     notice: z.string().max(600).optional(),
+    /** Quick promote: Jassim chose this product, so the card offers another one. */
+    chosenForSeller: z.literal(true).optional(),
   })
   .strict();
 type CommerceQuery = z.infer<typeof CommerceQuery>;
@@ -206,7 +219,7 @@ const P = {
   bundle: /(?:اشتر|اشتري|ابي|اريد|اعرض|وريني)\s+(?:لي\s+)?(?:ال)?باق(?:ه|ات)|^(?:ال)?باقات(?:\s+(?:الاعلانيه|الاعلانات))?$|^باقات الاعلانات$/u,
   bundleStatus: /^(?:كم\s+)?(?:باقي\s+(?:في|من)\s+)?باقاتي$|^وحدات\s+باقاتي$|^اعرض\s+باقاتي$/u,
   featured: new RegExp(String.raw`^(?:${WANT}(?:(?:خل|خلي|اجعل|سو|صير)\s+${LISTING_NOUN}(?:\s+\S+){0,3}\s+مميز|اعلان\s+مميز(?:\s+ل\S+)?|ميز\s+${LISTING_NOUN})|.*\bfeatured\b.*)$`, "u"),
-  promoteEntry: /^(?:روج\s+(?:اعلاني|اعلاناتي)|اعرض\s+(?:خيارات\s+)?الترويج)$/u,
+  promoteEntry: /^(?:(?:جاسم\s+)?(?:(?:اريد|ابي|ابغي|بدي|ودي|حاب)\s+)?(?:ان\s+)?(?:(?:اعمل|اسوي|سوي|ابدا|انشئ|اطلق)\s+(?:لي\s+)?حمله(?:\s+(?:اعلانيه|ترويج|ترويجيه))?|(?:يطلع|يظهر|اطلع|اظهر|طلع|ارفع)\s+(?:اعلاني|اعلاناتي)\s+(?:بالاول|بالاعلي|في\s+(?:الاول|البدايه|المقدمه|الاعلي)))|روج\s+(?:اعلاني|اعلاناتي)|اعرض\s+(?:خيارات\s+)?الترويج)$/u,
   vip: /(?:^|\s)vip(?:\s|$)|في\s+اي\s+بي/u,
   refresh: new RegExp(String.raw`^${WANT}(?:ارفع|جدد|جددي|رفع|تجديد|حدث)\s+${LISTING_NOUN}`, "u"),
   demand: /روح\s+بع(?:ه|ها)?\s*لي|روح\s+بيع(?:ه|ها)?\s*لي|روح\s+بيعه|فعل\s+روح\s+بع|بع\s+لي\s+(?:هذا|هذي|هذه)|(?:دينار|جاسم)\s+بع\s*لي|(?:ساعدني|ساعد)\s+.*(?:الاقي|احصل|اجيب)\s+.*(?:مشتري|مشترين|عميل|عملاء)|(?:سوق|روج)\s+لي\s+(?:اعلاني|الاعلان|هذا\s+الاعلان|العرض)/u,
@@ -220,7 +233,7 @@ const P = {
   pulseCompare: /قارن\s+الطلب|الاسبوع\s+الماضي|مقارنه\s+الطلب/u,
   tutorialContinue: /^(?:فهمت|تمام\s+فهمت|تخطي|تجاوز|كمل)$/u,
   business: /(?:دينار|dinar|جاسم|jassim)\s*(?:بزنس|business)|اشترك\s+.*بزنس|اشتراك\s+(?:(?:دينار|جاسم)\s+)?بزنس/u,
-  businessStatus: /^(?:حاله|وضع|اعرض)\s+اشتراكي$|^اشتراكي$|^هل\s+انا\s+مشترك|(?:متي|امتي|ايمتي|وقت\s+ما)\s+(?:ينتهي|يخلص|ينتهى)\s+(?:ال)?اشتراك/u,
+  businessStatus: /^(?:حاله|وضع|اعرض)\s+اشتراكي$|^اشتراكي$|^(?:(?:اعرض|ورجيني|وريني|شوف|شو|وش|ايش|ما|ما\s+هي|ما\s+هو|اي|تفاصيل|معلومات|حاله|وضع)\s+)?(?:هي\s+|هو\s+)?(?:باقتي|خطتي|اشتراكي)(?:\s+(?:الحاليه|الحالي|الان|هلا|حاليا))?$|^(?:انا\s+)?(?:علي|في|ب|مشترك\s+(?:ب|في|علي))\s*(?:اي|شو|ايش)\s+(?:باقه|خطه|اشتراك)(?:\s+انا)?(?:\s+(?:الان|هلا|حاليا|مشترك))?$|^هل\s+انا\s+مشترك|(?:متي|امتي|ايمتي|وقت\s+ما)\s+(?:ينتهي|يخلص|ينتهى)\s+(?:ال)?اشتراك/u,
   businessCancel: /^(?:الغ|الغي|الغاء|اوقف)\s+(?:ال)?اشتراك(?:ي)?(?:\s+(?:في\s+)?(?:(?:دينار|جاسم)\s+)?بزنس)?$|(?:^|\s)(?:الغ|الغي|الغاء|اوقف|وقف)\s+(?:ال)?تجديد(?:\s+(?:ال)?(?:تلقائي|اشتراك|اشتراكي))?$/u,
   // G1: AI usage and plans. Questions about the user's own AI allowance, never ad bundles.
   aiUsage: AI_USAGE_QUESTION,
@@ -230,6 +243,8 @@ const P = {
   sellForNeed: /بع\s+لهذا\s+الطلب|بيع\s+لهذا\s+الطلب/u,
   unsatisfied: /ما\s+عجبني|ولا\s+(?:واحد|وحده|شي|شيء)\s+(?:عجبني|مناسب|ينفع)|في\s+غيرهم|فيه\s+غيرهم|في\s+غيرها|ما\s+لقيت\s+(?:اللي|الي|شي)|ابي\s+خيار\s+ثاني|اريد\s+خيارات\s+(?:ثانيه|اخري|غيرها)|خيارات\s+ثانيه|غير\s+هذول|ولا\s+واحد/u,
 };
+// «شو الباقات عندكم»، «كم سعر الاشتراك»: the plans, asked as a question.
+const PLAN_QUESTION = /^(?:(?:جاسم|طيب|لو سمحت)\s+)*(?:(?:شو|وش|ايش|ما|ماهي|كم|بكم|قديش|اعرض|وريني|ورجيني|شوف)\s+)(?:(?:هي|هو|هم|لي|عندكم|سعر|اسعار|يكلف|بيكلف|تكلفه)\s+)*(?:ال)?(?:باقات|خطط|اشتراك|اشتراكات)(?:\s+(?:عندكم|عندك|المتاحه|الموجوده|الشهريه|الشهري|بجاسم|جاسم|في|معكم|لي))*$/u;
 const CONFIRM = /^(?:نعم|اكيد|اكد|تاكيد|موافق|تمام|اوكي|ok|yes|نفذ|اشحن|ادفع|اشترك|اكد الشراء|تاكيد الشراء|نعم اشحن|نعم اشترك)$/u;
 const CANCEL = /^(?:لا|كلا|الغاء|الغ|الغي|تراجع|لا شكرا)$/u;
 const BUDGET = /(?:ميزانيت(?:ي|ه)|ميزانيه|بميزانيه|حط|خلها|خليها)\s*(?:للحمله\s*)?(\d+(?:\.\d+)?)|^(\d+(?:\.\d+)?)\s*(?:دينار|دنانير|jod|kwd)?$/u;
@@ -359,7 +374,7 @@ function tutorialFor(text: string): TutorialPayload | undefined {
 
 export function isCommerceCommand(message: string): boolean {
   const text = normalize(message);
-  return isDinarTutorialQuestion(text) ||
+  return isDinarTutorialQuestion(text) || (jassimPayEnabled() && Boolean(savedCardWish(message))) || wantsJassimPlan(message) || Boolean(accountNeed(message)) || PLAN_QUESTION.test(text) ||
     isMarketPulseQuestion(text) ||
     Object.entries(P).some(([key, pattern]) => !["pulse", "pulseUnmet", "pulseSell", "pulseCompare", "unsatisfied"].includes(key) && pattern.test(text)) ||
     promotionIntent(message)?.kind === "ACTION";
@@ -380,6 +395,13 @@ function parseState(set: StoredSet | undefined, actorId: string) {
   if (!set) return undefined;
   const parsed = CommerceQuery.safeParse(set.query);
   return parsed.success && parsed.data.ownerId === actorId ? parsed.data : undefined;
+}
+
+/** What a short sentence asks of an open review of one listing: its other options, or a number of days. */
+function reviewFollowUp(latest: ReturnType<typeof parseState>, message: string, text: string): "OPTIONS" | number | null {
+  if (latest?.action?.type !== "PURCHASE" || !latest.listingId || (latest.status ?? "PENDING") !== "PENDING") return null;
+  if (/^اعرض\s+(?:خيارات\s+)?الترويج$/u.test(text)) return "OPTIONS";
+  return text.split(" ").length <= 4 ? adsDaysIn(message) : null;
 }
 
 async function conversationSets(conversationId: string, marketId: string) {
@@ -478,7 +500,7 @@ async function composePayload(state: CommerceQuery, resourceIds: string[], resul
           ...(state.productType ? { productTypes: [state.productType] } : {}),
         });
         const byId = new Map(products.map((product) => [product.id, product]));
-        payload.products = resourceIds.flatMap((id) => (byId.has(id) ? [commercialProductView(byId.get(id)!, market)] : []));
+        payload.products = await offeredViews(resourceIds.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])), actorId, market);
         if (state.listingId) payload.listing = await listingRef(state.listingId, actorId);
         break;
       }
@@ -493,7 +515,7 @@ async function composePayload(state: CommerceQuery, resourceIds: string[], resul
             const products = await commercialProducts(market, { productTypes: [...LISTING_PROMOTION_TYPES], categoryId: listing.categoryId });
             const byId = new Map(products.map((product) => [product.id, product]));
             payload.listing = await listingRef(state.listingId, actorId);
-            payload.products = resourceIds.flatMap((id) => byId.has(id) ? [commercialProductView(byId.get(id)!, market)] : []);
+            payload.products = await offeredViews(resourceIds.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])), actorId, market);
             payload.promotionPlan = await promotionPlan(state.listingId, actorId, market, resourceIds.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])), state.goal ?? "VISIBILITY", state.quantity);
           }
         } else if (state.step === "STORE_PLAN" && state.businessId) {
@@ -540,6 +562,7 @@ async function composePayload(state: CommerceQuery, resourceIds: string[], resul
             delete review.balanceAfterLabel;
             delete review.missingLabel;
             payload.providerPayment = { providerKey: paid.providerKey, displayName: paid.displayName, note: promotionReviewNote(paid.displayName) };
+            if (quickPromoteEnabled() && state.listingId) payload.quickPromote = { chosen: state.chosenForSeller === true };
           }
         }
         if (state.promotionId) payload.promotion = await getSellerPromotion(actorId, market, state.promotionId);
@@ -555,6 +578,8 @@ async function composePayload(state: CommerceQuery, resourceIds: string[], resul
         if (state.promotionId) payload.promotion = await getSellerPromotion(actorId, market, state.promotionId);
         // The payment link is shown only while that campaign still waits for its payment.
         if (state.promotionCheckout && (payload.promotion as { effectiveStatus?: string } | undefined)?.effectiveStatus === "PENDING_PAYMENT")
+          payload.promotionCheckout = state.promotionCheckout;
+        if (state.promotionCheckout?.campaign && (await unpaidPromotions(actorId, market)).some((item) => item.id === state.promotionCheckout!.promotionId))
           payload.promotionCheckout = state.promotionCheckout;
         payload.balance = await getCommercialBalance(actorId, market);
         break;
@@ -609,9 +634,13 @@ async function composePayload(state: CommerceQuery, resourceIds: string[], resul
         break;
       }
       case "BUSINESS_PLAN_REVIEW": {
-        if (state.action?.type === "SUBSCRIBE") payload.review = await reviewBusinessSubscription({ actorId, market, planId: state.action.planId, businessId: state.action.businessId });
+        if (state.action?.type === "SUBSCRIBE" && subscriptionBillingStatus().connected) {
+          payload.review = await reviewProviderSubscription({ actorId, market, planId: state.action.planId, businessId: state.action.businessId, providerName: subscriptionProviderName() });
+          payload.providerPayment = { providerKey: subscriptionBillingStatus().providers[0] ?? "provider", displayName: subscriptionProviderName(), note: `${subscriptionTaxNote()} تدفع في نموذج آمن داخل البطاقة، ولا يرى جاسم بيانات بطاقتك.` };
+        } else if (state.action?.type === "SUBSCRIBE") payload.review = await reviewBusinessSubscription({ actorId, market, planId: state.action.planId, businessId: state.action.businessId });
         else payload.plans = await businessPlans(market);
-        payload.status = await getBusinessStatus(actorId, market);
+        // The provider review states its own renewal; the free account's status would contradict it.
+        if (!payload.providerPayment) payload.status = await getBusinessStatus(actorId, market);
         break;
       }
       case "BUSINESS_STATUS":
@@ -619,7 +648,7 @@ async function composePayload(state: CommerceQuery, resourceIds: string[], resul
         if (state.checkout) payload.checkout = { ...state.checkout, taxNote: subscriptionTaxNote() };
         break;
       case "AI_USAGE":
-        payload.usage = await usageCardView(actorId, market);
+        payload.usage = await usageCardView(actorId, market, state.payFocus);
         break;
       case "AI_PLANS":
         payload.aiPlans = await plansCardView(actorId, market);
@@ -763,7 +792,7 @@ export async function applyCommerceAction(input: { actionId: string; actorId: st
         view: "CAMPAIGN_STATUS",
         promotionId: started.promotion.id,
         promotionCheckout: { promotionId: started.promotion.id, url: started.checkoutUrl, amountLabel: started.amountLabel, note: started.note, providerName: started.providerName },
-        message: `صفحة الدفع الآمنة لـ«${started.promotion.productTypeLabel}» على إعلان «${started.promotion.listingTitle}» جاهزة عبر ${started.providerName} (${started.amountLabel}). لم يُخصم شيء بعد، ولا يبدأ الترويج قبل التأكيد الموقّع للدفع.`,
+        message: `صفحة الدفع الآمنة لـ«${started.promotion.productTypeLabel}» على إعلان «${started.promotion.listingTitle}» جاهزة (${started.amountLabel}). لم يُخصم شيء بعد، ولا يبدأ الترويج قبل وصول تأكيد الدفع.`,
       };
     } else if (action.type === "PURCHASE") {
       const purchase = await purchaseCommercialProduct({
@@ -900,6 +929,7 @@ export async function executeCommerceTurn(input: CommerceTurnInput): Promise<Tur
   const claimed =
     isCommerceCommand(input.message) ||
     (P.unsatisfied.test(text) && Boolean(latestSet && !(latestSet.query as { kind?: unknown })?.kind)) ||
+    Boolean(reviewFollowUp(latest, input.message, text)) ||
     Boolean(latest && ((latest.action && (latest.status ?? "PENDING") === "PENDING" && (CONFIRM.test(text) || CANCEL.test(text))) || latest.step || latest.view === "MARKET_PULSE" || latest.view === "COMMERCIAL_PRODUCTS")) ||
     Boolean(latest && PLAN_VIEWS.includes(String(latest.view)) && KEEP_PLAN.test(text));
   if (!claimed) return null;
@@ -958,10 +988,14 @@ async function commerceTurn(
 
   if (P.businessCancel.test(text)) {
     const status = await getBusinessStatus(actorId, market);
-    if (status.status !== "ACTIVE" && status.status !== "PAST_DUE") return notice(actorId, "لا يوجد اشتراك جاسم بزنس نشط لإلغائه.", market, "BUSINESS_STATUS");
+    if (status.status !== "ACTIVE" && status.status !== "PAST_DUE") return notice(actorId, status.status === "CANCEL_AT_PERIOD_END" ? "التجديد متوقف أصلًا؛ لن يُخصم منك شيء، وتبقى باقتك حتى نهاية فترتها." : "لا يوجد اشتراك نشط لإلغائه.", market, "BUSINESS_STATUS");
     return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "BUSINESS_STATUS", action: { type: "CANCEL_SUBSCRIPTION" }, status: "PENDING" }, [], "هل تريد إيقاف تجديد اشتراكك؟ تبقى مزاياه حتى نهاية الفترة المدفوعة. اكتب «نعم» أو «لا».", actorId, market);
   }
-  if (P.businessStatus.test(text)) return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "BUSINESS_STATUS" }, [], "حالة اشتراكك في جاسم بزنس.", actorId, market);
+  if (P.businessStatus.test(text)) {
+    const plan = await getBusinessStatus(actorId, market);
+    const words = plan.status === "FREE" ? "أنت على الباقة المجانية." : `باقتك: ${plan.planName} (${plan.statusLabel}).`;
+    return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "BUSINESS_STATUS" }, [], words, actorId, market);
+  }
   if (P.business.test(text)) return businessReview(actorId, market);
 
   if (P.history.test(text)) return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "COMMERCIAL_LEDGER_SUMMARY" }, [], "سجل مدفوعاتك لخدمات جاسم التجارية (تجريبي، دون أموال حقيقية).", actorId, market);
@@ -1021,6 +1055,17 @@ async function commerceTurn(
       const insight = await pulseInsightAt(latest, index ?? 0, actorId, market);
       if (insight) return startProduct("DEMAND_CAPTURE", input.message, actorId, market, sets, insight.title);
     }
+  }
+
+  // On an open review of one listing: «اعرض خيارات الترويج» lists that listing's own options, and
+  // «اجعلها أسبوعًا» opens the same product's row for that duration. Nothing is bought by either.
+  const followUp = reviewFollowUp(latest, input.message, text);
+  if (followUp && latest?.listingId) {
+    if (followUp === "OPTIONS") return promotionOptionsForListing(latest.listingId, actorId, market);
+    const days = followUp;
+    const listing = latest.productType ? (await promotableListings(actorId, market)).find((item) => item.id === latest.listingId) : undefined;
+    const row = listing && (await commercialProducts(market, { productTypes: [latest.productType!], categoryId: listing.categoryId })).find((item) => item.durationDays === days);
+    if (row) return productPicked(row.id, latest.listingId, actorId, market);
   }
 
   // Seller products.
@@ -1170,9 +1215,41 @@ export async function connectCardPromotionTurn(actorId: string, market: Market, 
   );
 }
 
+/** The listing products a plain «روّج هذا المنتج» opens ready to pay, in order. */
+const READY_TYPES = ["FEATURED_LISTING", "VIP_LISTING"] as const;
+
+/**
+ * «روّج لهذا المنتج» in a market whose campaign placements are not on sale: one ready offer, the
+ * shortest featured period, already priced for this listing and one confirmation from the payment
+ * form. Null when nothing here can be paid with the provider, so the caller keeps its own answer.
+ */
+export async function readyPromotionTurn(input: { actorId: string; market: Market; listingId: string; chosen?: boolean }): Promise<Turn | null> {
+  if (!(await promotionPaymentAvailability(input.market)).available) return null;
+  const listing = (await promotableListings(input.actorId, input.market)).find((item) => item.id === input.listingId);
+  if (!listing) return null;
+  const products = (await commercialProducts(input.market, { productTypes: [...READY_TYPES], categoryId: listing.categoryId })).filter((item) => item.chargingMode === "FIXED");
+  const ready = READY_TYPES.flatMap((type) => products.filter((item) => item.productType === type).sort((a, b) => a.durationDays - b.durationDays))[0];
+  return ready ? purchaseReview(ready.id, listing.id, input.actorId, input.market, undefined, input.chosen) : null;
+}
+
+/** «روّج منتجي بإعلان مميز» / VIP / «روح بيع لي»: the named product, when this market sells it. */
+export async function namedPromotionTurn(input: { conversationId: string; message: string; actorId: string; market: Market }): Promise<Turn | null> {
+  const named = promotionIntent(input.message);
+  if (named?.kind !== "ACTION" || !["FEATURED_LISTING", "VIP_LISTING", "DEMAND_CAPTURE"].includes(named.productType ?? "")) return null;
+  if (!(await promotionPaymentAvailability(input.market)).available) return null;
+  if (!(await commercialProducts(input.market, { productTypes: [named.productType!] })).length) return null;
+  return startProduct(named.productType!, input.message, input.actorId, input.market, await conversationSets(input.conversationId, input.market.id));
+}
+
+/** The seller's own listing that may not be promoted now: the shared reason and what to do. */
+async function refusedListing(listingId: string | undefined, actorId: string, market: Market): Promise<Turn> {
+  const line = listingId ? await promotionRefusalLine(actorId, market, listingId).catch(() => null) : null;
+  return notice(actorId, line ?? "هذا الإعلان ليس من إعلاناتك في هذا السوق. لم يتغير شيء.", market);
+}
+
 async function promotionOptionsForListing(listingId: string | undefined, actorId: string, market: Market, goal?: "SELL_STOCK" | "VISIBILITY", quantity?: number): Promise<Turn> {
   const listing = listingId && (await promotableListings(actorId, market)).find((item) => item.id === listingId);
-  if (!listing) return notice(actorId, "هذا الإعلان غير مؤهل أو ليس لك. لم يتغير شيء.", market);
+  if (!listing) return refusedListing(listingId, actorId, market);
   const products = await commercialProducts(market, { productTypes: [...LISTING_PROMOTION_TYPES], categoryId: listing.categoryId });
   return turnFor(
     { kind: "COMMERCE", ownerId: actorId, view: "PROMOTION_TYPE_OPTIONS", step: "PRODUCT", listingId: listing.id, ...(goal ? { goal } : {}), ...(quantity ? { quantity } : {}) },
@@ -1216,17 +1293,41 @@ async function unsatisfied(set: StoredSet, actorId: string, market: Market): Pro
 
 // ─── Seller product flows ────────────────────────────────────────────────────
 
+/** The list shows the price this person pays: a subscriber's discount is said where the choice is made, not first in the review. */
+async function offeredViews(products: Awaited<ReturnType<typeof commercialProducts>>, actorId: string, market: Market) {
+  const { subscriberPromotionDiscountBps } = await getCommercialPolicy(market.id);
+  return Promise.all(products.map(async (product) => {
+    const own = await subscriberPromotionPrice(product, actorId, market, subscriberPromotionDiscountBps);
+    const note = subscriberDiscountNote(own, market);
+    return { ...commercialProductView(own, market), ...(note ? { subscriberDiscountNote: note } : {}) };
+  }));
+}
+
+/** A paid service for Go and Pro: the reason and the plans with their subscribe buttons. */
+export function premiumPlansTurn(reason: string, actorId: string, market: Market): Promise<Turn> {
+  return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "AI_PLANS" }, [], `${reason} اشترك من البطاقة ثم أكمل من هنا.`, actorId, market);
+}
+
 async function startProduct(productType: string, message: string, actorId: string, market: Market, sets: StoredSet[], needTitle?: string): Promise<Turn | null> {
   const listings = (await promotableListings(actorId, market));
+  // A subscriber-only product says so at once, with the plans, not after a listing and a price were chosen.
+  if (listings.length && PREMIUM_AD_PRODUCT_TYPES.has(productType) && !(await premiumAdsAllowed(actorId, market)))
+    return premiumPlansTurn(PREMIUM_ADS_REFUSAL.GO_SELL_PAID, actorId, market);
   // «جاسم روح بيع لي تلفوني» from a seller with nothing published yet names a new item: that is a
   // sale to start (the listing draft takes it), not the paid «روح بيع لي» product, which needs a listing.
   if (!listings.length && productType === "DEMAND_CAPTURE" && !needTitle) {
     const named = normalize(message).replace(P.demand, " ").replace(/(?:^|\s)(?:جاسم|دينار|لي|هذا|هذي|هذه|هاد|اياه|اياها|الحين|الان|بسرعه)(?=\s|$)/gu, " ").trim();
     if (named.length >= 2) return null;
   }
+  if (!listings.length) {
+    // One published listing: say what holds it back, not that there is nothing.
+    const only = await db.select({ id: offers.id }).from(offers).where(and(eq(offers.sellerId, actorId), eq(offers.marketId, market.id), eq(offers.status, "PUBLISHED"))).limit(2);
+    if (only.length === 1) return refusedListing(only[0]!.id, actorId, market);
+  }
   if (!listings.length) return notice(actorId, "لا توجد لديك إعلانات منشورة مؤهلة في سوقك الحالي. أنشئ إعلانًا أولًا (مثل «أريد أبيع …»).", market);
   const text = normalize(message);
-  const index = ordinalIn(text.replace(/\d+(?:\.\d+)?\s*(?:دينار|دنانير|jod|kwd)/u, ""));
+  const unmeasured = text.replace(/\d+(?:\.\d+)?\s*(?:دينار|دنانير|jod|kwd)/u, "").replace(/(?:لمده\s+)?\d*\s*(?:ايام|يوم|يوما|يومين|اسبوع|اسبوعين|شهر)(?=\s|$)/gu, " ");
+  const index = ordinalIn(unmeasured);
   // Ordinals and «هذا» refer to the seller's own latest listing list; names to own titles.
   const context = sets.find((set) => {
     const kind = (set.query as { kind?: unknown })?.kind;
@@ -1236,11 +1337,18 @@ async function startProduct(productType: string, message: string, actorId: strin
   let listingId: string | undefined;
   if (index !== undefined && context) listingId = context.resourceIds[index];
   else if (/(?:^|\s)(?:هذا|هذه|هذي|هاد)(?:\s|$)/u.test(text) && context?.resourceIds.length === 1) listingId = context.resourceIds[0];
-  const wanted = needTitle ? needTokens(needTitle) : needTokens(text.replace(P.demand, " ").replace(P.vip, " ").replace(/(?:خل|خلي|اجعل|ارفع|جدد|ميز|اعلان|الاعلان|مميز|ممول|في البحث)/gu, " "));
+  const wanted = needTitle ? needTokens(needTitle) : needTokens(unmeasured.replace(P.demand, " ").replace(P.vip, " ").replace(/(^|\s)لل(?=\S{3})/gu, "$1ال").replace(/(?:خل|خلي|اجعل|ارفع|جدد|ميز|اعلان|الاعلان|مميز|ممول|في البحث)/gu, " "));
   if (!listingId && wanted.length) {
     const matches = listings.filter((item) => needCoverage(wanted, item.title) >= 0.5);
     if (matches.length === 1) listingId = matches[0]!.id;
     else if (matches.length > 1) return listingPicker(productType, matches.map((item) => item.id), actorId, market, `لديك ${matches.length} إعلانات تطابق. اختر الإعلان (مثل «الثاني»).`);
+  }
+  if (!listingId && wanted.length) {
+    // They named another item of theirs, one that cannot take a promotion now: never promote a different one in its place.
+    const eligible = new Set(listings.map((item) => item.id));
+    const own = await db.select({ id: offers.id, data: offers.data }).from(offers).where(and(eq(offers.sellerId, actorId), eq(offers.marketId, market.id), eq(offers.status, "PUBLISHED"))).orderBy(desc(offers.createdAt)).limit(24);
+    const named = own.find((row) => !eligible.has(row.id) && needCoverage(wanted, String((row.data as { title?: unknown }).title ?? "")) >= 0.5);
+    if (named) return listingPicker(productType, listings.map((item) => item.id), actorId, market, `${await promotionRefusalLine(actorId, market, named.id)} لم أختر غيره؛ إن أردت إعلانًا آخر فاختره (مثل «الأول»).`);
   }
   if (!listingId && listings.length === 1) listingId = listings[0]!.id;
   if (!listingId) return listingPicker(productType, listings.map((item) => item.id), actorId, market);
@@ -1262,7 +1370,7 @@ function listingPicker(productType: string, ids: string[], actorId: string, mark
 async function chooseProduct(productType: string, listingId: string | undefined, actorId: string, market: Market, budgetMinor?: number): Promise<Turn> {
   if (!listingId) return notice(actorId, "اختر رقمًا ظاهرًا في قائمة إعلاناتك.", market);
   const owned = (await promotableListings(actorId, market)).find((item) => item.id === listingId);
-  if (!owned) return notice(actorId, "هذا الإعلان غير مؤهل أو ليس لك. لم يتغير شيء.", market);
+  if (!owned) return refusedListing(listingId, actorId, market);
   const products = await commercialProducts(market, { productTypes: [productType], categoryId: owned.categoryId });
   const label = { FEATURED_LISTING: "الإعلان المميز", VIP_LISTING: "VIP", REFRESH_LISTING: "تجديد الإعلان", DEMAND_CAPTURE: "جاسم روح بيع لي", SPONSORED_SEARCH: "الظهور الممول في البحث", SPONSORED_RECOMMENDATION: "الاقتراح الممول" }[productType] ?? productType;
   if (!products.length) return notice(actorId, `لا يوجد منتج «${label}» مفعّل لفئة «${owned.title}» في سوقك حاليًا.`, market);
@@ -1287,15 +1395,72 @@ async function productPicked(productId: string, listingId: string | undefined, a
   return purchaseReview(productId, listingId, actorId, market, budgetMinor);
 }
 
-async function purchaseReview(productId: string, listingId: string | undefined, actorId: string, market: Market, budgetMinor?: number): Promise<Turn> {
+const PROMOTION_WORD = "(?:ال)?(?:ترويج|حمله|اعلان المميز|اعلان الممول|vip)";
+/** «أكمل دفع الترويج», «ادفع الترويج», «كمل الترويج». */
+const PAY_UNPAID = new RegExp(`^(?:(?:اريد|ابي|بدي|ابغي)\\s+)?(?:(?:اكمل|كمل|اكمال|تابع|نكمل|استكمل|اتمم)\\s+(?:(?:ال)?(?:دفع|سداد)\\s+(?:ثمن\\s+)?${PROMOTION_WORD}|(?:ال)?ترويج)|(?:ادفع|دفع|اسدد)\\s+(?:ثمن\\s+)?${PROMOTION_WORD})(?:\\s+(?:غير المدفوع|غير المدفوعه|المعلق|المعلقه))?(?:\\s+(?:رقم\\s+)?\\S+)?$`, "u");
+const PAY_BARE = /^(?:(?:اريد|ابي|بدي|ابغي)\s+)?(?:اكمل|كمل|تابع|نكمل)\s+(?:ال)?دفع$/u;
+/** «ألغِ الترويج غير المدفوع»; without «غير المدفوع» it means the unpaid one only when nothing is running. */
+const CANCEL_UNPAID = new RegExp(`^(?:(?:اريد|ابي|بدي|ابغي)\\s+)?(?:الغ|الغي|الغاء|احذف|اترك)\\s+(?:(?:ال)?(?:دفع|سداد)\\s+)?${PROMOTION_WORD}(\\s+(?:غير المدفوع|غير المدفوعه|المعلق|المعلقه))?(?:\\s+(?:رقم\\s+)?\\S+)?$`, "u");
+
+const unpaidLines = (items: UnpaidPromotion[]) => items.map((item, index) => `${index + 1}. «${item.title}» — ${item.what} — ${item.amountLabel}`).join("، ");
+
+async function resumeTurn(actorId: string, market: Market, item: UnpaidPromotion): Promise<Turn> {
+  let page: Awaited<ReturnType<typeof resumeUnpaid>>;
+  try {
+    page = await resumeUnpaid(actorId, market, item);
+  } catch (error) {
+    if (error instanceof PremiumAdsPlanRequired) return premiumPlansTurn(PREMIUM_ADS_REFUSAL[error.feature], actorId, market);
+    const status = (error as { status?: unknown }).status;
+    if (!(typeof status === "number" && status < 500 && error instanceof Error)) throw error;
+    return notice(actorId, `${error.message}. لم يُخصم شيء. لإزالته قل «ألغِ الترويج غير المدفوع».`, market);
+  }
+  return turnFor(
+    { kind: "COMMERCE", ownerId: actorId, view: "CAMPAIGN_STATUS", ...(item.kind === "PROMOTION" ? { promotionId: item.id } : {}), promotionCheckout: { promotionId: item.id, ...page, ...(item.kind === "CAMPAIGN" ? { campaign: true as const } : {}) } },
+    [],
+    `طلبت هذا الترويج ولم تدفعه بعد: ${item.what} لإعلان «${item.title}» بسعر ${page.amountLabel}. لم يُخصم شيء، ويمكنك إكمال الدفع هنا. لاختيار نوع أو مدة أخرى قل «ألغِ الترويج غير المدفوع» ثم اطلب ما تريد.`,
+    actorId,
+    market,
+  );
+}
+
+/** A payment page left without paying is found again, continued or cancelled from the chat. */
+export async function executeUnpaidPromotionTurn(input: { conversationId: string; message: string; market: Market; actorId: string }): Promise<Turn | null> {
+  const text = normalize(input.message);
+  const bare = PAY_BARE.test(text);
+  const cancel = CANCEL_UNPAID.exec(text);
+  if (!bare && !cancel && !PAY_UNPAID.test(text)) return null;
+  if (!isPromotionFeatureEnabled()) return null;
+  const { actorId, market } = input;
+  // «أكمل الدفع» alone means the promotion only while its payment is what this conversation last showed.
+  if (bare && !parseState((await conversationSets(input.conversationId, market.id))[0], actorId)?.promotionCheckout) return null;
+  const items = await unpaidPromotions(actorId, market);
+  if (!items.length) {
+    if (bare || (cancel && !cancel[1])) return null;
+    return notice(actorId, "لا يوجد ترويج بانتظار الدفع. قل «حملاتي» لترى حملاتك، أو «روّج إعلاني» لترويج جديد.", market);
+  }
+  if (cancel && !cancel[1] && ((await singlePromotions(actorId, market)).some((item) => ["ACTIVE", "PAUSED", "SCHEDULED"].includes(item.effectiveStatus)) || (await campaignResults(actorId, market).catch((): Awaited<ReturnType<typeof campaignResults>> => [])).some((item) => ["ACTIVE", "PARTIAL"].includes(item.status))))
+    return null;
+  const mention = findOrdinalMention(input.message);
+  const index = mention?.kind === "INDEX" ? mention.index : Number(/(\d{1,2})$/u.exec(text)?.[1] ?? NaN) - 1;
+  const item = Number.isInteger(index) ? items[index] : items.length === 1 ? items[0] : undefined;
+  if (!item) return notice(actorId, `لديك ${items.length} ترويجات بانتظار الدفع: ${unpaidLines(items)}. ${cancel ? "أيها ألغي؟ قل «ألغِ الترويج غير المدفوع الأول»." : "أيها تدفع؟ قل «أكمل دفع الترويج الأول»."}`, market);
+  if (!cancel) return resumeTurn(actorId, market, item);
+  await cancelUnpaid(actorId, market, item);
+  return notice(actorId, `ألغيت الترويج غير المدفوع: ${item.what} لإعلان «${item.title}». لم يُخصم شيء، ويمكنك طلب ترويج آخر للإعلان الآن.`, market);
+}
+
+async function purchaseReview(productId: string, listingId: string | undefined, actorId: string, market: Market, budgetMinor?: number, chosen?: boolean): Promise<Turn> {
   let review: Awaited<ReturnType<typeof reviewCommercialPurchase>>;
   try {
     review = await reviewCommercialPurchase({ actorId, market, productId, listingId, budgetMinor });
   } catch (error) {
-    if (error instanceof PremiumAdsPlanRequired) return premiumAdsRefusalTurn(error.feature, "commerce", actorId, market);
+    if (error instanceof PremiumAdsPlanRequired) return premiumPlansTurn(PREMIUM_ADS_REFUSAL[error.feature], actorId, market);
     throw error;
   }
   const view = REVIEW_SURFACE[review.product.productType] ?? "COMMERCIAL_PRODUCT_REVIEW";
+  // Reviewed before and left without paying: the same payment continues instead of a refusal.
+  const unpaid = review.failureCode === "ALREADY_LIVE" && listingId ? await unpaidOnListing(actorId, market, listingId, review.product.placement) : undefined;
+  if (unpaid) return resumeTurn(actorId, market, unpaid);
   if (review.failureCode && review.failureCode !== "INSUFFICIENT_BALANCE")
     return notice(actorId, `${review.failure}. لم يتغير شيء.`, market);
   const state: CommerceQuery = {
@@ -1306,15 +1471,19 @@ async function purchaseReview(productId: string, listingId: string | undefined, 
     ...(listingId ? { listingId } : {}),
     action: { type: "PURCHASE", productId, ...(listingId ? { listingId } : {}), ...(review.budgetMinor ? { budgetMinor: review.budgetMinor } : {}), paymentSource: review.paymentSource },
     status: "PENDING",
+    ...(chosen ? { chosenForSeller: true as const } : {}),
   };
   const what = `${review.product.productTypeLabel}${review.listing ? ` لإعلان «${review.listing.title}»` : ""}`;
+  const saving = review.subscriberDiscountNote ? ` (${review.subscriberDiscountNote})` : "";
   // A direct fixed-price product is paid through the collection provider, never from the test balance.
   const paid = await promotionPaymentAvailability(market);
   if (paid.available && (await providerDirectApplies({ market, productId, paymentSource: review.paymentSource }))) {
-    const providerPrompt = `راجع ${what} بسعر ${review.amountLabel}، يُدفع عبر صفحة ${paid.displayName} الآمنة. عند «تأكيد» تُفتح صفحة الدفع فقط؛ لا يبدأ الترويج قبل التأكيد الموقّع للدفع. اكتب «تأكيد» أو «إلغاء».`;
+    const providerPrompt = quickPromoteEnabled() && review.listing
+      ? `اقتراحي: ${what} لمدة ${review.product.durationDays} أيام بسعر ${review.amountLabel}${saving}.${chosen ? " اخترت أحدث منتج متاح لك بلا ترويج." : ""} اضغط «روّج» لفتح الدفع الآمن، أو «غيّر». لا يبدأ الترويج قبل وصول تأكيد الدفع.`
+      : `راجع ${what} بسعر ${review.amountLabel}${saving}، يُدفع بنموذج آمن. عند «تأكيد» تُفتح صفحة الدفع فقط؛ لا يبدأ الترويج قبل وصول تأكيد الدفع. اكتب «تأكيد» أو «إلغاء».`;
     return turnFor(state, listingId ? [listingId] : [productId], providerPrompt, actorId, market);
   }
-  const pay = review.paymentSource === "BUNDLE_ENTITLEMENT" ? "باستخدام وحدة من باقتك (دون خصم من الرصيد)" : review.budgetLabel ? `بحجز ميزانية ${review.budgetLabel} من رصيدك` : `بسعر ${review.amountLabel} من رصيدك`;
+  const pay = review.paymentSource === "BUNDLE_ENTITLEMENT" ? "باستخدام وحدة من باقتك (دون خصم من الرصيد)" : review.budgetLabel ? `بحجز ميزانية ${review.budgetLabel} من رصيدك` : `بسعر ${review.amountLabel}${saving} من رصيدك`;
   const prompt = review.sufficient
     ? `راجع ${what} ${pay}. رصيدك بعد التأكيد ${review.balanceAfterLabel}. لن يُفعّل شيء قبل تأكيدك؛ اكتب «تأكيد» أو «إلغاء».`
     : `رصيدك التجاري غير كافٍ لـ${what}: تحتاج إلى شحن ${review.missingLabel} إضافية. قل «اشحن ${review.missingLabel?.split(" ")[0]}» ثم أعد الطلب. لم يتغير شيء.`;
@@ -1343,7 +1512,7 @@ async function businessReview(actorId: string, market: Market, planId?: string, 
   return turnFor(
     { kind: "COMMERCE", ownerId: actorId, view: "BUSINESS_PLAN_REVIEW", action: { type: "SUBSCRIBE", planId: plan.id }, status: "PENDING" },
     [plan.id],
-    `راجع «${plan.name}»: ${plan.priceLabel} لمدة ${plan.durationDays} يومًا من رصيدك التجاري، دون تجديد تلقائي. يضيف أدوات أو سعة استخدام فقط ولا يغيّر ترتيب نتائج البحث.${billingNote ? ` ${billingNote}` : ""} اكتب «تأكيد» أو «إلغاء».`,
+    `راجع «${plan.name}»: ${plan.priceLabel} لمدة ${daysLabel(plan.durationDays)} من رصيدك التجاري، دون تجديد تلقائي. يضيف أدوات أو سعة استخدام فقط ولا يغيّر ترتيب نتائج البحث.${billingNote ? ` ${billingNote}` : ""} اكتب «تأكيد» أو «إلغاء».`,
     actorId,
     market,
   );
@@ -1392,7 +1561,55 @@ export async function aiUsageCardTurn(actorId: string, market: Market, question:
   return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "AI_USAGE", usageQuestion: question }, [], usageCardPrompt(view, question), actorId, market);
 }
 
+/**
+ * «رصيد إعلاناتي انتهى», «بدي دقائق زيادة», «جدد اشتراكي»: the card that answers, with what is really left
+ * read from the server first. The person's claim is never repeated as a fact.
+ */
+async function accountNeedTurn(need: AccountNeed, actorId: string, market: Market): Promise<Turn> {
+  if (need.of === "SUBSCRIPTION") {
+    const status = await getBusinessStatus(actorId, market);
+    if ("planName" in status && !["CANCELLED", "EXPIRED", "PAYMENT_FAILED", "PENDING"].includes(status.status)) {
+      const until = status.currentPeriodEnd ? ` حتى ${status.currentPeriodEnd.slice(0, 10)}` : "";
+      return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "BUSINESS_STATUS" }, [], `اشتراكك في ${status.planName}: ${status.statusLabel}${until}. لا تحتاج إلى اشتراك جديد الآن.`, actorId, market);
+    }
+    const view = await plansCardView(actorId, market);
+    return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "AI_PLANS" }, [], `لا يوجد اشتراك نشط في حسابك الآن. اختر باقتك من زر البطاقة.\n${plansCardPrompt(view)}`, actorId, market);
+  }
+  const wanted = need.of === "LISTINGS" ? "EXTRA_LISTINGS" as const : need.of === "VOICE" ? "VOICE_TOPUP" as const : undefined;
+  const payFocus = need.asks === "LEFT" ? undefined : wanted;
+  const view = await usageCardView(actorId, market, payFocus);
+  const listings = view.extras?.listings;
+  const offers = view.extras?.offers.some((offer) => offer.product === (need.of === "LISTINGS" ? "EXTRA_LISTINGS" : "VOICE_TOPUP"));
+  const upgrade = view.extras?.upgrades?.length;
+  const buy = view.extras?.focus && view.extras.card?.label ? "جهّزت لك الإضافة في البطاقة. راجع السعر وقل «نعم»، وأدفعها ببطاقتك المحفوظة." : offers && upgrade ? "تستطيع شراء إضافة أو ترقية باقتك من أزرار البطاقة." : offers ? "تستطيع شراء إضافة من زر البطاقة." : upgrade ? "تستطيع ترقية باقتك من زر البطاقة." : "";
+  const lead = need.of === "LISTINGS" && listings
+    ? listings.left === 0
+      ? `انتهت إعلاناتك لهذا الشهر. ${buy} منتجات Connect والمستوردة من PDF لا تُحسب.`
+      : `متبقٍ لك ${listings.left} من إعلانات هذا الشهر. ${buy} منتجات Connect والمستوردة من PDF لا تُحسب.`
+    : need.of === "VOICE"
+      ? `${view.extras?.topupLeft ? `متبقٍ من الشحن: ${view.extras.topupLeft}. ` : ""}${buy}`
+      : "";
+  return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "AI_USAGE", usageQuestion: "SUMMARY", ...(view.extras?.focus ? { payFocus } : {}) }, [], lead.trim() || [buy, usageCardPrompt(view, "SUMMARY")].filter(Boolean).join("\n"), actorId, market);
+}
+
+/** «جاسم ادفع» when no price is on the screen: the last extra left unpaid comes back, or the card asks what to buy. Nothing is charged here. */
+async function savedCardTurn(wish: "PAY" | "FORGET", actorId: string, market: Market): Promise<Turn> {
+  const payFocus = wish === "PAY" ? await lastUnpaidExtra(actorId) : undefined;
+  const view = await usageCardView(actorId, market, payFocus);
+  const card = view.extras?.card;
+  const text = wish === "FORGET"
+    ? card?.label ? `بطاقتك المحفوظة: ${card.label}. احذفها من زر «احذف بطاقتي» أدناه.` : "لا توجد بطاقة محفوظة في حسابك."
+    : view.extras?.focus
+      ? card?.label ? "هذه آخر عملية لم تُدفع. راجع السعر وقل «نعم»، وأدفعها ببطاقتك المحفوظة." : "هذه آخر عملية لم تُدفع. أكملها من زر البطاقة."
+      : view.extras?.offers.length ? "لا توجد عملية تنتظر الدفع. اختر من البطاقة ما تريد شراءه، ثم قل «نعم»." : "لا توجد عملية تنتظر الدفع. قل لي ما تريد: ترويج إعلان أو إضافة أو اشتراك، وأجهّزه لك.";
+  return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "AI_USAGE", usageQuestion: "SUMMARY", ...(view.extras?.focus ? { payFocus } : {}) }, [], text, actorId, market);
+}
+
 async function aiUsageAndPlansTurn(text: string, actorId: string, market: Market, latest: CommerceQuery | undefined): Promise<Turn | null> {
+  const need = accountNeed(text);
+  if (need) return accountNeedTurn(need, actorId, market);
+  const wish = jassimPayEnabled() ? savedCardWish(text) : undefined;
+  if (wish) return savedCardTurn(wish, actorId, market);
   if (P.aiUsage.test(text) || ((paidExtrasEnabled() || listingLimitsEnabled()) && EXTRAS_QUESTION.test(text))) {
     const question = /تتجدد|يتجدد|تنتجدد/u.test(text) ? "RENEWAL" : /(?:وقف|توقف|يوقف|ما\s+يرد|ما\s+يشتغل)/u.test(text) ? "WHY_STOPPED" : "SUMMARY";
     const view = await usageCardView(actorId, market);
@@ -1403,7 +1620,9 @@ async function aiUsageAndPlansTurn(text: string, actorId: string, market: Market
   }
   const publicPlans = await publicPlansTurn(text, actorId, market);
   if (publicPlans) return publicPlans;
-  let named: "BUSINESS_GO" | "BUSINESS_PRO" | undefined = P.aiPlanTier.test(text) ? (/(?:^|\s)(?:pro|برو)(?:\s|$)/u.test(text) ? "BUSINESS_PRO" : "BUSINESS_GO") : undefined;
+  // «برو او جو» names both: the person chooses on the cards.
+  const both = /(?:^|\s)(?:pro|برو)(?:\s|$)/u.test(text) && /(?:^|\s)(?:go|جو)(?:\s|$)/u.test(text);
+  let named: "BUSINESS_GO" | "BUSINESS_PRO" | undefined = P.aiPlanTier.test(text) && !both ? (/(?:^|\s)(?:pro|برو)(?:\s|$)/u.test(text) ? "BUSINESS_PRO" : "BUSINESS_GO") : undefined;
   if (!named && RELATIVE_TIER.test(text) && PLAN_OBJECT.test(text) && WANTS_TIER_CHANGE.test(text)) {
     const order = ["FREE", "BUSINESS_GO", "BUSINESS_PRO"] as const;
     const current = (await plansCardView(actorId, market)).currentTier;
@@ -1414,7 +1633,7 @@ async function aiUsageAndPlansTurn(text: string, actorId: string, market: Market
   }
   // «اشترك» right after the plans card picks a tier from that card.
   const afterPlans = latest?.view === "AI_PLANS";
-  if (!named && !P.aiPlans.test(text) && !(afterPlans && WANTS_TIER_CHANGE.test(text))) return null;
+  if (!named && !(both && P.aiPlanTier.test(text)) && !wantsJassimPlan(text) && !PLAN_QUESTION.test(text) && !P.aiPlans.test(text) && !(afterPlans && WANTS_TIER_CHANGE.test(text))) return null;
   const view = await plansCardView(actorId, market);
   const wantsChange = (WANTS_TIER_CHANGE.test(text) || (Boolean(named) && WANTS_NAMED_TIER.test(text))) && !ASKS_TIER_PRICE.test(text);
   if (named && (wantsChange || (RELATIVE_TIER.test(text) && WANTS_TIER_CHANGE.test(text)))) {
@@ -1426,12 +1645,12 @@ async function aiUsageAndPlansTurn(text: string, actorId: string, market: Market
       return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "AI_PLANS", planFocus: named }, [], `باقتك الحالية أعلى من ${tier.label}. لا يوجد تخفيض أثناء الفترة؛ تعود حصتك تلقائيًا إلى ما يناسب اشتراكك عند انتهائه. لم يتغير شيء.`, actorId, market);
     if (!tier.priceConfigured || !tier.planId)
       return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "AI_PLANS", planFocus: named }, [], `لم يُعتمد سعر ${tier.label} بعد في سوقك، لذلك لا يمكن الاشتراك فيها الآن. لم يتغير شيء ولم يُخصم أي مبلغ.`, actorId, market);
-    if (!view.billing.simulationAvailable)
+    if (view.billing.status !== "CONNECTED" && !view.billing.simulationAvailable)
       return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "AI_PLANS", planFocus: named }, [], `${view.billing.note} لم يتغير شيء.`, actorId, market);
     return businessReview(actorId, market, tier.planId, "الفوترة الحقيقية غير متصلة؛ هذا تفعيل تجريبي من رصيد تجريبي (TEST_NO_TRANSFER) دون تحويل أموال.");
   }
   const prompt = wantsChange && !named
-    ? `${plansCardPrompt(view)}\nأي باقة تريد؟ قل «اشترك في Go» أو «اشترك في Pro». لن يتغير شيء قبل مراجعتك وتأكيدك.`
+    ? `${plansCardPrompt(view)}\nاختر باقتك من زر البطاقة، أو قل «اشترك في Go» أو «اشترك في Pro». لن يتغير شيء قبل مراجعتك وتأكيدك.`
     : plansCardPrompt(view, named && ASKS_TIER_PRICE.test(text) ? named : undefined);
   return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "AI_PLANS", ...(named ? { planFocus: named } : {}) }, [], prompt, actorId, market);
 }
@@ -1498,7 +1717,7 @@ function businessStatusPrompt(view: BusinessOwnerView): string {
     case "PENDING_REVIEW":
       return `طلب توثيق ${name} بانتظار مراجع جاسم. لم يُوثَّق بعد.${view.verification.scanner === "NOT_CONNECTED" ? " تنبيه: فحص المستندات غير موصول بعد، لذلك لا يمكن إكمال التوثيق الآن؛ طلبك محفوظ." : ""}`;
     case "VERIFIED":
-      return `${name} نشاط موثّق من مراجع جاسم.${view.publicationStatus === "PUBLISHED" ? " صفحته منشورة." : " صفحته غير منشورة بعد."}`;
+      return `${name} ${view.statusLabel === REGISTERED_LABEL ? "نشاط مسجّل في جاسم، ولم يتحقق جاسم من وثائقه." : "نشاط موثّق من مراجع جاسم."}${view.publicationStatus === "PUBLISHED" ? " صفحته منشورة." : " صفحته غير منشورة بعد."}`;
     case "REJECTED":
       return `طلب ${name} مرفوض${view.lastDecisionReason ? `: ${view.lastDecisionReason}` : ""}. يمكنك تقديم طلب جديد بالبيانات الصحيحة.`;
     case "SUSPENDED":
@@ -1548,7 +1767,7 @@ export async function executeBusinessOnboardingTurn(input: CommerceTurnInput): P
   const market = input.market;
   const sets = await conversationSets(input.conversationId, market.id);
   const latest = parseState(sets[0], actorId);
-  const inContext = latest?.view === "BUSINESS_PROFILE";
+  const inContext = latest?.view === "BUSINESS_PROFILE" || businessPaperwork(input.message);
   const intent: BusinessIntent | undefined = businessIntent(input.message, inContext);
   if (!intent) return null;
   const blank = (prompt: string) => turnFor({ kind: "COMMERCE", ownerId: actorId, view: "BUSINESS_PROFILE", notice: prompt }, [], prompt, actorId, market);
@@ -1655,12 +1874,12 @@ async function publicPlansTurn(text: string, actorId: string, market: Market): P
 
 async function analytics(actorId: string, market: Market, latest: CommerceQuery | undefined, latestSet: StoredSet | undefined): Promise<Turn> {
   const all = await listSellerPromotions(actorId, market);
-  if (!all.length && !(await campaignResults(actorId, market).catch(() => [])).length) return notice(actorId, "لا توجد لديك حملات بعد. قل «روح بع لي هذا» أو «خل الإعلان مميز».", market);
+  if (!all.length && !(await campaignResults(actorId, market).catch((): Awaited<ReturnType<typeof campaignResults>> => [])).length) return notice(actorId, "لا توجد لديك حملات بعد. قل «روح بع لي هذا» أو «خل الإعلان مميز».", market);
   // The campaign in context (status card) or all of the seller's campaigns.
   const focus = latest?.promotionId ? [latest.promotionId] : latestSet && (latestSet.query as { kind?: unknown; view?: unknown }).kind === "PROMOTION" && (latestSet.query as { promotionId?: unknown }).promotionId ? [String((latestSet.query as { promotionId: string }).promotionId)] : all.map((item) => item.id);
   const rows = await campaignAnalytics(actorId, market, focus);
   const campaignRowIds = new Set((await db.select({ id: listingPromotions.id }).from(listingPromotions).where(and(eq(listingPromotions.sellerId, actorId), isNotNull(listingPromotions.campaignId)))).map((row) => row.id));
-  const placementCount = (await campaignResults(actorId, market).catch(() => [])).length;
+  const placementCount = (await campaignResults(actorId, market).catch((): Awaited<ReturnType<typeof campaignResults>> => [])).length;
   const budgeted = rows.filter((row) => row.budgetLabel);
   const summary = budgeted.length
     ? budgeted.map((row) => `«${row.listingTitle}»: صُرف ${row.spentLabel} من ${row.budgetLabel} وبقي ${row.remainingLabel}`).join("؛ ")

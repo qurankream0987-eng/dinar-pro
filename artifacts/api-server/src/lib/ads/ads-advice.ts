@@ -12,6 +12,7 @@
  *
  * Pure and deterministic: no database, no clock, no model.
  */
+import { daysLabel } from "../promotion-campaigns";
 import { AD_PLACEMENT_LABELS, placementIsServed, type AdPlacement } from "./catalog-cells.ts";
 import type { CatalogRow } from "./conversational-campaign.ts";
 
@@ -105,8 +106,8 @@ const PLACEMENT_WORDS: [RegExp, AdPlacement][] = [
   // The product names «ترويج منتج» / «ترويج متجر» only: the possessive «ترويج منتجي» / «ترويج متجري»
   // is the seller's general request for their own listing or store plan, not a named placement.
   [/product boost|ترويج منتج(?![يى])/u, "PRODUCT_BOOST"],
-  [/store boost|ترويج متجر(?![يى])/u, "STORE_BOOST"],
-  [/featured store|متجر مميز/u, "FEATURED_STORE"],
+  [/store boost|ترويج متجر(?![يى])|تعزيز (?:ال)?متجر/u, "STORE_BOOST"],
+  [/featured store|متجر (?:ال)?مميز/u, "FEATURED_STORE"],
   [/category sponsorship|رعايه فئه|رعايه (?:ال)?فئه/u, "CATEGORY_SPONSORSHIP"],
   [/seasonal|موسمي|موسميه/u, "SEASONAL"],
   [/sponsored search|اعلان (?:في )?(?:ال)?بحث|(?:ال)?بحث (?:ال)?مدفوع/u, "SPONSORED_SEARCH"],
@@ -237,7 +238,7 @@ export function answerCatalogQuestion(message: string, input: AdviceInput): Advi
     if (chosen)
       return {
         kind: "DURATION",
-        text: `لمدة ${days} يومًا في ${AD_PLACEMENT_LABELS[durationPlacement]}: ${chosen.label}. يمكنك تغيير المدة لاحقًا قبل الاعتماد، وسيُعاد حساب السعر من الكتالوج.`,
+        text: `لمدة ${daysLabel(days)} في ${AD_PLACEMENT_LABELS[durationPlacement]}: ${chosen.label}. يمكنك تغيير المدة لاحقًا قبل الاعتماد، وسيُعاد حساب السعر من الكتالوج.`,
       };
     return {
       kind: "DURATION",

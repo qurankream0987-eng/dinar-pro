@@ -5,12 +5,13 @@
  * provider for a hosted payment page. PENDING grants nothing; entitlements start only from a
  * verified provider webhook. Without a registered provider nothing is created.
  */
+import { paymentsClosedBeforeLegal } from "./sandbox-payments";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { businessSubscriptions, conversations, db, promotionProducts, users } from "@workspace/db";
 import { assertPlanEligibility, businessPlans, cancelBusinessSubscription } from "./business";
 import { planCodeOfProduct } from "./subscription-plans";
-import { getSubscriptionBillingProvider, subscriptionBillingStatus } from "./subscription-billing";
+import { getSubscriptionBillingProvider, subscriptionBillingProviderOf, subscriptionBillingStatus } from "./subscription-billing";
 
 type Market = Parameters<typeof businessPlans>[0];
 
@@ -74,7 +75,7 @@ export async function startSubscriptionCheckout(input: {
     if (!owned) throw fail(404, "المحادثة غير موجودة", "CONVERSATION_NOT_FOUND");
   }
   // Electronic payments never run in a market that is open only on technical readiness.
-  if ((input.market as { operationMode?: string }).operationMode === "PRE_LEGAL")
+  if (paymentsClosedBeforeLegal(input.market as { operationMode?: string }))
     throw fail(409, "الدفع الإلكتروني غير متاح في هذا السوق قبل اكتمال الاعتماد القانوني", "LEGAL_APPROVAL_REQUIRED_FOR_PAYMENTS");
   // Eligibility is the server's: Business needs the actor's own VERIFIED business; payment never verifies.
   const planCode = planCodeOfProduct(plan);
@@ -159,8 +160,8 @@ export async function requestProviderCancellation(input: { actorId: string; mark
     .where(and(eq(businessSubscriptions.userId, input.actorId), eq(businessSubscriptions.marketId, input.market.id), inArray(businessSubscriptions.status, ["ACTIVE", "PAST_DUE"])));
   if (!row) throw fail(404, "لا يوجد اشتراك نشط لإلغائه", "SUBSCRIPTION_REQUIRED");
   if (!row.providerKey || !row.providerSubscriptionId) return { provider: false as const, subscription: row };
-  const provider = getSubscriptionBillingProvider();
-  if (!provider || provider.providerKey !== row.providerKey) throw fail(503, "مزود الفوترة غير موصول الآن؛ لم يتغير شيء.", "BILLING_PROVIDER_NOT_CONNECTED");
+  const provider = subscriptionBillingProviderOf(row.providerKey);
+  if (!provider) throw fail(503, "مزود الفوترة غير موصول الآن؛ لم يتغير شيء.", "BILLING_PROVIDER_NOT_CONNECTED");
   const result = await provider.scheduleCancellation({ providerSubscriptionId: row.providerSubscriptionId, idempotencyKey: `cancel-${row.id}-${row.currentPeriodEnd?.getTime() ?? 0}` });
   return { provider: true as const, subscription: row, effectiveAt: result.effectiveAt };
 }
@@ -179,7 +180,7 @@ export async function cancelSubscriptionEverywhere(input: { actorId: string; mar
       status: "CANCELLATION_REQUESTED" as const,
       subscriptionId: requested.subscription.id,
       effectiveAt: requested.effectiveAt || requested.subscription.currentPeriodEnd?.toISOString() || null,
-      message: "طُلب إيقاف التجديد من Whop. تبقى مزايا اشتراكك حتى نهاية الفترة المدفوعة، ويتحدّث حسابك فور وصول تأكيد Whop الموقّع.",
+      message: "طُلب إيقاف التجديد. تبقى مزايا اشتراكك حتى نهاية الفترة المدفوعة، ويتحدّث حسابك فور وصول تأكيد الدفع.",
     };
   const view = await cancelBusinessSubscription(input);
   return { status: "CANCEL_AT_PERIOD_END" as const, subscription: view, message: "لن يتجدد اشتراكك؛ تبقى مزاياه حتى نهاية الفترة المدفوعة." };

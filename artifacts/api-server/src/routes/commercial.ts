@@ -7,6 +7,7 @@ import { cancelSubscriptionEverywhere } from "../lib/subscription-checkout";
 import { Router, type RequestHandler } from "express";
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { TEST_PROVIDER_KEY } from "../lib/test-payments";
 import { z } from "zod";
 import {
   commercialPolicies,
@@ -523,7 +524,7 @@ router.get("/admin/markets/:marketId/commercial-summary", requireAuth, requireCo
   const market = await marketById(String(req.params.marketId));
   const campaigns = (await db.execute(sql`
     select product_type_snapshot as product, status, count(*)::int as n, coalesce(sum(budget_minor), 0)::int as budget, coalesce(sum(spent_minor), 0)::int as spent
-    from listing_promotions where market_id = ${market.id} group by 1, 2 order by 1, 2`)).rows;
+    from listing_promotions where market_id = ${market.id} and payment_provider_key is distinct from ${TEST_PROVIDER_KEY} group by 1, 2 order by 1, 2`)).rows;
   const attribution = (await db
     .select({ eventType: promotionAttributions.eventType, chargeStatus: promotionAttributions.chargeStatus, n: sql<number>`count(*)::int` })
     .from(promotionAttributions)
@@ -534,7 +535,7 @@ router.get("/admin/markets/:marketId/commercial-summary", requireAuth, requireCo
     .from(demandSignals)
     .where(and(eq(demandSignals.marketId, market.id), sql`${demandSignals.createdAt} >= now() - interval '30 days'`))) as { signals: number; needs: number }[];
   const plans = await businessPlans(market);
-  const [subs] = (await db.execute(sql`select count(*) filter (where status in ('ACTIVE','CANCEL_AT_PERIOD_END'))::int as active from business_subscriptions where market_id = ${market.id}`)).rows as { active: number }[];
+  const [subs] = (await db.execute(sql`select count(*) filter (where status in ('ACTIVE','CANCEL_AT_PERIOD_END'))::int as active from business_subscriptions where market_id = ${market.id} and provider_key is distinct from ${TEST_PROVIDER_KEY}`)).rows as { active: number }[];
   const live = await db.select({ n: sql<number>`count(*)::int` }).from(listingPromotions).where(and(eq(listingPromotions.marketId, market.id), eq(listingPromotions.status, "ACTIVE")));
   res.json({
     marketId: market.id,

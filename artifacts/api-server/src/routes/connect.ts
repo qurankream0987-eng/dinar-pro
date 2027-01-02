@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
-import { aiResultSets, conversations, db } from "@workspace/db";
+import { aiResultSets, connectOffers, conversations, db } from "@workspace/db";
 import {
   UniversalCardsPayloadSchema,
   ConnectOutboundInputSchema,
@@ -22,10 +22,13 @@ import { syncConnectCatalog } from "../connect/catalog-pull";
 import { ConnectNetwork } from "../connect/network";
 import * as sites from "../connect/sites";
 import * as team from "../connect/team";
+import { connectCapabilityProfile, setConnectKindHint } from "../connect/capability-profile";
 import * as partners from "../connect/partners";
 import * as agreements from "../connect/agreements";
 import * as apiConnector from "../connect/api-connector";
 import * as binding from "../connect/binding";
+import { connectEasyLinkEnabled } from "../connect/public-catalog";
+import { cachedStorePhoto, isStorePhoto, readStorePhoto } from "../connect/store-photo";
 import * as vault from "../connect/credential-vault";
 import * as manual from "../connect/manual-link";
 import { latestWebhookEvents } from "../connect/webhook-receiver";
@@ -200,6 +203,24 @@ function connectNetworkFor(req: import("express").Request) {
   if (injected) assertConnectTestDependencyInjection();
   return injected instanceof ConnectNetwork ? injected : undefined;
 }
+export function configuredConnectAppOrigin(): string | null {
+  let url: URL;
+  try {
+    url = new URL(process.env.APP_ORIGIN ?? "");
+  } catch {
+    return null;
+  }
+  if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) return null;
+  if (url.protocol === "http:" && url.hostname === "127.0.0.1") {
+    try {
+      assertConnectTestDependencyInjection();
+      return url.origin;
+    } catch {
+      return null;
+    }
+  }
+  return url.protocol === "https:" ? url.origin : null;
+}
 router.get("/connect/integrations/:id/oauth/status", requireAuth, async (req, res) =>
   res.set("Cache-Control", "no-store").json(await oauth.connectOAuthStatus(req.actor!.id, await marketFor(req), idParam(req.params.id))));
 router.post("/connect/integrations/:id/oauth/start", requireAuth, async (req, res) => {
@@ -212,8 +233,10 @@ router.post("/connect/integrations/:id/oauth/refresh", requireAuth, async (req, 
 router.post("/connect/integrations/:id/oauth/disconnect", requireAuth, async (req, res) =>
   res.set("Cache-Control", "no-store").json(await oauth.disconnectConnectOAuth(req.actor!.id, await marketFor(req), idParam(req.params.id), req.body)));
 router.get("/connect/oauth/callback", requireAuth, async (req, res) => {
+  const appOrigin = configuredConnectAppOrigin();
+  if (!appOrigin) throw connectError(503, "OAUTH_ORIGIN_UNCONFIGURED", "يلزم أصل HTTPS ثابت للعودة من المزوّد");
   await oauth.completeConnectOAuth(req.actor!.id, await marketFor(req), req.query, connectNetworkFor(req));
-  res.set("Cache-Control", "no-store").set("Referrer-Policy", "no-referrer").redirect(303, new URL("/connect", process.env.APP_ORIGIN!).href);
+  res.set("Cache-Control", "no-store").set("Referrer-Policy", "no-referrer").redirect(303, new URL(`/ai?ask=${encodeURIComponent("كتالوج كونكت")}`, appOrigin).href);
 });
 router.post("/connect/integrations/:id/sync", requireAuth, async (req, res) => {
   res.set("Cache-Control", "no-store").json(await syncConnectCatalog(req.actor!.id, await marketFor(req), idParam(req.params.id), req.body, connectNetworkFor(req)));
@@ -243,12 +266,20 @@ router.post("/connect/partners/:id/participation-mode", requireAuth, async (req,
     ),
   ),
 );
+// What the business does (delivery, restaurant…): display and routing only, it grants nothing.
+router.post("/connect/partners/:id/kind", requireAuth, async (req, res) => {
+  const body = z.object({ kind: z.string().max(20) }).strict().parse(req.body);
+  const id = idParam(req.params.id);
+  await partners.connectAccess(req.actor!.id, (await marketFor(req)).id, id, "OWNER");
+  res.json(await setConnectKindHint(req.actor!.id, id, body.kind));
+});
 router.post("/connect/partners/:id/submit", requireAuth, async (req, res) =>
   res.json(
     await partners.submitConnectPartner(
       req.actor!.id,
       await marketFor(req),
       idParam(req.params.id),
+      dnsFor(req),
     ),
   ),
 );
@@ -277,6 +308,7 @@ router.post(
           await marketFor(req),
           idParam(req.params.id),
           req.body,
+          dnsFor(req),
         ),
       ),
 );
@@ -339,6 +371,50 @@ router.post(
       ),
     ),
 );
+/** A store's own product photo, read by this server for a card (published items only; see store-photo.ts). */
+router.get("/connect/store-photo/:source/:id/:key", async (req, res) => {
+  const source = z.enum(["public", "offer"]).safeParse(req.params.source), id = z.string().uuid().safeParse(req.params.id), key = z.string().regex(/^[0-9a-f]{24}$/).safeParse(req.params.key);
+  const missing = () => void res.status(404).set("Cache-Control", "no-store").end();
+  if (!source.success || !id.success || !key.success) return missing();
+  let url: string | undefined;
+  if (source.data === "public") url = await (await import("../connect/public-catalog")).publicCatalogPhoto(id.data, key.data);
+  else {
+    const [offer] = await db.select({ imageUrl: connectOffers.imageUrl, status: connectOffers.status }).from(connectOffers).where(eq(connectOffers.id, id.data));
+    if (offer?.status === "PUBLISHED" && isStorePhoto(offer.imageUrl, key.data)) url = offer.imageUrl;
+  }
+  if (!url) return missing();
+  let photo = cachedStorePhoto(url);
+  if (!photo) {
+    if (await consumeRateLimit([{ scope: "connect-store-photo", value: req.ip ?? "unknown" }], 60, 120)) return void res.status(429).end();
+    try { photo = await readStorePhoto(url, connectNetworkFor(req)); } catch { photo = undefined; }
+  }
+  if (!photo) return missing();
+  res.set({ "Content-Type": photo.type, "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" }).send(photo.bytes);
+});
+/**
+ * A shown store's own logo for its store card (DINAR_CONNECT_STORE_CARD), read by this server like product
+ * photos: only while the store is still shown (a listed public store, or an approved partner with a
+ * verified site), and only when the bytes are a raster image.
+ */
+router.get("/connect/store-logo/:source/:id", async (req, res) => {
+  const source = z.enum(["public", "partner"]).safeParse(req.params.source), id = z.string().uuid().safeParse(req.params.id);
+  const missing = () => void res.status(404).set("Cache-Control", "no-store").end();
+  const card = await import("../connect/store-card");
+  if (!card.connectStoreCardEnabled() || !source.success || !id.success) return missing();
+  const hostname = source.data === "public"
+    ? await (await import("../connect/public-catalog")).publicCatalogHost(id.data)
+    : (await card.verifiedPartnerHost(id.data))?.hostname;
+  if (!hostname) return missing();
+  if (await consumeRateLimit([{ scope: "connect-store-photo", value: req.ip ?? "unknown" }], 60, 120)) return void res.status(429).end();
+  const url = (await card.storeIdentity(hostname)).logoUrl;
+  if (!url) return missing();
+  let photo = cachedStorePhoto(url);
+  if (!photo) {
+    try { photo = await readStorePhoto(url, connectNetworkFor(req)); } catch { photo = undefined; }
+  }
+  if (!photo) return missing();
+  res.set({ "Content-Type": photo.type, "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" }).send(photo.bytes);
+});
 router.get("/connect/catalog", requireAuth, async (req, res) =>
   res.json(
     await partners.discoverConnectCatalog(
@@ -529,9 +605,11 @@ router.post("/connect/outbound", requireAuth, async (req, res) => {
   const { connectInlineCheckoutEnabled, storeAllowsFraming } = await import("../connect/inline-checkout");
   let inlineCheckout = false;
   if (connectInlineCheckoutEnabled()) {
-    const origin = `https://${req.get("host") ?? ""}`;
-    const target = await outboundTarget(req, market, { query: { kind: "CONNECT_OUTBOUND", ...destinationRecord, sourceResultSetId: source.id } }).catch(() => null);
-    inlineCheckout = target ? await storeAllowsFraming(connectNetworkFor(req) ?? new ConnectNetwork(), target, origin) : false;
+    const appOrigin = configuredConnectAppOrigin();
+    const target = appOrigin
+      ? await outboundTarget(req, market, { query: { kind: "CONNECT_OUTBOUND", ...destinationRecord, sourceResultSetId: source.id } }).catch(() => null)
+      : null;
+    inlineCheckout = appOrigin && target ? await storeAllowsFraming(connectNetworkFor(req) ?? new ConnectNetwork(), target, appOrigin) : false;
   }
   res
     .status(201)
@@ -578,8 +656,9 @@ router.post("/connect/public-cart", requireAuth, async (req, res) => {
   // whose store page is checked without its query (so the check adds nothing to any cart). A Shopify cart
   // or a UCP permalink redirects to the store's checkout, which is not checked here: it opens in the window.
   const { connectInlineCheckoutEnabled, storeAllowsFraming } = await import("../connect/inline-checkout");
-  const inlineCheckout = Boolean(plan.cartUrl && plan.via !== "UCP" && plan.items.every((item) => item.cartKind === "WOO") && connectInlineCheckoutEnabled() &&
-    await storeAllowsFraming(connectNetworkFor(req) ?? new ConnectNetwork(), plan.cartUrl, `https://${req.get("host") ?? ""}`));
+  const appOrigin = connectInlineCheckoutEnabled() ? configuredConnectAppOrigin() : null;
+  const inlineCheckout = Boolean(appOrigin && plan.cartUrl && plan.via !== "UCP" && plan.items.every((item) => item.cartKind === "WOO") &&
+    await storeAllowsFraming(connectNetworkFor(req) ?? new ConnectNetwork(), plan.cartUrl, appOrigin));
   res.status(201).set("Cache-Control", "no-store").json(
     plan.cartUrl
       ? { mode: "STORE_CART", hostname: plan.hostname, openPath: await record({ publicCart: body.lines, sourceCardId: body.lines[0]!.cardId, ...("ucpCart" in plan && plan.ucpCart ? { ucpCartUrl: plan.cartUrl } : {}) }), checkoutLocation: "EXTERNAL", internalOrderCreated: false, ...(plan.via === "UCP" ? { via: "UCP" } : {}), ...(inlineCheckout ? { inlineCheckout: true } : {}) }
@@ -745,6 +824,7 @@ router.get("/connect/integrations/:id/api-tools", requireAuth, async (req, res) 
   // The owner reviews the full operation and its digest before authorizing; credentials never appear.
   res.set("Cache-Control", "no-store").json({
     lifecycle: row.lifecycle,
+    kind: (await connectCapabilityProfile(row.partnerId))?.kindHint ?? null,
     verificationFailure: row.verificationFailure,
     credential: await vault.connectCredentialStatus(id),
     grantedCapabilities: row.grantedCapabilities,
@@ -829,6 +909,12 @@ router.post("/connect/integrations/:id/api-tools/call", requireAuth, async (req,
   const body = z.object({ toolName: z.string().min(1).max(64), arguments: toolArguments }).strict().parse(req.body);
   const result = await apiConnector.callConnectTool({ actorId: req.actor!.id, market: await marketFor(req), integrationId: idParam(req.params.id), toolName: body.toolName, arguments: body.arguments, network: connectNetworkFor(req) });
   res.set("Cache-Control", "no-store").status(result.status === "CONFIRMATION_REQUIRED" ? 202 : result.status === "REFUSED" ? 409 : 200).json(result);
+});
+// DINAR_CONNECT_EASY_LINK: «اختبار» before anything is saved.
+router.post("/connect/api-check", requireAuth, async (req, res) => {
+  if (!connectEasyLinkEnabled()) return void res.status(404).json({ error: "Not found" });
+  await assertConnectPlan(req.actor!.id, await marketFor(req));
+  res.set("Cache-Control", "no-store").json(await vault.checkApiLink(req.actor!.id, req.body, connectNetworkFor(req) ?? new ConnectNetwork()));
 });
 // Stage 5a: the owner seals their system's key (never returned) and verifies with one read tool.
 router.post("/connect/integrations/:id/credential", requireAuth, async (req, res) => {

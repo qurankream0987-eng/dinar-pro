@@ -122,6 +122,23 @@ try {
     assert.ok(frames.over50ms <= 3, `scroll produced ${frames.over50ms} frames over 50 ms`);
   });
 
+  await step("ROOM the conversation keeps the space around it", async () => {
+    const was = page.viewportSize();
+    const box = (selector) => page.locator(selector).first().evaluate((node) => { const { left, width, height } = node.getBoundingClientRect(); return { left, width, height }; });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const [column, composer] = [await box(".ai-thread > div"), await box(".ai-composer-box")];
+    assert.ok(column.width <= 781 && Math.abs(column.left + column.width / 2 - composer.left - composer.width / 2) < 12, `one column on a wide screen: ${JSON.stringify({ column, composer })}`);
+    assert.ok((await box(".ai-sidebar-shortcut")).height >= 54, "a sidebar shortcut holds its icon and its name");
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok((await box(".ai-composer-box")).height < 70, "an empty composer is one line on a phone");
+    assert.ok((await box('[data-testid="conversation-thread"]')).height > 844 * 0.66, "two thirds of a phone are for reading");
+    await page.getByTestId("input-ai-composer").fill("سطر");
+    assert.ok((await box(".ai-composer-box")).height > 90, "written text has its own line");
+    for (const button of await page.locator(".ai-composer-box button:visible").all()) assert.ok((await button.boundingBox()).height >= 43.5, "a finger keeps its target");
+    await page.getByTestId("input-ai-composer").fill("");
+    await page.setViewportSize(was);
+  });
+
   // ── Performance: send to a rendered result card ─────────────────────────────
   await step("PERF send to a rendered product card", async () => {
     await restore(page, fresh[0]);
@@ -145,6 +162,7 @@ try {
     await page.setViewportSize({ width: 1280, height: 900 });
     const search = page.getByTestId("input-conversation-search");
     // At this width the sidebar is always open; it appears a moment after the resize.
+    await page.getByTestId("button-sidebar-search").click({ timeout: 15_000 });
     await search.waitFor({ state: "visible", timeout: 15_000 });
     await search.fill(historyTitleWord);
     await page.locator(`[data-testid="conversation-${longConversation}"]`).waitFor({ state: "visible", timeout: 15_000 });

@@ -20,6 +20,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { eq, inArray, sql } from "drizzle-orm";
 import { db, marketplaceCategories, offerSearchDocuments, offers, pool } from "@workspace/db";
+import { MAX_SPONSORED_SEARCH_SLOTS } from "../src/lib/promotions";
 import { marketFor } from "../src/lib/markets";
 import { lastSearchStats, searchMarketplaceListings } from "../src/lib/marketplace-listings";
 import { refreshSearchDocuments, staleSearchDocumentCount } from "../src/lib/marketplace-search-index";
@@ -88,7 +89,12 @@ function assertPreservedAgainstGolden(actual: Run, label: string) {
       const firstPaid = got.result!.findIndex((row) => row[4]);
       const organicPage = firstPaid === -1 ? got.result! : got.result!.slice(0, firstPaid);
       assert.ok(firstPaid === -1 || got.result!.slice(firstPaid).every((row) => row[4]), `${where}: the ad unit only trails the organic page`);
-      assert.deepEqual(organicPage.filter((row) => !historicalPaid.has(row[0])).slice(0, historicalOrganic.length), historicalOrganic, `${where}: the organic order changed`);
+      // A full 24-row conversation page may now end earlier, only by the extra synonym ads it makes room for.
+      const kept = organicPage.filter((row) => !historicalPaid.has(row[0])).slice(0, historicalOrganic.length);
+      const adRows = firstPaid === -1 ? 0 : got.result!.length - firstPaid;
+      const room = got.result!.length >= 24 ? Math.min(adRows, MAX_SPONSORED_SEARCH_SLOTS) : 0;
+      assert.ok(kept.length >= historicalOrganic.length - room, `${where}: organic rows were lost`);
+      assert.deepEqual(kept, historicalOrganic.slice(0, kept.length), `${where}: the organic order changed`);
     } else if (ordered(options)) assert.deepEqual(got.result, expectedResult, `${where}: an ordered result changed`);
     else {
       // P2 (2026-12-12): paid slots no longer take organic positions. The organic page keeps the
@@ -103,7 +109,9 @@ function assertPreservedAgainstGolden(actual: Run, label: string) {
       const conversationCap = (options as { conversational?: boolean }).conversational && ((options as { limit?: number }).limit ?? 24) <= 24 ? 24 : Infinity;
       assert.equal(organicPage.length, Math.min(historicalSize, conversationCap - adUnit.length), `${where}: organic page size`);
       assert.ok(adUnit.every((row) => row[4]), `${where}: the ad unit only trails the organic page`);
-      assert.ok(adUnit.length <= paidCount(expectedResult), `${where}: number of paid slots`);
+      // 2026-12-26: a paid listing found through a synonym («موبايل» for «هاتف») now serves as an ad too,
+      // so the count may pass the historical one, never the market's cap.
+      assert.ok(adUnit.length <= Math.max(paidCount(expectedResult), MAX_SPONSORED_SEARCH_SLOTS), `${where}: number of paid slots`);
       assert.ok(adUnit.every((row) => !organicPage.some((organic) => organic[0] === row[0])), `${where}: no duplicate`);
       if (JSON.stringify(got.result) !== JSON.stringify(expectedResult)) unsortedOrderDiffers += 1;
     }

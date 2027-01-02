@@ -19,6 +19,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { db, pushTokens } from "@workspace/db";
 import { AUTH_RATE_LIMIT_SCOPE, consumeRateLimit } from "./auth-rate-limiter";
+import { directOrdersEnabled } from "./commerce-mode";
 import { logger, serializeSafeError } from "./logger";
 import {
   NOTIFY_CATALOG,
@@ -231,7 +232,8 @@ function primaryChannel(channels: readonly NotifyChannel[]): NotifyChannel {
 function flagsEnabled(event: NotifyEventKey, env: NodeJS.ProcessEnv): boolean {
   if (!pushEnabled(env)) return false;
   const spec = NOTIFY_CATALOG[event];
-  return spec.requiredFlags.every((flag) => env[flag] === "true");
+  // Orders inside Jassim need their notifications: opening them opens this gate too.
+  return spec.requiredFlags.every((flag) => env[flag] === "true" || (flag === "DINAR_PUSH_ORDERS" && directOrdersEnabled(env)));
 }
 
 async function emitLog(entry: NotifyLogEntry, deps: NotifyDeps): Promise<void> {

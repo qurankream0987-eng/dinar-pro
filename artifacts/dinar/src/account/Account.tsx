@@ -1,6 +1,8 @@
+import { resumeVisitorAds } from "@/lib/visitor-ad";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createPortal } from "react-dom";
+import { toast } from "sonner";
 import { Button } from "@/ui/Button";
 import { DEFAULT_MARKET, formatMoney, minorToDecimal } from "@workspace/global";
 import { clearGuestHandoff } from "@/features/ai/conversation-storage";
@@ -24,12 +26,15 @@ export type Market = {
   minorUnitScale: number;
   /** Server decision: open fully, or on technical readiness before legal approval. */
   marketOpen?: boolean;
+  /** false: open in the records, but Jassim has not started there yet. */
+  started?: boolean;
   operationMode?: "FULL" | "PRE_LEGAL" | "LEGAL_GATED" | "CLOSED";
   technicalStatus?: "READY" | "NOT_READY" | "NOT_VERIFIED";
   legalApprovalStatus?: "APPROVED" | "PENDING" | "SUSPENDED";
 };
 /** Follows the server's decision (marketOpen); the legacy unit price never opens or closes a market. */
 export function isMarketAvailable(market?: Market) {
+  if (market?.started === false) return false;
   if (typeof market?.marketOpen === "boolean") return market.marketOpen;
   if (market?.operationMode === "PRE_LEGAL") return true;
   return Boolean(
@@ -105,6 +110,12 @@ type AccountContext = {
   marketChosen: boolean;
   /** G-16: orders exist only in CHECKOUT mode; contact-first (1.0 default) hides «طلباتي». */
   checkoutEnabled: boolean;
+  /** «شراء» opens an order card paid directly to the seller (DINAR_DIRECT_ORDERS). */
+  directOrders: boolean;
+  /** The page offers the ways to call Jassim Bird. */
+  birdOnRequest: boolean;
+  /** The server offers «شارك موقعي» (DINAR_MY_PLACE). */
+  placeSharing: boolean;
   loading: boolean;
   /**
    * True from the moment this tab becomes visible again until the server says who is signed in:
@@ -116,7 +127,7 @@ type AccountContext = {
   refreshMarkets: () => Promise<void>;
   logout: () => Promise<void>;
 };
-const Context = createContext<AccountContext>(null!);
+export const Context = createContext<AccountContext>(null!);
 export const useAccount = () => useContext(Context);
 /** Presentation-only suspension; standalone UI tests have no account provider. */
 export const useSessionChecking = () => useContext(Context)?.verifying ?? false;
@@ -129,10 +140,10 @@ const sessionScoped = { predicate: (query: { queryKey: readonly unknown[] }) => 
 
 export function AccountProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
-  const me = useQuery<{ user: User | null; marketId?: string; marketChosen?: boolean; commerceMode?: string }>({
+  const me = useQuery<{ user: User | null; marketId?: string; marketChosen?: boolean; guestDefaultMarketId?: string; commerceMode?: string; placeSharing?: boolean; directOrders?: boolean; birdOnRequest?: boolean }>({
     queryKey: ["identity"],
     queryFn: async () => {
-      const next: { user: User | null; marketId?: string; marketChosen?: boolean; commerceMode?: string } = await api("/auth/me");
+      const next: { user: User | null; marketId?: string; marketChosen?: boolean; guestDefaultMarketId?: string; commerceMode?: string; placeSharing?: boolean; directOrders?: boolean; birdOnRequest?: boolean } = await api("/auth/me");
       const previous = qc.getQueryState<{ user: User | null }>(["identity"])?.data;
       // Another tab signed out or in as someone else: drop every session-scoped cache before the
       // new identity renders, so this tab never pairs one account's identity with another's data.
@@ -154,6 +165,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (userId === shownFor) return;
     setShownFor(userId);
+    if (shownFor === null && userId) resumeVisitorAds();
     if (shownFor !== undefined && userId !== undefined) void qc.refetchQueries({ ...sessionScoped, type: "active" });
   }, [userId, shownFor, qc]);
   const [verifying, setVerifying] = useState(false);
@@ -223,7 +235,8 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     retry: 3,
   });
   const user = me.data?.user ?? null;
-  const currentMarketId = user?.activeMarketId ?? me.data?.marketId ?? DEFAULT_MARKET;
+  // Until the server says who this is, no market is shown: the default one flashed before the real one.
+  const currentMarketId = user?.activeMarketId ?? me.data?.marketId ?? (me.isError ? DEFAULT_MARKET : undefined);
   /** Re-read the session, then reset every session/market-scoped query so views refetch. */
   const refresh = useCallback(async () => {
     await qc.cancelQueries();
@@ -233,6 +246,21 @@ export function AccountProvider({ children }: { children: ReactNode }) {
         q.queryKey[0] !== "markets" && q.queryKey[0] !== "identity",
     });
   }, [qc, me]);
+  // A visitor who arrives in a market that is not open (an old choice, or one that has closed since) is
+  // moved to an open one and told so. Only on arrival: a market that closes under them is theirs to change.
+  const arrived = useRef(false);
+  useEffect(() => {
+    if (arrived.current || !me.data || !markets.data) return;
+    arrived.current = true;
+    const here = markets.data.find((row) => row.id === me.data.marketId);
+    const open = markets.data.filter(isMarketAvailable);
+    const next = open.find((row) => row.id === me.data.guestDefaultMarketId) ?? open[0];
+    if (me.data.user || !here || isMarketAvailable(here) || !next) return;
+    void api("/account/market", "PATCH", { marketId: next.id })
+      .then(refresh)
+      .then(() => toast(`سوق ${here.countryNameAr} غير مفتوح الآن، فنقلتك إلى سوق ${next.countryNameAr}. يمكنك تغييره متى شئت.`))
+      .catch(() => undefined);
+  }, [me.data, markets.data, refresh]);
   const refreshMarkets = useCallback(async () => {
     await qc.invalidateQueries({ queryKey: ["markets"] });
   }, [qc]);
@@ -263,6 +291,9 @@ export function AccountProvider({ children }: { children: ReactNode }) {
         market: markets.data?.find((m) => m.id === currentMarketId),
         marketChosen: me.data?.marketChosen === true,
         checkoutEnabled: me.data?.commerceMode === "CHECKOUT",
+        directOrders: me.data?.directOrders === true,
+        birdOnRequest: me.data?.birdOnRequest === true,
+        placeSharing: me.data?.placeSharing === true,
         loading: me.isLoading,
         verifying,
         registerPrivateScreen,

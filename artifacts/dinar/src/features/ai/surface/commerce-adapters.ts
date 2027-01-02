@@ -11,6 +11,8 @@ import type { ComposedSurfaceInput, SurfaceAction, SurfaceSection } from "@works
 // ─── Negotiation ──────────────────────────────────────────────────────────────
 
 export type NegotiationView = {
+  /** «روح بِع لي»: what Jassim answered for the seller. */
+  agentNote?: string;
   negotiationId?: string;
   title?: string;
   role?: "BUYER" | "SELLER";
@@ -20,6 +22,8 @@ export type NegotiationView = {
   listedPrice?: string | null;
   offerAmount?: string | null;
   counterAmount?: string | null;
+  /** The counter this review would send; the negotiation itself does not have it yet. */
+  proposedAmount?: string;
   agreedAmount?: string | null;
   quantity?: number;
   yourTurn?: boolean;
@@ -35,11 +39,15 @@ export type NegotiationView = {
  * negotiation runtime resolves again against this party's own negotiation in view, so a button
  * can never decide for the other party.
  */
+/** The seller presses «قبول» under the amount: the words carry that amount, so no second confirmation is asked. */
+const acceptWords = (item: NegotiationView) =>
+  item.role === "SELLER" && item.status === "OPEN" && item.offerAmount ? `نعم، أقبل العرض بـ ${Number(item.offerAmount)}`
+    : item.role === "BUYER" && item.status === "COUNTERED" && item.counterAmount ? `أقبل العرض المضاد بـ ${Number(item.counterAmount)}` : "اقبل العرض";
 function negotiationDecisionActions(item: NegotiationView): SurfaceAction[] {
   const decisions = item.decisions ?? [];
   const actions: SurfaceAction[] = [];
   if (decisions.includes("ACCEPT"))
-    actions.push({ kind: "SEND", actionId: "ACCEPT", label: "قبول العرض", message: "اقبل العرض", emphasis: "PRIMARY", icon: "CHECK", testId: "negotiation-status-accept" });
+    actions.push({ kind: "SEND", actionId: "ACCEPT", label: "قبول العرض", message: acceptWords(item), emphasis: "PRIMARY", icon: "CHECK", testId: "negotiation-status-accept" });
   if (decisions.includes("COUNTER"))
     actions.push({ kind: "SEND", actionId: "COUNTER", label: "عرض مقابل", message: "أريد إرسال عرض مقابل", emphasis: "SECONDARY", icon: "EDIT", testId: "negotiation-status-counter" });
   if (decisions.includes("REJECT"))
@@ -106,6 +114,8 @@ function negotiationFacts(item: NegotiationView, pendingOffer = false) {
     });
   if (item.counterAmount)
     rows.push({ label: "العرض المضاد", value: amount(item.counterAmount, item.currency), ltr: true, emphasis: awaitingMe && item.status === "COUNTERED" ? "GOLD" : undefined, testId: "negotiation-counter" });
+  if (item.proposedAmount)
+    rows.push({ label: "عرضك المضاد", value: amount(item.proposedAmount, item.currency), ltr: true, emphasis: "GOLD", testId: "negotiation-proposed" });
   if (item.agreedAmount)
     rows.push({
       label: item.role === "SELLER" ? "السعر المتفق عليه مع المشتري" : "السعر المتفق عليه لك",
@@ -249,10 +259,11 @@ export function negotiationSurface(negotiation: Negotiation): ComposedSurfaceInp
                 subtitleMuted: true,
                 status: statusToken(item.status),
                 facts: negotiationFacts(item),
+                // What waits for this person's answer is answered here, a buyer's counter as much as a seller's offer.
                 actions:
-                  item.role === "SELLER" && item.status === "OPEN"
+                  (item.role === "SELLER" && item.status === "OPEN") || (item.role === "BUYER" && item.status === "COUNTERED")
                     ? [
-                        { kind: "SEND" as const, actionId: "ACCEPT" as const, label: "قبول", message: `اقبل ${ORDINALS[index] ?? `رقم ${index + 1}`}`, emphasis: "SECONDARY" as const, icon: "CHECK" as const, testId: `negotiation-accept-${index + 1}` },
+                        { kind: "SEND" as const, actionId: "ACCEPT" as const, label: "قبول", message: items.length === 1 ? acceptWords(item) : `اقبل ${ORDINALS[index] ?? `رقم ${index + 1}`}`, emphasis: "SECONDARY" as const, icon: "CHECK" as const, testId: `negotiation-accept-${index + 1}` },
                         { kind: "SEND" as const, actionId: "REJECT" as const, label: "رفض", message: `ارفض ${ORDINALS[index] ?? `رقم ${index + 1}`}`, emphasis: "DANGER" as const, testId: `negotiation-reject-${index + 1}` },
                       ]
                     : undefined,
@@ -260,7 +271,7 @@ export function negotiationSurface(negotiation: Negotiation): ComposedSurfaceInp
               })),
             }]
           : [{ type: "text" as const, text: "لا توجد عروض أسعار حاليًا.", muted: true, testId: "negotiation-empty" }]),
-        ...(sellerOpen ? [{ type: "text" as const, muted: true, text: "للعرض المضاد اكتب مثلًا «عرض مضاد 8». لا يتغير السعر المعلن." }] : []),
+        ...(sellerOpen ? [{ type: "text" as const, muted: true, text: "للعرض المضاد اكتب «عرض مضاد» ثم المبلغ. لا يتغير السعر المعلن." }] : []),
       ],
     };
   }
@@ -294,6 +305,7 @@ export function negotiationSurface(negotiation: Negotiation): ComposedSurfaceInp
     status: statusToken(negotiation.status),
     sections: [
       { type: "header", title: negotiation.title || "عرض سعر", subtitle, icon: "HANDSHAKE" },
+      ...(!review && negotiation.agentNote ? [{ type: "notice" as const, tone: "INFO" as const, text: negotiation.agentNote, testId: "negotiation-agent-note" }] : []),
       ...(facts.length ? [{ type: "facts" as const, rows: facts }] : []),
       ...(timeline ? [timeline] : []),
       { type: "text", muted: true, text: PUBLIC_PRICE_NOTE },

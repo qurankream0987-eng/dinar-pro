@@ -113,7 +113,10 @@ function negotiationCapabilities(negotiation: Record<string, unknown>): string[]
   }
   if (view === "LIST") {
     const items = Array.isArray(negotiation.items) ? negotiation.items : [];
-    return items.some((item) => record(item)?.role === "SELLER" && record(item)?.status === "OPEN")
+    // A buyer's counter waits for an answer as much as a seller's open offer.
+    const answerable = (item: Record<string, unknown> | undefined | null) =>
+      (item?.role === "SELLER" && item.status === "OPEN") || (item?.role === "BUYER" && item.status === "COUNTERED");
+    return items.some((item) => answerable(record(item)))
       ? ["ACCEPT", "REJECT"]
       : [];
   }

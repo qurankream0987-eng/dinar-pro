@@ -91,15 +91,20 @@ export function deriveCommercialClarity(neg: Negotiation): CommercialClarityMode
 
   let nextStepAr = "راجع تفاصيل العرض أدناه.";
   if (neg.view === "REVIEW") {
-    nextStepAr = "أكّد إرسال العرض من أزرار البطاقة ليُسجَّل رسمياً.";
+    nextStepAr = neg.action === "ACCEPT_NEGOTIATION" ? "أكّد قبول السعر من البطاقة."
+      : neg.action === "REJECT_NEGOTIATION" ? "أكّد رفض العرض من البطاقة."
+        : neg.action === "WITHDRAW_NEGOTIATION" ? "أكّد سحب العرض من البطاقة."
+          : "أكّد إرسال العرض من أزرار البطاقة ليُسجَّل رسمياً.";
   } else if (neg.view === "HYPOTHETICAL") {
     nextStepAr = "هذه حسبة توضيحية فقط؛ لم يُرسَل أي عرض بعد.";
   } else if (isAccepted) {
-    nextStepAr = neg.ordered
+    nextStepAr = neg.role === "SELLER"
+      ? neg.ordered ? "وصل طلب المشتري بهذا السعر؛ تابعه من بطاقة الطلب." : "قُبل العرض. ننتظر أن يرسل المشتري طلبه بهذا السعر."
+      : neg.ordered
       ? "تم استخدام هذا الاتفاق في طلب فعلي؛ تابع حالة الطلب والتوصيل."
       : "تم قبول العرض رسمياً؛ يمكنك المتابعة لإتمام الطلب وفق شروط البائع.";
   } else if (isClosed) {
-    nextStepAr = "انتهت جولة التفاوض هذه دون التزام؛ يمكنك بدء عرض جديد إذا كان الإعلان متاحاً.";
+    nextStepAr = neg.role === "SELLER" ? "انتهت جولة التفاوض هذه دون التزام." : "انتهت جولة التفاوض هذه دون التزام؛ يمكنك بدء عرض جديد إذا كان الإعلان متاحاً.";
   } else if (availableOptionsAr.length > 0) {
     nextStepAr = `دورك الآن: يمكنك (${availableOptionsAr.join("، ")}).`;
   } else {
@@ -169,9 +174,12 @@ export const CommercialClarityStrip = memo(function CommercialClarityStrip({
           )}
           {isEn ? model.agreementBadgeEn : model.agreementBadgeAr}
         </span>
-        <span className="text-[11px] text-muted-foreground">
-          صاحب العرض الحالي: <strong className="text-foreground">{model.offerOwnerAr}</strong>
-        </span>
+        {/* Once agreed there is no current offer, so it has no owner. */}
+        {!model.acceptedConfirmed && (
+          <span className="text-[11px] text-muted-foreground">
+            صاحب العرض الحالي: <strong className="text-foreground">{model.offerOwnerAr}</strong>
+          </span>
+        )}
       </div>
 
       <dl className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
@@ -180,7 +188,7 @@ export const CommercialClarityStrip = memo(function CommercialClarityStrip({
           <dd className="font-semibold text-foreground">{model.buyerRequestAr}</dd>
         </div>
         <div>
-          <dt className="text-[11px] text-muted-foreground">العرض الحالي</dt>
+          <dt className="text-[11px] text-muted-foreground">{model.acceptedConfirmed ? "الاتفاق" : "العرض الحالي"}</dt>
           <dd className="font-semibold text-foreground">{model.currentOfferAr}</dd>
         </div>
       </dl>

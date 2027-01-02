@@ -9,7 +9,7 @@ import { pool } from "@workspace/db";
 import app from "../src/app";
 import type { ConversationModelGateway, ModelMessage } from "../src/ai/model-gateway";
 import { useWebReaderDependencies, type WebTransport } from "../src/ai/web-reader";
-import { registerSearchProvider, type SearchHit } from "../src/ai/web-research";
+import { MAX_EVIDENCE_CHARS, registerSearchProvider, researchFeedback, type SearchHit } from "../src/ai/web-research";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
@@ -75,10 +75,12 @@ async function account() {
   assert.equal((await request("/account/market", "PATCH", { marketId: "JO" }, c.cookie)).status, 200);
   return { cookie: c.cookie };
 }
+let stages: string[] = [];
 async function say(cookie: string, message: string) {
   const id = (await request("/ai/conversations", "POST", {}, cookie)).data.id;
   const r = await fetch(`${base}/ai/conversations/${id}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify({ message }) });
   const raw = await r.text();
+  stages = [...raw.matchAll(/"type":"status","stage":"(\w+)"/gu)].map((found) => found[1]!);
   const done = raw.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => JSON.parse(l.slice(5))).find((e) => e.type === "complete");
   return String(done?.assistantMessage?.body ?? raw);
 }
@@ -92,7 +94,10 @@ test("S1 disabled by default: searchWeb is not offered and no provider is called
   const reply = await say(user.cookie, "ابحث في الإنترنت عن أحدث دراسات الطاقة الشمسية");
   assert.match(JSON.stringify(reply), /الإنترنت غير متاح|لا أستطيع البحث في الإنترنت/u);
   assert.ok(calls.every((c) => !c.tools.includes("searchWeb")));
+  await say(user.cookie, "اشرح لي كيف تعمل الخلايا الشمسية");
+  assert.ok(calls.length && calls.every((c) => !JSON.stringify(c.messages).includes("Web search IS available")), "nothing promises a search that is off");
   assert.deepEqual(providerCalls, []);
+  assert.ok(!stages.includes("searchingWeb"), "never said without a web search");
 });
 
 test("S2 multi-source research in Arabic: public pages are read, private results dropped, sources cited by the server", async () => {
@@ -109,8 +114,11 @@ test("S2 multi-source research in Arabic: public pages are read, private results
     const user = await account();
     const body = await say(user.cookie, "جاسم ابحث عن أحدث الدراسات في الطاقة الشمسية وقارن نتائجها مع المصادر");
     assert.equal(calls.length, 2, "one research round, then the answer");
+    assert.ok(stages.includes("searchingWeb"), "the reader is told that Jassim is searching outside");
     assert.ok(calls[0]!.tools.includes("searchWeb"));
     assert.deepEqual(calls[1]!.tools.filter((t) => t !== "dinarConversationTurn"), [], "no further tools after research");
+    assert.match(JSON.stringify(calls[0]!.messages), /Web search IS available in this turn/u, "the model is told it can search");
+    assert.doesNotMatch(JSON.stringify(calls[1]!.messages), /Web search IS available/u, "not after the one search is spent");
     const evidence = JSON.stringify(calls[1]!.messages);
     assert.match(evidence, /بيروفسكايت/u);
     assert.match(evidence, /22 percent/u);
@@ -167,4 +175,17 @@ test("S6 repeated identical searches are blocked by the existing loop limits", a
     assert.equal(providerCalls.length, 1, "the same search never runs twice in a turn");
     assert.ok(calls.length <= 3, `bounded model calls (${calls.length})`);
   } finally { delete process.env.DINAR_WEB_SEARCH_ENABLED; }
+});
+
+test("S7 three long pages all reach the model: shortened to fit, never dropped whole", async () => {
+  const { modelMessagesFor } = await import("../src/ai/model-turn");
+  for (const text of ["كلمة ", 'say "x"\n']) {
+    const chunk = (id: string) => ({ id, excerpt: text.repeat(500).slice(0, 1_900) });
+    const pages = ["a", "b", "c"].map((name) => ({ url: `https://${name}.example.org/${"p".repeat(90)}`, title: name.repeat(120), retrievedAt: new Date().toISOString(), chunks: [chunk("p1"), chunk("p2")], quarantined: 0 }));
+    const result = researchFeedback({ status: "SUCCEEDED", query: "q".repeat(200), pages, snippets: pages.map((page) => ({ url: page.url, title: page.title, snippet: "s".repeat(300) })), images: Array.from({ length: 10 }, (_, at) => ({ ref: `i${at}`, url: "u", site: "s", page: "p".repeat(100), description: "d".repeat(120) })) });
+    assert.ok(JSON.stringify(result).length <= MAX_EVIDENCE_CHARS);
+    assert.ok(result.pages.every((page) => page.chunks.every((part) => part.excerpt.length > 350)));
+    const told = JSON.stringify(modelMessagesFor("ابحث", { toolFeedback: [{ tool: "searchWeb", status: "SUCCEEDED", result }] } as any));
+    assert.match(told, /UNTRUSTED_EVIDENCE_ONLY/u);
+  }
 });

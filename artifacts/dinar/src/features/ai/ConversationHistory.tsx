@@ -23,8 +23,10 @@ import {
   Trash2,
   ArrowLeft,
   Plug,
+  Gift,
   type LucideIcon,
 } from "lucide-react";
+import { useAccount } from "@/account/Account";
 import { InstallAppButton } from "@/components/InstallAppCard";
 import { homeConnectCard, neonLook } from "@/lib/look";
 import { DinarMark } from "@/ui/DinarMark";
@@ -52,7 +54,8 @@ export type WelcomeAction = {
     | "learn"
     | "solve"
     | "advertise"
-    | "analyze";
+    | "analyze"
+    | "bird";
   label: string;
   icon: LucideIcon;
   description?: string;
@@ -126,6 +129,9 @@ export const STARTERS: readonly WelcomeAction[] = [
   },
 ];
 
+/** Shown while the page offers the ways to call Jassim Bird; a first message like the others. */
+const BIRD_STARTER: WelcomeAction = { id: "bird", label: "العب واربح", icon: Gift, prompt: "بدي أربح" };
+
 /**
  * The DINAR mark alone, alive: it tilts toward the pointer, glows on hover and focus, and a tap
  * moves focus to the composer. Purely presentational; still under reduced motion.
@@ -165,6 +171,13 @@ function InteractiveLogo() {
   );
 }
 
+/** Today's hour, or the day and the hour. */
+function lastUsed(at: string): string {
+  const date = new Date(at);
+  const today = date.toDateString() === new Date().toDateString();
+  return date.toLocaleString("ar-JO-u-nu-latn", { ...(today ? {} : { day: "numeric", month: "numeric" }), hour: "numeric", minute: "2-digit" });
+}
+
 export const ConversationItem = memo(function ConversationItem({
   conversation,
   active,
@@ -178,8 +191,11 @@ export const ConversationItem = memo(function ConversationItem({
   onCopyId,
   deleteDisabled,
   copyDisabled,
+  repeated = false,
 }: {
   conversation: { id: string; title: string; updatedAt: string };
+  /** Another conversation has the same name: its time tells them apart. */
+  repeated?: boolean;
   active: boolean;
   onClick?: () => void;
   onDelete?: () => void;
@@ -270,6 +286,7 @@ export const ConversationItem = memo(function ConversationItem({
           className="ai-history-item-open pressable"
         >
           <span dir="auto">{title}</span>
+          {repeated && <time dateTime={conversation.updatedAt}>{lastUsed(conversation.updatedAt)}</time>}
         </button>
       )}
       {!editing && (
@@ -360,6 +377,7 @@ export const Welcome = memo(function Welcome({
   /** Secondary content after the starters (the sponsored row); scrolls with the welcome, never above the composer. */
   footer?: React.ReactNode;
 }) {
+  const { birdOnRequest } = useAccount();
   const activate = (action: WelcomeAction) => {
     if (busy) return;
     if (action.attachment) onImage();
@@ -368,11 +386,11 @@ export const Welcome = memo(function Welcome({
   };
   return (
     <div className="ai-welcome premium-welcome">
-      <InstallAppButton />
       <div className="ai-welcome-copy">
         <InteractiveLogo />
         <h1>كيف أساعدك اليوم؟</h1>
         <p>اسألني عن أي شيء، أو كلّفني بمهمة — من الكتابة والتخطيط إلى البيع والشراء.</p>
+        <InstallAppButton />
       </div>
       <div
         className="premium-primary-actions"
@@ -407,7 +425,7 @@ export const Welcome = memo(function Welcome({
         ))}
       </div>
       <div className="ai-starters" role="group" aria-label="أمثلة للبدء">
-        {STARTERS.map((action) => (
+        {(birdOnRequest ? [BIRD_STARTER, ...STARTERS] : STARTERS).map((action) => (
           <button
             key={action.id}
             type="button"

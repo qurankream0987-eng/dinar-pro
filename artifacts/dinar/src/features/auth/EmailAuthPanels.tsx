@@ -10,6 +10,9 @@ import { InlineAlert } from "@/ui/Feedback";
 import { PhoneInput } from "@/ui/PhoneInput";
 import { CountrySelector } from "@/ui/CountrySelector";
 import { TermsAcknowledgementText } from "@/features/legal/TermsAcknowledgement";
+import { useAccount } from "@/account/Account";
+import { SharePlace } from "@/features/place/SharePlace";
+import { saveHeldPlace } from "@/features/place/place";
 import { detectCountry } from "@/lib/detect-country";
 
 async function post(path: string, body: unknown): Promise<{ ok: boolean; status: number; data: any }> {
@@ -24,6 +27,7 @@ const codeInput = (value: string, set: (v: string) => void, testId: string) => (
 );
 
 export function EmailSignupPanel({ onSignedIn }: { onSignedIn: () => void }) {
+  const { placeSharing } = useAccount();
   const [detected] = useState(() => detectCountry());
   const [step, setStep] = useState<"email" | "code" | "details">("email");
   const [email, setEmail] = useState("");
@@ -35,6 +39,7 @@ export function EmailSignupPanel({ onSignedIn }: { onSignedIn: () => void }) {
   const [phone, setPhone] = useState("");
   const [phoneAgain, setPhoneAgain] = useState("");
   const [error, setError] = useState("");
+  const [hasPlace, setHasPlace] = useState(false);
   const [busy, setBusy] = useState(false);
   const run = async (work: () => Promise<void>) => { setBusy(true); setError(""); try { await work(); } finally { setBusy(false); } };
 
@@ -51,17 +56,19 @@ export function EmailSignupPanel({ onSignedIn }: { onSignedIn: () => void }) {
   }); };
   const create = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); const form = new FormData(event.currentTarget); return run(async () => {
     if (phone.trim() !== phoneAgain.trim()) return setError("اكتب رقم الهاتف مرتين بالشكل نفسه.");
+    if (placeSharing && !hasPlace) return setError("شارك موقعك أو اختر منطقتك لإنشاء الحساب.");
     const r = await post("/auth/register", {
       displayName: String(form.get("displayName") ?? "").trim(), accountCountry: country, phoneCountryCode: dialCode, phoneNumber: phone.trim(), phoneNumberConfirm: phoneAgain.trim(),
       password: String(form.get("password") ?? ""), confirmPassword: String(form.get("confirmPassword") ?? ""), acceptTerms: form.get("acceptTerms") === "on", emailVerificationToken: token,
     });
     if (!r.ok) return setError(problem(r, "تعذر إنشاء الحساب. راجع البيانات."));
+    await saveHeldPlace();
     onSignedIn();
   }); };
 
   return (
     <div className="grid gap-3" data-testid="email-signup-panel">
-      {error && <InlineAlert tone="danger" title="تعذر الإكمال">{error}</InlineAlert>}
+      {error && step !== "details" && <InlineAlert tone="danger" title="تعذر الإكمال">{error}</InlineAlert>}
       {step === "email" && (
         <form noValidate onSubmit={sendCode} className="grid gap-3">
           <Field label="البريد الإلكتروني" hint="نرسل إليه رمزًا من 6 أرقام لتأكيد أنه بريدك.">
@@ -91,7 +98,9 @@ export function EmailSignupPanel({ onSignedIn }: { onSignedIn: () => void }) {
           </Field>
           <Field label="كلمة المرور" hint="12 حرفًا على الأقل."><Input name="password" type="password" autoComplete="new-password" maxLength={128} /></Field>
           <Field label="تأكيد كلمة المرور"><Input name="confirmPassword" type="password" autoComplete="new-password" maxLength={128} /></Field>
+          {placeSharing && <SharePlace key={country} signup={{ country, onReady: setHasPlace }} />}
           <Checkbox name="acceptTerms"><TermsAcknowledgementText /></Checkbox>
+          {error && <InlineAlert tone="danger">{error}</InlineAlert>}
           <Button type="submit" size="lg" block loading={busy} data-testid="button-email-signup-create">إنشاء الحساب</Button>
         </form>
       )}

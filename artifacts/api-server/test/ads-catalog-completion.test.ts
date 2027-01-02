@@ -47,7 +47,7 @@ test("CAT-04: Product Boost, Store Boost and Featured Store carry the approved a
 test("CAT-05: Category Sponsorship, Seasonal and Go Sell carry the approved amounts", () => {
   assert.deepEqual(fixedFor("CATEGORY_SPONSORSHIP"), [[7, 20], [14, 35], [30, 60]]);
   assert.deepEqual(fixedFor("SEASONAL"), [[7, 50], [14, 100], [30, 180]]);
-  assert.deepEqual(fixedFor("DEMAND"), [[7, 4], [10, 5], [20, 9], [30, 13]]);
+  assert.deepEqual(fixedFor("DEMAND"), [[7, 4], [10, 5], [20, 9], [30, 12]]);
 });
 
 test("CAT-06: the two per-click cells carry their price and their starting daily budget", () => {

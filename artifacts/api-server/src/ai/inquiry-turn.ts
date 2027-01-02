@@ -46,6 +46,7 @@ import { AGREEMENT_CONFIRMATION_TEXT, agreementText, currentAgreementTerms, type
 import { sellerResponseTime } from "../lib/deal-reminders";
 import { pushEnabled } from "../lib/push";
 import { latestListingSet } from "./buyer-turn";
+import { placeLine } from "./places";
 import { searchMarketplaceListings } from "../lib/marketplace-listings";
 import { foldArabicLetters, normalizeDigits } from "./arabic-normalization";
 import { isGeneralRequest } from "./listing-draft";
@@ -1018,9 +1019,9 @@ export async function draftPublicBusinessLocation(input: Input & { actorId: stri
   if (refused) return refused;
   const relationship = await inquiryPreconditions(input.actorId, input.market, target);
   const [listing] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, relationship.listingId));
-  const place = [listing?.data.area, listing?.data.city].filter((value): value is string => typeof value === "string" && value.trim().length > 0);
-  if (!place.length)
+  const place = placeLine(listing?.data.area, listing?.data.city);
+  if (!place)
     return notice("لا يوجد موقع عام مسجل في إعلانك لأشاركه. أضف المدينة والمنطقة إلى الإعلان، أو شارك نقطة الاستلام ضمن طلب مؤكد. لم يُرسل شيء.", { failure: "NO_PUBLIC_LOCATION" });
-  const body = `موقعنا العام: ${place.join("، ")}. العنوان الدقيق يُشارك داخل جاسم ضمن طلب استلام مؤكد فقط.`;
+  const body = `موقعنا العام: ${place}. العنوان الدقيق يُشارك داخل جاسم ضمن طلب استلام مؤكد فقط.`;
   return draft(input, target, body, "DINAR_DRAFT_APPROVED", "سأرسل للعميل الموقع العام لنشاطك كما يظهر في إعلانك (المنطقة والمدينة فقط، دون عنوان دقيق):");
 }

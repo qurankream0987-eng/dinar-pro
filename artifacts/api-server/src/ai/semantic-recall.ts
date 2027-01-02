@@ -15,6 +15,7 @@ import { and, asc, eq, gt, gte } from "drizzle-orm";
 import { db, listingEmbeddings, offers } from "@workspace/db";
 import { hybridSearchEnabled, hybridTimeoutMs } from "./hybrid-search";
 import { logger } from "../lib/logger";
+const NEAR_BEST = 0.08;
 
 const PAGE = 500;
 const REFRESH_MS = 60_000;
@@ -100,7 +101,10 @@ export function createSemanticIndex(input: { model: string; max?: number; now?: 
         const score = dot / 16_129;
         if (score >= options.minScore) found.push({ listingId, score });
       }
-      return found.sort((a, b) => b.score - a.score || a.listingId.localeCompare(b.listingId)).slice(0, options.limit);
+      // «لابتوب»: beside a laptop, a chair scores above the floor too. Only what is nearly as close as the best one counts,
+      // even when the best one is then left out by a price or a place: the chair was never the answer.
+      const best = found.reduce((top, item) => Math.max(top, item.score), 0);
+      return found.filter((item) => item.score >= best - NEAR_BEST).sort((a, b) => b.score - a.score || a.listingId.localeCompare(b.listingId)).slice(0, options.limit);
     },
     size: () => entries.size,
   };

@@ -39,6 +39,20 @@ await test("contradictory duplicate URLs and overridden offer contexts do not se
   const changed = inspectWebsiteCatalog(page({ ...product, offers: { ...product.offers, "@context": "https://evil.example/context" } }), policy).items[0]!;
   assert.equal(changed.price, null); assert.equal(changed.availability, "UNKNOWN");
 });
+await test("one offer per variant: a shared price is the product's price, different prices stay unknown", () => {
+  const offer = (price: string | number, stock = "InStock") => ({ "@type": "Offer", price, priceCurrency: "USD", availability: `https://schema.org/${stock}` });
+  const read = (offers: unknown) => { const [item] = inspectWebsiteCatalog(page({ ...product, offers }), policy).items; return [item?.price?.amountMinor ?? null, item?.availability]; };
+  assert.deepEqual(read([offer("29.99", "OutOfStock"), offer("29.99")]), [2999, "AVAILABLE"]);
+  assert.deepEqual(read([offer(749.95, "OutOfStock"), offer(749.95, "OutOfStock")]), [74995, "UNAVAILABLE"]);
+  assert.deepEqual(read([offer("29.99"), offer("35.00")]), [null, "UNKNOWN"]);
+  assert.deepEqual(read([offer("29.99"), { ...offer("29.99"), priceCurrency: "EUR" }]), [null, "UNKNOWN"]);
+  assert.deepEqual(read({ "@type": "AggregateOffer", lowPrice: 12.5, highPrice: 12.5, priceCurrency: "USD", availability: "https://schema.org/InStock" }), [1250, "AVAILABLE"]);
+  // Each variant's own link carries its choice («?Size=M»); a link to another page is not this product's price.
+  const linked = (size: string, path = "/products/one") => ({ ...offer(749.95), url: `https://${host}${path}?Size=${size}&Color=Red` });
+  assert.deepEqual(read([linked("154cm"), linked("158cm")]), [74995, "AVAILABLE"]);
+  assert.deepEqual(read([linked("154cm", "/products/two"), linked("158cm", "/products/two")]), [null, "UNKNOWN"]);
+  assert.equal(read({ "@type": "AggregateOffer", lowPrice: "10", highPrice: "20", priceCurrency: "USD" })[0], null);
+});
 await test("HTML, tree and structured-document work stay bounded", () => {
   assert.throws(() => inspectWebsiteCatalog(" ".repeat(131073), policy), { code: "WEBSITE_TOO_LARGE" });
   assert.throws(() => inspectWebsiteCatalog("<div>".repeat(100) + "x" + "</div>".repeat(100), policy), { code: "WEBSITE_TOO_COMPLEX" });

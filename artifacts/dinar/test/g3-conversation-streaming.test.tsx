@@ -12,6 +12,7 @@ import {
   preserveInterruptedTurn,
   reconcileCompletedTurn,
   segmentBidiText,
+  withOfferStates,
   type StreamUxPhase,
 } from "../src/features/ai/stream-ux";
 import { StreamStatusBanner } from "../src/features/ai/StreamStatusBanner";
@@ -146,4 +147,20 @@ test("G3.6 segmentBidiText & RichText isolate mixed Latin/numeric runs while pre
   assert.ok(html.includes('<bdi dir="ltr">iPhone 16 Pro</bdi>'));
   assert.ok(html.includes('<bdi dir="ltr">349.500 KWD</bdi>'));
   assert.ok(html.includes("شلونك!"));
+});
+
+test("an earlier price offer takes its state from the server's re-read, and nothing else moves", () => {
+  const offer = (status: string): AiUiBlock[] =>
+    [{ type: "SURFACE", payload: { surface: "NEGOTIATION_REVIEW", negotiation: { view: "REVIEW", status } } }] as unknown as AiUiBlock[];
+  const local = [makeMsg({ id: "a", blocks: offer("PENDING") }), makeMsg({ id: "b", body: "نص على الشاشة" }), makeMsg({ id: "c", blocks: offer("PENDING") })];
+  const read = withOfferStates(local, [makeMsg({ id: "a", blocks: offer("CANCELLED") }), makeMsg({ id: "b", body: "نص آخر" })]);
+  assert.equal(((read[0]!.blocks[0] as any).payload.negotiation as { status: string }).status, "CANCELLED");
+  assert.equal(read[1], local[1]);
+  assert.equal(read[2], local[2]);
+  assert.equal(withOfferStates(local, [makeMsg({ id: "a", blocks: offer("PENDING") })]), local);
+  assert.equal(withOfferStates(local, undefined), local);
+  // The receipt under the card is the same step: read again with it.
+  const receipt = (lifecycle: string) => [{ action: "SEND_NEGOTIATION_OFFER", lifecycle, title: lifecycle }] as never;
+  const waiting = [makeMsg({ id: "a", receipts: receipt("REQUIRES_CONFIRMATION") })];
+  assert.equal(withOfferStates(waiting, [makeMsg({ id: "a", receipts: receipt("SUCCEEDED") })])[0]!.receipts![0]!.lifecycle, "SUCCEEDED");
 });

@@ -55,8 +55,10 @@ export function needKey(tokens: string[], categoryId?: string | null): string {
 /** Share of the need's words that a listing's own text contains (0..1). */
 export function needCoverage(tokens: string[], listingText: string): number {
   if (!tokens.length) return 0;
-  const haystack = new Set(needTokens(listingText));
+  // «الطاوله» names «طاولة خشب»: how the last letter is written never tells two items apart.
+  const fold = (token: string) => token.replace(/ة$/u, "ه");
+  const haystack = new Set(needTokens(listingText).map(fold));
   const words = tokens.filter((token) => !/^\d+$/.test(token));
   const counted = words.length ? words : tokens;
-  return counted.filter((token) => haystack.has(token)).length / counted.length;
+  return counted.filter((token) => haystack.has(fold(token))).length / counted.length;
 }

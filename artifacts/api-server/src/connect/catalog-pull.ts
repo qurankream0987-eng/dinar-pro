@@ -12,6 +12,7 @@ import {
   safeConnectSyncFailure,
 } from "./sync-observations";
 import { ConnectNetwork } from "./network";
+import { readSupplierSource, supplierSyncEnabled } from "./supplier-sync";
 import { connectError } from "./provider-registry";
 import {
   lockOwnedConnectIntegration,
@@ -154,7 +155,16 @@ export async function syncConnectCatalog(
   // path rechecks current ownership, approval, site and revision before commit.
   const started = performance.now();
   try {
+    const supplier =
+      supplierSyncEnabled() && ["FEED", "API", "OAUTH"].includes(source.kind)
+        ? await readSupplierSource(network, source.endpointUrl, source.hostname, source.authorization)
+        : undefined;
     const receipt =
+      supplier
+        ? "batch" in supplier
+          ? await importConnectOwnerCatalog(actorId, market, integrationId, supplier.batch, source)
+          : await importConnectOwnerCatalog(actorId, market, integrationId, null, { ...source, priceFile: supplier })
+        :
       source.kind === "WEBSITE"
         ? await importConnectOwnerCatalog(
             actorId,

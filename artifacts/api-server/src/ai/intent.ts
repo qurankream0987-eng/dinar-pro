@@ -1,3 +1,4 @@
+import { myPlaceEnabled } from "./my-place-instruction";
 import { normalizeDigits, normalizeMarketplaceText } from "./arabic-normalization";
 import { isBareShowNumber, priceProposal } from "./price-proposal";
 import { contextText, statusQuestion } from "./context-intent";
@@ -71,6 +72,71 @@ export function authIntentMode(message: string): "LOGIN" | "REGISTER" | undefine
   return undefined;
 }
 
+// Every word of the message has to belong to a plan request, so «أريد أشترك في نتفلكس» stays a question.
+const SUBSCRIBE_WORD = /^(?:(?:ا|ن|ت)?شترك(?:لي)?|(?:ال)?اشتراك(?:ات)?|اشتركني)$/u;
+const SUBSCRIBE_WISH = new RegExp(String.raw`^(?:${WISH}|اقدر|احب|بحب|لازم|رح|راح|حابه|يمكنني|اعرض|وريني|عندكم|عندك)$`, "u");
+const PLAN_WORD = /^(?:ب|لل|ال|ل)?(?:باقه|باقات|خطه|خطط|جو|برو|go|pro|جاسم|جاسماي|jassim|jassimai)$/u;
+const SUBSCRIBE_FILLER = /^(?:يا|ان|اني|انا|في|ب|مع|على|علي|الى|الي|من|معك|معكم|عندك|عندكم|او|ام|و|ولا|والا|احدى|احد|وحده|واحده|لو|سمحت|فضلك|الان|الحين|هلق|هلا|شهري|شهريا|الشهري|الشهريه|المدفوع|المدفوعه|مدفوعه|لي|هون|هنا|اليوم|كيف|شو|ما|هي|طيب|اوكي|ممكن)$/u;
+
+/** «بدي اشترك مع جاسم في خطة برو او جو»، «جاسم أريد أن أشترك»: asking for a JassimAI plan, in any wording. */
+/** «جاسم ادفع لي الاشتراك», «ادفع اشتراك جو»: paying a plan is asking for the plans card (each plan's button confirms its price). */
+const PAY_SUBSCRIPTION = /^(?:(?:يا\s+)?جاسم\s+)?(?:ادفع|ادفعلي|سدد|سددلي|اشتري|اشتر|اشتريلي|جدد|جددلي)\s+(?:لي\s+)?(?:ال)?اشتراك(?:ي)?(?:\s+(?:في\s+|ب)?(?:جاسم\s+)?(?:جو|برو|go|pro))?$/u;
+
+export function wantsJassimPlan(message: string): boolean {
+  if (PAY_SUBSCRIPTION.test(contextText(message).replace(/[أإآ]/gu, "ا"))) return true;
+  const words = contextText(message).replace(/[أإآ]/gu, "ا").split(" ").filter(Boolean);
+  if (words.length < 2 || words.length > 16) return false;
+  const known = words.every((word) => SUBSCRIBE_WORD.test(word) || PLAN_WORD.test(word) || SUBSCRIBE_WISH.test(word) || SUBSCRIBE_FILLER.test(word));
+  // «ما بدي اشترك»، «لا أريد»: a refusal; «ما هي الباقات» has its own route.
+  if (!known || /(?:^| )(?:ما|مش|مو|لا) (?:بدي|اريد|ابي|ابغي|ابغى|ودي)/u.test(words.join(" "))) return false;
+  // «بدي جاسم برو»: the plan's own name with a wish is the plan, not a product to look for.
+  if (words.some((word) => /^(?:ب|لل|ل)?(?:جو|برو|go|pro)$/u.test(word)) && words.some((word) => SUBSCRIBE_WISH.test(word)) && words.some((word) => /^(?:ب|ل)?(?:جاسم|jassim)$/u.test(word))) return true;
+  return words.some((word) => SUBSCRIBE_WORD.test(word)) && words.some((word) => SUBSCRIBE_WISH.test(word) || PLAN_WORD.test(word));
+}
+
+// «رصيد إعلاناتي انتهى»، «بدي دقايق زيادة»، «جدد اشتراكي»: the account's own allowances and plan. As above, every word has to belong.
+const NEED_ENDED = /^(?:خلص(?:ت|و|وا|ن)?|خالص(?:ه|ين)?|انته(?:ي|ت|و|وا)|منتهي(?:ه)?|نف[دذ](?:ت)?|استهلكت(?:ها|هم)?|استن(?:فد|فذ)(?:ت)?|استخدمت(?:ها|هم)?|صفر)$/u;
+const NEED_LEFT = /^(?:ضل|ظل|ضايل(?:ه|ي)?|بقي|بقيت|باقي(?:ه|لي)?|متبقي(?:ه)?|عاد)$/u;
+const NEED_MORE = /^(?:ازيد|زيد(?:لي)?|ازود|زود(?:لي)?|زياده|اضافي(?:ه|ات)?|اضيف|ضيف(?:لي)?|كمان|اكثر|اشتري|شراء|اشحن(?:لي)?|شحن)$/u;
+const NEED_RENEW = /^(?:جدد(?:لي)?|اجدد|تجديد|نجدد|فعل(?:لي)?|افعل|رجع(?:لي)?|ارجع)$/u;
+const NEED_LISTINGS = /^(?:ال)?(?:اعلانات(?:ي|نا)?|بيعات)$/u;
+const NEED_CARDS = /(?:^| )(?:ال)?(?:بطاقات|بطايق) (?:ال)?بيع(?: |$)|(?:^| )(?:بطاقاتي|بطايقي) (?:لل|ل|ال)?بيع(?: |$)/u;
+const NEED_VOICE = /^(?:ال)?(?:صوت(?:ي|يه)?|مكالمات(?:ي)?|دقائق(?:ي)?|دقايق(?:ي)?)$/u;
+const NEED_MESSAGES = /^(?:ال)?(?:رسائل(?:ي)?|رسايل(?:ي)?|محادثات(?:ي)?)$/u;
+const NEED_QUOTA = /^(?:ال)?(?:حصه|حصتي|حصص|رصيد|رصيدي)$/u;
+const NEED_PLAN = /^(?:(?:ال)?اشتراك(?:ي|نا)?|باقتي|خطتي)$/u;
+const NEED_FILLER = /^(?:كل|جميع|كامل|عدد|هذا|هاد|هالشهر|الشهر|شهر|لهذا|كلها|كلهم|عندي|لدي|اعمل|ماذا|ليش|لماذا|تبع(?:ي|تي|ات|ون)?|تاع(?:ي|تي)?|قد|لقد|خلاص|كم|هل|اعلان|بطاقات|بطايق|بطاقاتي|بطايقي|بطاقه|بيع|البيع|للبيع)$/u;
+
+/** «جاسم ادفع» with nothing on the screen to pay yet, and «احذف بطاقتي»: whole messages only, never part of another request. */
+export function savedCardWish(message: string): "PAY" | "FORGET" | undefined {
+  const text = contextText(message).replace(/[أإآ]/gu, "ا");
+  if (/^(?:(?:نعم|تمام|موافق|يلا)\s+)?(?:يا\s+)?جاسم\s+(?:ادفع(?:ها|لي|\s+لي|\s+عني)?|ادفع\s+(?:من\s+)?(?:بطاقتي|بالبطاقه))$|^ادفع(?:ها|لي)?\s+يا\s+جاسم$|^ادفع\s+(?:من\s+|ب)بطاقتي$/u.test(text)) return "PAY";
+  if (/^(?:(?:يا\s+)?جاسم\s+)?(?:احذف|امسح|شيل|الغ|الغي|انس)\s+بطاقتي(?:\s+(?:المحفوظه|البنكيه))*$/u.test(text)) return "FORGET";
+  return undefined;
+}
+
+export type AccountNeed = { of: "LISTINGS" | "VOICE" | "MESSAGES" | "SUBSCRIPTION"; asks: "ENDED" | "MORE" | "LEFT" };
+
+/** What the person says about their own allowance or plan, in any order of words; undefined when a word is about something else. */
+export function accountNeed(message: string): AccountNeed | undefined {
+  const words = contextText(message).replace(/[أإآ]/gu, "ا").split(" ").filter(Boolean);
+  if (words.length < 2 || words.length > 16) return undefined;
+  const classes = [NEED_ENDED, NEED_LEFT, NEED_MORE, NEED_RENEW, NEED_LISTINGS, NEED_VOICE, NEED_MESSAGES, NEED_QUOTA, NEED_PLAN, NEED_FILLER, SUBSCRIBE_WISH, SUBSCRIBE_FILLER, /^(?:جاسم|jassim)$/u];
+  if (!words.every((word) => classes.some((known) => known.test(word)))) return undefined;
+  const text = words.join(" ");
+  const has = (known: RegExp) => words.some((word) => known.test(word));
+  // «ما بدي أجدد»، «ما خلصت إعلاناتي»: a refusal or a denial.
+  if (/(?:^| )(?:ما|مش|مو|لا|لم) (?:بدي|اريد|ابي|ابغي|ودي)(?: |$)/u.test(text) || words.some((word, index) => /^(?:ما|مش|مو|لا)$/u.test(word) && NEED_ENDED.test(words[index + 1] ?? ""))) return undefined;
+  const none = /(?:^| )ما (?:ضل|ظل|بقي|باقي|عاد|عندي|لدي)(?: |$)/u.test(text);
+  const asks = has(NEED_ENDED) || none ? "ENDED" : has(NEED_MORE) ? "MORE" : has(NEED_LEFT) && has(/^كم$/u) ? "LEFT" : undefined;
+  if (has(NEED_PLAN) && !has(NEED_LISTINGS) && !has(NEED_VOICE) && !has(NEED_MESSAGES)) return has(NEED_ENDED) || has(NEED_RENEW) ? { of: "SUBSCRIPTION", asks: "ENDED" } : undefined;
+  if (!asks) return undefined;
+  if (has(NEED_VOICE)) return { of: "VOICE", asks };
+  if (has(NEED_LISTINGS) || NEED_CARDS.test(text) || (asks !== "MORE" && has(/^اعلان$/u))) return { of: "LISTINGS", asks };
+  if (has(NEED_MESSAGES) || (asks === "ENDED" && has(NEED_QUOTA))) return { of: "MESSAGES", asks };
+  return undefined;
+}
+
 export function surfaceIntent(message: string): string | undefined {
   const text = message.replace(/[أإآ]/g, "ا");
   const folded = contextText(message);
@@ -111,7 +177,8 @@ export function surfaceIntent(message: string): string | undefined {
     )
   )
     return "POLICIES";
-  if (/اعدادات|الوضع.*داكن|موقعي/.test(text)) return "SETTINGS";
+  // With a saved place, «أقرب صيدلية من موقعي» is a question, not the settings.
+  if (/اعدادات|الوضع.*داكن/.test(text) || (/موقعي/.test(text) && !myPlaceEnabled())) return "SETTINGS";
   const cartText = text
     .replace(/ى/g, "ي")
     .replace(/ة/g, "ه")
@@ -148,8 +215,13 @@ export function surfaceIntent(message: string): string | undefined {
   // what others sell; «للبيع» there describes the listings, never the user's own item.
   const leadingDiscoveryVerb =
     /^(?:(?:يا\s+)?(?:جاسم|دينار)\s+)?(?:راويني|وريني|ورني|ورجيني|فرجيني|شوفلي|شوف\s+لي|ابحث(?:\s+لي)?|دور(?:\s+لي)?|دورلي|هاتلي|جيبلي)\s+/u.test(folded);
+  // «اعرض السماعات», «اعرض الجوالات المتوفرة»: the things by name, no price and no «للبيع», asks to see them.
+  const showsKind =
+    /^(?:(?:يا\s+)?(?:جاسم|دينار)\s+)?اعرض\s+ال\S{3,}/u.test(folded) &&
+    !/[0-9٠-٩]|للبيع|للايجار|للاجار|(?:^|\s)(?:بسعر|سعره|سعرها|سعرهم|عندي|تبعي|تبعتي|خاصتي)(?:\s|$)/u.test(folded);
   if (
     !showsWhatIsOnScreen &&
+    !showsKind &&
     !leadingDiscoveryVerb &&
     // «اعرض المستعمل فقط», «اعرض الأرخص»: showing the current results, not offering something.
     /ابيع|للبيع|انشر.*عرض|اعرض(?!\s+(?:لي\s+)?(?:ال)?(?:مستعمل[ةه]?|مستخدم[ةه]?|جديد[ةه]?|ارخص|أرخص|اغلى|اغلي|أغلى|نتائج|الكل|كل\s+النتائج|موقع|طلب|طلبي|طلباتي|حال[ةه]|سل[ةه]|سلتي|تفاصيل|معلومات|فاتور[ةه]|مسار|تتبع|متابع[ةه])(?:\s|$))|(?:عندي|لدي|املك).*(?:للايجار|للاجار)|(?:^|\s)(?:اريد\s+)?(?:اقدم|اوفر)\s+(?:خدمة|خدمتي)(?=\s|$)/.test(

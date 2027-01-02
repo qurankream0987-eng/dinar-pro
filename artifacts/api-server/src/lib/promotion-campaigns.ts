@@ -19,7 +19,7 @@
  * each checked again at that moment. A placement that can no longer run is recorded as paid and
  * flagged for refund review; the others run. Nothing is marked refunded without a signed refund.
  */
-import { assertPremiumAdProductAllowed, discountedMinor, subscriberDiscountBps } from "./premium-ads-gate";
+import { alreadySubscriberPrice, assertPremiumAdProductAllowed, discountedMinor, subscriberDiscountBps } from "./premium-ads-gate";
 import { createHash, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gt, inArray, lte, ne, sql } from "drizzle-orm";
 import {
@@ -42,10 +42,11 @@ import {
 } from "@workspace/db";
 import { actorKey, getCommercialPolicy, trafficClass } from "./commercial-policy";
 import { frequencyCapFromEnv } from "./ads/ad-audience";
-import { recordAdClick } from "./ads/ad-click-store";
+import { recordAdClick, visitorClicked } from "./ads/ad-click-store";
 import { aggregateCampaignReport, type AdDayRow } from "./ads/reporting";
 import { logger } from "./logger";
-import { promotionBillingProvider, providerMoneyToMinor, type PromotionProviderEvent } from "./promotion-billing";
+import { TEST_AD_NOTE, TEST_PROVIDER_KEY } from "./test-payments";
+import { chargeNote, paysPrice, promotionBillingProvider, providerMoneyToMinor, type PromotionProviderEvent } from "./promotion-billing";
 import { PROMOTION_PENDING_MINUTES, promotionPaymentAvailability, type PromotionWebhookResult } from "./promotion-payments";
 import {
   CAMPAIGN_ONLY_TYPES,
@@ -55,6 +56,7 @@ import {
   effectiveProduct,
   formatMinor,
   listingPromotionEligibility,
+  rotationTurn,
 } from "./promotions";
 import { storePlacementMayServe, subjectMayUsePlacement } from "./ads/placement-policy";
 import { placementIsServed } from "./ads/catalog-cells";
@@ -83,20 +85,24 @@ export type CampaignItemRequest = { productId: string; days?: number };
 /** Where each placement appears, in the seller's words (shown in the card). */
 export const PLACEMENT_WHERE: Record<string, string> = {
   HERO: "الشريط الإعلاني الرئيسي أعلى الصفحة",
-  SIDEBAR: "المساحة الإعلانية في الشريط الجانبي",
+  SIDEBAR: "المساحة الإعلانية في الشريط الجانبي (على الكمبيوتر، وعلى الهاتف عند فتح القائمة)",
   TOP_BAR: "الشريط الإعلاني فوق المحادثة",
   FEATURED: "بطاقات المنتجات المميزة في قسم الإعلانات",
   VIP: "أولوية في الخانات الممولة (الرئيسي والجانبي والبحث)",
   SPONSORED_SEARCH: "إبراز ضمن نتائج البحث عندما يطابق بحث المشتري",
   PRODUCT_BOOST: "إبراز المنتج في الخانات الممولة للبحث والاقتراحات، مع شارة «ممول» (لا يغيّر النتائج العادية)",
   SPONSORED_RECOMMENDATION: "اقتراح ممول داخل المحادثة عندما يطابق طلب المشتري",
+  STORE_BOOST: "تعزيز ظهور المتجر في رف المتاجر الممولة",
+  FEATURED_STORE: "متجر مميز في الواجهة الرئيسية للمتاجر الممولة",
+  CATEGORY_SPONSORSHIP: "رعاية حصرية للفئة المختارة في الرف الممول",
+  SEASONAL: "حملة موسمية في رف المواسم الممول",
   DEMAND: "«جاسم روح بيع لي»: تنبيه المشترين الذين طلبوا منتجًا مثله",
   REFRESH: "ظهور ممول مؤقت بعد تجديد الإعلان",
   SEARCH_AND_CHAT: "نتائج البحث والمحادثة",
 };
 
 const money = (minor: number, market: Market, currency = market.currencyCode) => `${formatMinor(minor, market.minorUnitScale)} ${currency}`;
-const daysLabel = (days: number) => (days === 1 ? "يوم واحد" : days === 2 ? "يومان" : days <= 10 ? `${days} أيام` : `${days} يومًا`);
+export const daysLabel = (days: number) => (days === 1 ? "يوم واحد" : days === 2 ? "يومان" : days <= 10 ? `${days} أيام` : `${days} يومًا`);
 
 // ─── Subject (the listing or the store being promoted; owner-checked, 404 for strangers) ─────────
 
@@ -271,7 +277,8 @@ const slotKind = (kind: CampaignSubjectKind): "LISTING" | "STORE" => (kind === "
 
 async function placementAvailability(product: ProductRow, subject: ResolvedSubject, tx: any): Promise<string | undefined> {
   // A priced placement with no serving surface is not on sale: the seller reads the reason.
-  if (!placementIsServed(product.placement)) return "هذا الموضع مسجّل بسعر معتمد، لكنه غير مهيأ للعرض بعد.";
+  // VIP is an older placement outside the campaign catalog; it is shown in HERO, the sidebar and search.
+  if (product.placement !== "VIP" && !placementIsServed(product.placement)) return "هذا الموضع مسجّل بسعر معتمد، لكنه غير مهيأ للعرض بعد.";
   if (!subject.available) return subject.reason ?? "غير متاح للترويج";
   // D2: the owner rule wins over a catalog row that claims more (for example a STORE on TOP_BAR).
   if (!subjectMayUsePlacement(product.placement, slotKind(subject.kind), product.subjectKinds ?? ["LISTING"]))
@@ -280,7 +287,7 @@ async function placementAvailability(product: ProductRow, subject: ResolvedSubje
   if (subject.kind === "LISTING" && product.categoryId && product.categoryId !== subject.categoryId) return "هذا الموضع لا يخص فئة إعلانك";
   if ((product.placement === "HERO" || product.placement === "SIDEBAR" || product.placement === "TOP_BAR") && !subject.imagePath)
     return subject.kind === "STORE" ? "أضف صورة لمنتج واحد على الأقل في متجرك؛ هذا الموضع يعرض صورة" : "أضف صورة للمنتج أولًا؛ هذا الموضع يعرض صورة المنتج";
-  if (await subjectHolds(subject, product.placement, tx)) return "لديك حملة قائمة أو دفع قيد الإتمام على هذا الموضع";
+  if (await subjectHolds(subject, product.placement, tx)) return "لديك حملة قائمة أو دفع قيد الإتمام على هذا الموضع؛ قل «حملاتي» لتراها";
   if (product.capacity != null && (await usedCapacity(product.id, tx)) >= product.capacity) return "هذا الموضع ممتلئ حاليًا في سوقك";
   return undefined;
 }
@@ -378,7 +385,7 @@ export async function quoteCampaign(input: { actorId: string; market: Market; su
     if (!day && days !== product.durationDays) throw fail(400, `مدة «${product.name}» ثابتة: ${daysLabel(product.durationDays)}`, "DAYS_FIXED");
     if (day && (days < product.minDays! || days > product.maxDays!)) throw fail(400, `مدة «${product.name}» بين ${product.minDays} و${product.maxDays} يومًا`, "DAYS_OUT_OF_RANGE");
     const reason = await placementAvailability(product, subject, tx);
-    const priceMinor = discountedMinor(priceFor(product, days), discountBps);
+    const priceMinor = discountedMinor(priceFor(product, days), alreadySubscriberPrice(product.productType) ? 0 : discountBps);
     lines.push({
       productId: product.id,
       placement: product.placement,
@@ -425,6 +432,7 @@ async function releaseAbandoned(actorId: string, tx: any) {
   const now = new Date();
   await tx.update(listingPromotions).set({ status: "CANCELLED", endedAt: now, updatedAt: now }).where(and(inArray(listingPromotions.campaignId, ids), eq(listingPromotions.status, "PENDING_PAYMENT")));
   await tx.update(storePromotions).set({ status: "CANCELLED", endedAt: now, updatedAt: now }).where(and(inArray(storePromotions.campaignId, ids), eq(storePromotions.status, "PENDING_PAYMENT")));
+  await tx.update(birdCampaigns).set({ campaignId: null, updatedAt: now }).where(and(inArray(birdCampaigns.campaignId, ids), eq(birdCampaigns.status, "DRAFT")));
   await tx.update(promotionCampaigns).set({ status: "CANCELLED", failureCode: "ABANDONED_CHECKOUT", updatedAt: now }).where(inArray(promotionCampaigns.id, ids));
 }
 
@@ -563,9 +571,9 @@ export async function startCampaignCheckout(input: {
     created: reserved.created,
     campaignId: campaign.id,
     checkoutUrl,
-    amountLabel: money(campaign.totalMinor, input.market),
+    amountLabel: money(campaign.totalMinor, input.market) + chargeNote(provider.key, { minor: campaign.totalMinor, currencyCode: campaign.currencyCode, scale: input.market.minorUnitScale }),
     providerName: provider.displayName,
-    note: `الدفع مرة واحدة لكل المواضع في صفحة ${provider.displayName} الآمنة. لم يُخصم شيء بعد. يبدأ كل موضع فقط بعد التأكيد الموقّع للدفع، وينتهي تلقائيًا بعد مدته، دون تجديد تلقائي.`,
+    note: `الدفع مرة واحدة لكل المواضع في صفحة ${provider.displayName} الآمنة. لم يُخصم شيء بعد. يبدأ كل موضع فقط بعد وصول تأكيد الدفع، وينتهي تلقائيًا بعد مدته، دون تجديد تلقائي.`,
     quote,
   };
 }
@@ -577,6 +585,26 @@ async function cancelPending(campaignId: string, code: string) {
     await tx.update(storePromotions).set({ status: "CANCELLED", endedAt: now, updatedAt: now }).where(and(eq(storePromotions.campaignId, campaignId), eq(storePromotions.status, "PENDING_PAYMENT")));
     await tx.update(promotionCampaigns).set({ status: "CANCELLED", failureCode: code, updatedAt: now }).where(and(eq(promotionCampaigns.id, campaignId), eq(promotionCampaigns.status, "PENDING_PAYMENT")));
   });
+}
+
+/** The page of a campaign this seller reviewed and has not paid. */
+export async function unpaidCampaignCheckout(actorId: string, market: Market, campaignId: string) {
+  const [campaign] = await db.select().from(promotionCampaigns).where(and(eq(promotionCampaigns.id, campaignId), eq(promotionCampaigns.sellerId, actorId)));
+  if (!campaign || campaign.status !== "PENDING_PAYMENT") throw fail(409, "هذه الحملة لم تعد بانتظار الدفع", "CAMPAIGN_NOT_PENDING");
+  const provider = campaign.paymentProviderKey ? promotionBillingProvider(campaign.paymentProviderKey) : undefined;
+  if (!provider || !campaign.paymentReference) throw fail(409, "لا توجد صفحة دفع صالحة لهذه الحملة؛ ألغها واطلبها من جديد", "CAMPAIGN_CHECKOUT_MISSING");
+  return {
+    url: await provider.checkoutUrl(campaign.paymentReference),
+    amountLabel: money(campaign.totalMinor, market) + chargeNote(provider.key, { minor: campaign.totalMinor, currencyCode: campaign.currencyCode, scale: market.minorUnitScale }),
+    note: "الدفع مرة واحدة لكل المواضع. يبدأ كل موضع فقط بعد وصول تأكيد الدفع، وينتهي بعد مدته دون تجديد تلقائي.",
+    providerName: provider.displayName,
+  };
+}
+
+export async function cancelUnpaidCampaign(actorId: string, campaignId: string): Promise<void> {
+  const [campaign] = await db.select({ status: promotionCampaigns.status }).from(promotionCampaigns).where(and(eq(promotionCampaigns.id, campaignId), eq(promotionCampaigns.sellerId, actorId)));
+  if (campaign?.status !== "PENDING_PAYMENT") throw fail(409, "هذه الحملة لم تعد بانتظار الدفع", "CAMPAIGN_NOT_PENDING");
+  await cancelPending(campaignId, "CANCELLED_BY_SELLER");
 }
 
 async function campaignItems(campaignId: string, tx: any = db): Promise<{ listing: ListingItem[]; store: StoreItem[] }> {
@@ -671,11 +699,18 @@ export async function applyCampaignProviderEvent(event: PromotionProviderEvent):
 
     if (event.type === "PAID") {
       if (payment.status !== "paid") return done("IGNORED", "PROVIDER_STATE_NOT_PAID");
-      const amount = payment.subtotal && scale !== undefined ? providerMoneyToMinor(payment.subtotal, scale) : undefined;
-      if (!payment.subtotal || payment.subtotal.currency.toUpperCase() !== campaign.currencyCode || amount !== campaign.totalMinor) return done("REJECTED", "AMOUNT_MISMATCH_REVIEW");
+      if (scale === undefined || !paysPrice(event.providerKey, payment.subtotal, { minor: campaign.totalMinor, currencyCode: campaign.currencyCode, scale })) return done("REJECTED", "AMOUNT_MISMATCH_REVIEW");
       if (campaign.paymentStatus === "PROVIDER_PAID") return done("IGNORED", "ALREADY_PAID_SECOND_PAYMENT_REVIEW");
       if (campaign.paymentStatus === "PROVIDER_DISPUTED" || campaign.paymentStatus === "PROVIDER_REFUNDED") return done("IGNORED", "ALREADY_SETTLED_PAYMENT_REVIEW");
       if (campaign.status !== "PENDING_PAYMENT") return done("REJECTED", "PAID_AFTER_CANCEL_REFUND_REVIEW");
+      // A test payment is recorded and nothing is shown to anybody: no placement and no Bird starts.
+      if (event.providerKey === TEST_PROVIDER_KEY)
+        return done("APPLIED", "TEST_PAYMENT_NOT_SERVED", async () => {
+          for (const [table, rows] of [[listingPromotions, listing], [storePromotions, store]] as const)
+            for (const row of rows as (ListingItem | StoreItem)[])
+              await tx.update(table).set({ status: "CANCELLED", paymentStatus: "PROVIDER_PAID", endedAt: now, updatedAt: now } as any).where(eq(table.id, row.id));
+          await tx.update(promotionCampaigns).set({ paymentStatus: "PROVIDER_PAID", status: "CANCELLED", failureCode: "TEST_PAYMENT_NOT_SERVED", updatedAt: now }).where(eq(promotionCampaigns.id, campaign.id));
+        });
       // PR-A4: a Jassim Bird campaign has no placement rows; the Bird itself starts (or, if it can no
       // longer run, the payment becomes a refund review and the Bird never starts).
       const bird = await import("./ads/jassim-bird");
@@ -845,14 +880,16 @@ export async function servingStoreItems(marketId: string, placement: string, now
   const rows: StoreItem[] = await db
     .select()
     .from(storePromotions)
-    .where(and(eq(storePromotions.marketId, marketId), eq(storePromotions.placementSnapshot, placement), eq(storePromotions.status, "ACTIVE"), eq(storePromotions.paymentStatus, "PROVIDER_PAID")))
-    .limit(50);
+    .where(and(eq(storePromotions.marketId, marketId), eq(storePromotions.placementSnapshot, placement), eq(storePromotions.status, "ACTIVE"), eq(storePromotions.paymentStatus, "PROVIDER_PAID"), lte(storePromotions.startsAt, now), gt(storePromotions.expiresAt, now), viewerId ? ne(storePromotions.sellerId, viewerId) : undefined))
+    // Bounded work: the strongest sold first and equals in turn, so no store is always left out.
+    .orderBy(desc(storePromotions.priorityWeightSnapshot), sql`md5(${`${rotationTurn(now)}:`}::text || ${storePromotions.id})`)
+    .limit(500);
   // The same daily frequency cap as listing ads (2026-12-18): a store card this viewer has already
   // seen the capped number of times in the last day is not shown to them again.
   const capped = await frequencyCappedStores(viewerId, rows.map((row) => row.id), now);
   const live = rows.filter(
     (row) => storePlacementMayServe(row.placementSnapshot) && storeItemServes(row, now) && row.sellerId !== viewerId && !capped.has(row.id),
-  );
+  ).slice(0, 50);
   if (!live.length) return [];
   const stores = await db
     .select({ profile: businessProfiles, ownerStatus: users.status })
@@ -904,7 +941,7 @@ async function frequencyCappedStores(viewerId: string | undefined, storePromotio
  * counted once per impression window of the market's policy, as a listing impression is (2026-12-18;
  * it was once a day, which left nothing for a frequency cap to count); an engagement once a day.
  */
-export async function recordStoreEvent(storePromotionId: string, placement: string, viewerId: string | undefined, eventType: "IMPRESSION" | "ENGAGEMENT", now = new Date(), marketId?: string) {
+export async function recordStoreEvent(storePromotionId: string, placement: string, viewerId: string | undefined, eventType: "IMPRESSION" | "ENGAGEMENT" | "IDENTIFIED", now = new Date(), marketId?: string) {
   const viewerKey = viewerId ? actorKey(viewerId) : "anonymous";
   let window = now.toISOString().slice(0, 10);
   if (viewerId && eventType === "IMPRESSION" && marketId) {
@@ -915,12 +952,8 @@ export async function recordStoreEvent(storePromotionId: string, placement: stri
   await db.insert(storePromotionEvents).values({ id: randomUUID(), storePromotionId, placement, viewerKey, eventType, dedupKey, trafficClass: trafficClass(), createdAt: now }).onConflictDoNothing();
 }
 
-export async function storeEngagement(
-  storePromotionId: string,
-  viewerId: string | undefined,
-  scope?: { marketId: string; placement: string },
-  click?: { ip?: string | null; userAgent?: string | null },
-) {
+/** The live store card an event names, in the market and on the space it was served on; otherwise 404. */
+async function shownStoreItem(storePromotionId: string, scope?: { marketId: string; placement: string }) {
   const [row] = await db.select().from(storePromotions).where(eq(storePromotions.id, storePromotionId));
   // D2: a legacy store row on TOP_BAR is refused here too; a click cannot make it live.
   if (!row || !storeItemServes(row, new Date()) || !storePlacementMayServe(row.placementSnapshot))
@@ -929,7 +962,28 @@ export async function storeEngagement(
   // the store card was served on (servingStoreItems), never a campaign of another market or slot.
   if (scope && (row.marketId !== scope.marketId || row.placementSnapshot !== scope.placement))
     throw fail(404, "الإعلان غير موجود", "NOT_FOUND");
-  if (row.sellerId !== viewerId) {
+  return row;
+}
+
+/** A store card was really seen: reported by the page once it is on the screen, never when it is served. */
+export async function storeImpression(storePromotionId: string, viewerId: string | undefined, scope: { marketId: string; placement: string }) {
+  const row = await shownStoreItem(storePromotionId, scope);
+  if (row.sellerId !== viewerId) await recordStoreEvent(row.id, row.placementSnapshot, viewerId, "IMPRESSION", new Date(), row.marketId);
+}
+
+export async function storeEngagement(
+  storePromotionId: string,
+  viewerId: string | undefined,
+  scope?: { marketId: string; placement: string },
+  click?: { ip?: string | null; userAgent?: string | null },
+  /** Not a new click: the visitor who clicked this card has now signed in. */
+  resumed?: boolean,
+) {
+  const row = await shownStoreItem(storePromotionId, scope);
+  if (resumed) {
+    // The visitor's click is already counted; this only lets an order be traced to it.
+    if (viewerId && row.sellerId !== viewerId && (await visitorClicked(row.id, click))) await recordStoreEvent(row.id, row.placementSnapshot, viewerId, "IDENTIFIED");
+  } else if (row.sellerId !== viewerId) {
     // Every click on a store card is recorded with its facts and checked for invalid traffic first
     // (2026-12-18), as a click on a listing ad is. A rejected click is stored and never counted.
     const verdict = await recordAdClick({
@@ -974,7 +1028,7 @@ export type CampaignPlacementResult = {
   impressions: number;
   clicks: number;
   engagements: number;
-  /** null: no reliable attribution exists for this placement (store cards); never shown as 0. */
+  /** null: the purchase happens outside Jassim (a Connect product); never shown as 0. */
   orders: number | null;
   ordersNote?: string;
 };
@@ -1123,7 +1177,7 @@ async function countsFor(listingIds: string[], storeIds: string[]) {
       clicks: sum(l.filter((row) => row.eventType === "ENGAGEMENT" && row.kind === "DETAIL_OPENED")) + sum(s.filter((row) => row.eventType === "ENGAGEMENT")),
       engagements: sum(l.filter((row) => row.eventType === "ENGAGEMENT")) + sum(s.filter((row) => row.eventType === "ENGAGEMENT")),
       // Orders only where the attribution recorded a conversion for this exact placement.
-      orders: sum(l.filter((row) => row.eventType === "CONVERSION")),
+      orders: sum(l.filter((row) => row.eventType === "CONVERSION")) + sum(s.filter((row) => row.eventType === "CONVERSION")),
     };
   };
 }
@@ -1161,7 +1215,9 @@ export async function campaignResults(actorId: string, market: Market, campaignI
       const started = row.paymentStatus === "PROVIDER_PAID" || row.paymentStatus === "PROVIDER_DISPUTED" || row.paymentStatus === "PROVIDER_REFUNDED";
       const running = status === "ACTIVE" || status === "PAUSED";
       const note =
-        status === "CANCELLED" && row.paymentStatus === "PROVIDER_PAID"
+        status === "CANCELLED" && campaign.paymentProviderKey === TEST_PROVIDER_KEY && row.paymentStatus === "PROVIDER_PAID"
+          ? TEST_AD_NOTE
+          : status === "CANCELLED" && row.paymentStatus === "PROVIDER_PAID"
           ? "دُفع ثمن هذا الموضع لكنه لم يبدأ لأنه لم يعد متاحًا؛ سُجّل لمراجعة الاسترداد."
           : status === "CANCELLED" && row.paymentStatus === "PROVIDER_REFUNDED"
             ? "ملغى — أكّد مزود الدفع استرداد المبلغ."
@@ -1187,7 +1243,8 @@ export async function campaignResults(actorId: string, market: Market, campaignI
         expiresAt: started && status !== "CANCELLED" ? row.expiresAt.toISOString() : null,
         remainingDays: running ? Math.max(0, Math.ceil((row.expiresAt.getTime() - now.getTime()) / DAY_MS)) : null,
         ...c,
-        ...("businessId" in row ? { orders: null, ordersNote: "غير متاح: لا توجد بعد آلية موثوقة تربط طلبًا بإعلان المتجر" } : {}),
+        // A Connect product is bought in the store's own system, which Jassim does not see.
+        ...("connectOfferId" in row && row.connectOfferId ? { orders: null, ordersNote: "غير متاح: الشراء يتم في نظام متجرك، فلا يرى جاسم الطلب" } : {}),
       };
     });
     const totals = placements.reduce((t, p) => ({ impressions: t.impressions + p.impressions, clicks: t.clicks + p.clicks, engagements: t.engagements + p.engagements, orders: t.orders + (p.orders ?? 0), ordersPartial: t.ordersPartial || p.orders === null }), { impressions: 0, clicks: 0, engagements: 0, orders: 0, ordersPartial: false });
@@ -1281,6 +1338,7 @@ export function suggestPlacementSets(options: PlacementOption[], goal: "SELL_STO
   };
   if (goal === "STORE") {
     add(pick(["SIDEBAR"]), "الأقل كلفة لظهور متجرك بشكل دائم في الشريط الجانبي.");
+    add(pick(["STORE_BOOST"]), "يظهر متجرك في رف المتاجر الممولة داخل المحادثة.");
     add(pick(["HERO", "SIDEBAR"]), "أوسع ظهور لمتجرك: أعلى الصفحة والشريط الجانبي معًا.");
   } else if (goal === "SELL_STOCK") {
     add(pick(["SPONSORED_SEARCH", "DEMAND"]), "يصل إلى من يبحث فعلًا عن منتج مثله، وإلى من طلب تنبيهه عنه.");

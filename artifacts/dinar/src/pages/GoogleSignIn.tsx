@@ -15,6 +15,9 @@ import {
   useSignInWithGoogle,
   useVerifyPhoneVerificationChallenge,
 } from "@workspace/api-client-react";
+import { useAccount } from "@/account/Account";
+import { saveHeldPlace } from "@/features/place/place";
+import { SharePlace } from "@/features/place/SharePlace";
 import { friendlyError } from "@/lib/errors";
 import { Button } from "@/ui/Button";
 import { Checkbox, Field, Input } from "@/ui/Field";
@@ -39,7 +42,8 @@ function loadGoogleIdentity(): Promise<GoogleAccounts> {
   if (existing) return Promise.resolve(existing);
   scriptPromise ??= new Promise((resolve, reject) => {
     const script = document.createElement("script");
-    script.src = "https://accounts.google.com/gsi/client";
+    // hl=ar: Google's own first paint of the button is Arabic too, not English before its frame loads.
+    script.src = "https://accounts.google.com/gsi/client?hl=ar";
     script.async = true;
     script.onload = () => {
       const accounts = (window as unknown as { google?: { accounts?: GoogleAccounts } }).google?.accounts;
@@ -66,6 +70,8 @@ export function GoogleSignIn({ onSignedIn }: { onSignedIn: () => Promise<void> |
   const [unavailable, setUnavailable] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const { placeSharing } = useAccount();
+  const [hasPlace, setHasPlace] = useState(false);
   // Pre-selected from the device's time zone / language (Jordan if unknown); always editable.
   const [detected] = useState(() => detectCountry());
   const [country, setCountry] = useState(detected.countryCode);
@@ -124,7 +130,7 @@ export function GoogleSignIn({ onSignedIn }: { onSignedIn: () => Promise<void> |
   if (!pending)
     return (
       <div className="google-sign-in grid w-full justify-items-center gap-2" data-testid="google-sign-in">
-        <div ref={button} className="google-sign-in-button" aria-label="المتابعة بحساب Google" />
+        <div ref={button} className="google-sign-in-button min-h-[44px]" aria-label="المتابعة بحساب Google" />
         {unavailable && <p className="text-xs text-muted-foreground">تعذر تحميل زر Google الآن. يمكنك المتابعة برقم الهاتف.</p>}
         {error && <InlineAlert tone="danger">{error}</InlineAlert>}
       </div>
@@ -149,6 +155,7 @@ export function GoogleSignIn({ onSignedIn }: { onSignedIn: () => Promise<void> |
   // Deferred mode (no SMS): the phone is typed twice and kept as an unverified contact number.
   const finishWithoutSms = async () => {
     if (!accepted) return setError("يلزم الموافقة على الشروط");
+    if (placeSharing && !hasPlace) return setError("شارك موقعك أو اختر منطقتك لإنشاء الحساب.");
     if (!/^[+\d\s٠-٩۰-۹()-]{6,40}$/.test(phoneNumber.trim())) return setError("أدخل رقم هاتف صحيحًا");
     if (phoneNumber.replace(/\D/g, "") !== phoneConfirm.replace(/\D/g, "")) return setError("رقما الهاتف غير متطابقين. اكتب رقمك مرتين بنفس الطريقة.");
     setError("");
@@ -164,6 +171,7 @@ export function GoogleSignIn({ onSignedIn }: { onSignedIn: () => Promise<void> |
           ...(displayName.trim().length >= 2 ? { displayName: displayName.trim() } : {}),
         },
       });
+      await saveHeldPlace();
       await onSignedIn();
     } catch (err) {
       setError(friendlyError(err));
@@ -174,6 +182,7 @@ export function GoogleSignIn({ onSignedIn }: { onSignedIn: () => Promise<void> |
 
   const finish = async () => {
     if (!accepted) return setError("يلزم الموافقة على الشروط");
+    if (placeSharing && !hasPlace) return setError("شارك موقعك أو اختر منطقتك لإنشاء الحساب.");
     if (!/^\d{6}$/.test(code)) return setError("أدخل رمز التحقق المكوّن من 6 أرقام");
     setError("");
     setBusy(true);
@@ -189,6 +198,7 @@ export function GoogleSignIn({ onSignedIn }: { onSignedIn: () => Promise<void> |
           ...(displayName.trim().length >= 2 ? { displayName: displayName.trim() } : {}),
         },
       });
+      await saveHeldPlace();
       await onSignedIn();
     } catch (err) {
       setError(friendlyError(err));
@@ -228,6 +238,7 @@ export function GoogleSignIn({ onSignedIn }: { onSignedIn: () => Promise<void> |
           <Field label="أعد كتابة رقم الهاتف">
             <PhoneInput name="googlePhoneNumberConfirm" dialCode={dialCode} onDialCodeChange={setDialCode} countryCode={phoneCountry} onCountryChange={setPhoneCountry} value={phoneConfirm} onChange={(event) => setPhoneConfirm(event.target.value)} />
           </Field>
+          {placeSharing && <SharePlace key={country} signup={{ country, onReady: setHasPlace }} />}
           <Checkbox checked={accepted} onChange={(value: boolean) => setAccepted(value)}>
             <TermsAcknowledgementText />
           </Checkbox>
@@ -244,6 +255,7 @@ export function GoogleSignIn({ onSignedIn }: { onSignedIn: () => Promise<void> |
           <Field label="رمز التحقق" hint={developmentCode ? `رمز التطوير: ${developmentCode}` : undefined}>
             <Input value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" dir="ltr" />
           </Field>
+          {placeSharing && <SharePlace key={country} signup={{ country, onReady: setHasPlace }} />}
           <Checkbox checked={accepted} onChange={(value: boolean) => setAccepted(value)}>
             <TermsAcknowledgementText />
           </Checkbox>

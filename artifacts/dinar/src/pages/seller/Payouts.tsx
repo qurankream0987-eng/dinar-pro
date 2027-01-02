@@ -33,7 +33,7 @@ const STATUS: Record<SellerStatus, { label: string; tone: Tone }> = {
   PENDING: { label: "لم يبدأ التحقق", tone: "neutral" },
   ONBOARDING: { label: "التحقق جارٍ", tone: "warning" },
   VERIFIED: { label: "موثّق وجاهز للتحصيل", tone: "success" },
-  RESTRICTED: { label: "مقيّد — راجع Whop", tone: "danger" },
+  RESTRICTED: { label: "مقيّد — راجع حساب التحصيل", tone: "danger" },
 };
 
 const accountQueryKey = ["whop-seller-account"] as const;
@@ -54,7 +54,7 @@ export function WhopPayoutsCard() {
   const status = state ? STATUS[state.status] ?? STATUS.PENDING : null;
   return (
     <Card testId="card-whop-payouts">
-      <CardTitle icon={<Banknote size={18} aria-hidden />}>التحصيل عبر Whop</CardTitle>
+      <CardTitle icon={<Banknote size={18} aria-hidden />}>تحصيل مبيعات البطاقة</CardTitle>
       {state ? (
         <>
           <p className="mt-1 text-sm leading-6 text-muted-foreground">
@@ -135,7 +135,7 @@ export default function PayoutsPage() {
       <PageHeader
         back="/seller"
         title="التحصيل والسحب"
-        subtitle="حساب Whop المرتبط لاستلام مبيعات البطاقة وسحبها"
+        subtitle="حساب التحصيل المرتبط لاستلام مبيعات البطاقة وسحبها"
       />
       {account.isLoading ? (
         <div className="space-y-3">
@@ -148,7 +148,7 @@ export default function PayoutsPage() {
         <EmptyState
           icon={Banknote}
           title="الدفع بالبطاقة غير مهيأ"
-          body="لم تُفعّل بوابة Whop على هذا الخادم بعد. ستظهر هذه الصفحة عند تهيئة بيئة Whop."
+          body="لم تُفعّل بوابة التحصيل على هذا الخادم بعد. ستظهر هذه الصفحة عند تهيئتها."
           action={<ButtonLink href="/seller/dues" variant="secondary">المستحقات</ButtonLink>}
           testId="state-whop-disabled"
         />
@@ -156,7 +156,7 @@ export default function PayoutsPage() {
         <div className="space-y-4">
           {account.data.environment === "sandbox" && (
             <InlineAlert tone="info" title="بيئة اختبار">
-              هذه بيئة Whop الاختبارية. التحقق والسحب تجريبيان ولا تُحرَّك أموال حقيقية.
+              هذه بيئة اختبار. التحقق والسحب تجريبيان ولا تُحرَّك أموال حقيقية.
             </InlineAlert>
           )}
           {actionError && <InlineAlert tone="danger">{actionError}</InlineAlert>}
@@ -196,7 +196,7 @@ export default function PayoutsPage() {
                     onClick={() => onboarding.mutate()}
                     loading={onboarding.isPending}
                   >
-                    {state.verified ? "تحديث التحقق في Whop" : "متابعة التحقق في Whop"}
+                    {state.verified ? "تحديث التحقق" : "متابعة التحقق"}
                   </Button>
                   <Button
                     variant="secondary"
@@ -220,7 +220,7 @@ export default function PayoutsPage() {
                 </div>
                 {!state.verified && (
                   <p className="mt-2 text-2xs text-muted-foreground">
-                    يُفتح السحب بعد اعتماد Whop لهوية الحساب. حتى ذلك الحين يُحجب الدفع
+                    يُفتح السحب بعد اعتماد هوية الحساب. حتى ذلك الحين يُحجب الدفع
                     بالبطاقة على عروضك.
                   </p>
                 )}
@@ -234,7 +234,7 @@ export default function PayoutsPage() {
                 }}
               >
                 <p className="text-sm leading-6 text-muted-foreground">
-                  يُنشأ حساب تحصيل واحد لكل بائع ويُربط بهويتك في Whop. البريد والاسم
+                  يُنشأ حساب تحصيل واحد لكل بائع ويُربط بهويتك. البريد والاسم
                   التجاري يُستخدمان في التحقق فقط.
                 </p>
                 <Field label="بريد التحقق">

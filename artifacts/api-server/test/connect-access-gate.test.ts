@@ -13,7 +13,7 @@ import { businessSubscriptions, connectTrials, db, pool, promotionProducts } fro
 import app from "../src/app";
 import { assertConnectPlan, connectEnabled, connectPlanAllowed, connectPlanGateEnabled, CONNECT_PLAN_REQUIRED_MESSAGE, CONNECT_TRIAL_ENDED_MESSAGE, isConnectPath } from "../src/connect/access-gate";
 import { connectJoinIntent, connectJoinTurn } from "../src/ai/connect-merchant-turn";
-import { storeLinkIntent } from "../src/ai/connect-store-link-turn";
+import { guestStoreLinkMessage, storeLinkIntent } from "../src/ai/connect-store-link-turn";
 import { findConnectTools, useConnectTool } from "../src/connect/tool-router";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
@@ -209,6 +209,41 @@ await test("CG-08 the home Connect button: the card with the link field, once; t
     const guest = await connectJoinTurn({ market: market as never });
     assert.equal((guest.result as any).displaySurface, undefined, "a guest is asked to register first");
   });
+});
+
+await test("CG-09 a visitor who sends a store link gets the sign-up card, and the link continues in the new account", async () => {
+  const previous = { DINAR_CONNECT_ENABLED: "true", DINAR_CONNECT_STORE_LINK: "true", DINAR_CONNECT_LINK_FLOW: "true", DINAR_CONNECT_EASY_LINK: "true" };
+  await withEnv(previous, async () => {
+    const chosen = await fetch(`${base}/account/market`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ marketId: "JO" }) });
+    assert.equal(chosen.status, 200, await chosen.text());
+    const visitor = { id: "", cookie: chosen.headers.getSetCookie().map((value) => value.split(";")[0]).join("; ") };
+    const preview = async (message: string, history: { actor: string; body: string }[] = []) => {
+      const response = await call("/ai/preview", visitor, { message, marketId: "JO", history });
+      assert.equal(response.status, 200, response.text);
+      return response.data;
+    };
+    const isSignUp = (data: any) => data.requiresAuth === true && data.blocks?.[0]?.payload?.surface === "AUTH" && data.blocks[0].payload.authMode === "REGISTER";
+    const linked = await preview("اربط متجري https://shop.example.com");
+    assert.ok(isSignUp(linked), JSON.stringify(linked));
+    assert.match(linked.body, /shop\.example\.com/);
+    assert.match(linked.body, /لم يُنشأ شيء/);
+    assert.ok(isSignUp(await preview("اربط متجري بمفتاح")), "linking by a key needs an account too");
+    assert.ok(isSignUp(await preview("https://shop.example.com", [{ actor: "USER", body: "اربط متجري" }, { actor: "ASSISTANT", body: "سجّل حسابًا" }])), "the address alone, right after asking to link");
+    assert.equal(guestStoreLinkMessage("https://shop.example.com", ["كيفك اليوم؟"]), undefined, "a bare link after other talk is not a store to link");
+    assert.equal(guestStoreLinkMessage("بدي جوال مستعمل", ["اربط متجري"]), undefined);
+
+    const seller = await register("زائر صار بائعًا");
+    const moved = await call("/ai/conversations/guest-handoff", seller, {
+      handoffId: randomUUID(), userId: seller.id, marketId: "JO",
+      messages: [{ id: randomUUID(), actor: "USER", body: "اربط متجري" }, { id: randomUUID(), actor: "ASSISTANT", body: "أنشئ حسابك المجاني." }],
+    });
+    assert.ok(moved.status < 300, moved.text);
+    const said = (await call(`/ai/conversations/${moved.data.conversation.id}/turns`, seller, { message: "https://shop.example.com" })).text;
+    assert.match(said, /"testId":"connect-scan"/, said.slice(0, 900));
+    assert.match(said, /shop\.example\.com/);
+  });
+  await withEnv({ ...previous, DINAR_CONNECT_STORE_LINK: undefined }, async () =>
+    assert.equal(guestStoreLinkMessage("اربط متجري https://shop.example.com"), undefined, "off: as before"));
 });
 
 await test("CG-07 Connect off: the sentence starts no trial and says nothing about Connect", async () => {

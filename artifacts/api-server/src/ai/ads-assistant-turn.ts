@@ -7,6 +7,7 @@
  * Buying, pausing or cancelling a promotion is left to the existing promotion turn (confirmation,
  * server price, receipt). Nothing here charges or changes anything.
  */
+import { readyOffer } from "./quick-promote";
 import { foldArabicLetters, normalizeDigits } from "./arabic-normalization";
 import { makeSellerContextResult, resolveCurrentOwnedListings } from "./seller-management";
 import { adCopyDrafts, adsOpportunities, jassimAdsEnabled, sellerAdsListings, sellerAdsReport } from "../lib/jassim-ads";
@@ -19,8 +20,11 @@ import { AD_PLACEMENT_LABELS } from "../lib/ads/catalog-cells";
 import { adviceIntent, answerCatalogQuestion, optionsCard } from "../lib/ads/ads-advice";
 import { answerShelfQuestion } from "../lib/ads/shelf";
 import { goSellPlanFor, goSellPrompt } from "../lib/ads/go-sell";
-import { parsePreferenceCommand, preferenceCard } from "../lib/ads/ad-preferences";
-import { readAdPreferences, setAdPreferenceFor } from "../lib/ad-preferences-store";
+import { salesAgentEnabled } from "../lib/sales-agent";
+import { parsePreferenceCommand, parseAllAdsCommand } from "../lib/ads/ad-preferences";
+import { hasPaidPlan } from "../lib/business";
+import { preferenceCardFor, setAdPreferenceFor, setAllAdsFor } from "../lib/ad-preferences-store";
+import { formatMinorAmount } from "../lib/commercial-policy";
 import { randomUUID } from "node:crypto";
 
 /** The seller's own listing currently in view in this conversation (latest card), if any. */
@@ -73,7 +77,7 @@ export function adsIntent(
   message: string,
 ): "OVERVIEW" | "COPY" | "REPORT" | "PLAN" | "STORE" | "PREFERENCES" | "ADVICE" | undefined {
   const t = normalizeAdsText(message);
-  if (parsePreferenceCommand(message)) return "PREFERENCES";
+  if (parsePreferenceCommand(message) || parseAllAdsCommand(message)) return "PREFERENCES";
   if (PREFERENCES.test(t)) return "PREFERENCES";
   // A question about the catalog is answered before any campaign is opened: the seller may be
   // asking to understand the options, not to buy one now.
@@ -86,6 +90,16 @@ export function adsIntent(
   return undefined;
 }
 
+/** What «روح بيع لي» costs in this market now, shortest period first. */
+async function demandPrices(market: Market) {
+  return (await adsCatalogRows(market.id))
+    .filter((row) => row.placement === "DEMAND" && row.available && !row.perClickMinor)
+    .sort((a, b) => a.durationDays - b.durationDays)
+    .map((row) => ({ days: row.durationDays, label: formatMinorAmount(row.priceMinor, market.minorUnitScale, row.currencyCode) }));
+}
+
+const NAMED_PRODUCT = /مم[يّ]*ز|vip|في\s+[اآ]ي\s+بي|روح\s+بي?ع/iu;
+
 /** The SURFACE turn as the route stores it; a stop request rides beside the same message. */
 function storedAdsTurn(campaign: AdsTurnOutcome) {
   return campaign.pendingStop
@@ -93,29 +107,47 @@ function storedAdsTurn(campaign: AdsTurnOutcome) {
     : campaign.turn;
 }
 
-export async function executeAdsAssistantTurn(input: { conversationId: string; message: string; market: Market; actorId?: string }) {
+export async function executeAdsAssistantTurn(input: { conversationId: string; message: string; market: Market; actorId?: string; /** Their own listing, already named (command-reader.ts). */ focusListingId?: string }) {
   if (!jassimAdsEnabled() || !input.actorId) return null;
+  if (input.focusListingId) {
+    const opened = await adsCampaignConversationTurn({ ...input, actorId: input.actorId, forced: { kind: "OPEN", campaignType: "PRODUCT" }, subjectId: input.focusListingId });
+    return opened ? (await readyOffer(opened, { ...input, actorId: input.actorId })) ?? storedAdsTurn(opened) : null;
+  }
+  // A product named by its own name (مميز، VIP، روح بيع لي) opens that product's prices, not a
+  // campaign card that has no slot for it. Loaded here: the commerce turn is the larger module.
+  if (NAMED_PRODUCT.test(input.message)) {
+    const named = await (await import("./commerce-turn")).namedPromotionTurn({ ...input, actorId: input.actorId });
+    if (named) return named;
+  }
   // The campaign builder (draft → price → eligibility → card) runs on the conversation's own
   // stored state. It reads the catalog, the subject and the task snapshot on the server; the
   // sentence only names a choice. A refused turn changes nothing.
-  const campaign = await adsCampaignConversationTurn({
+  // «أوقف كل الإعلانات» is about the ads the viewer sees, so the campaign builder never reads it.
+  const all = parseAllAdsCommand(input.message);
+  const campaign = all ? null : await adsCampaignConversationTurn({
     conversationId: input.conversationId,
     actorId: input.actorId,
     market: input.market,
     message: input.message,
   });
-  if (campaign) return storedAdsTurn(campaign);
+  if (campaign) return (await readyOffer(campaign, { ...input, actorId: input.actorId })) ?? storedAdsTurn(campaign);
   const intent = adsIntent(input.message);
   if (!intent) return null;
   // The viewer's ad settings: the card and the sentence write the same rows, and neither can
   // change a campaign, a budget or another viewer's view.
   if (intent === "PREFERENCES") {
     const command = parsePreferenceCommand(input.message);
-    const prefs = command
-      ? await setAdPreferenceFor(input.actorId, command.placement, command.visible)
-      : await readAdPreferences(input.actorId);
-    const card = preferenceCard(prefs);
-    const prompt = command
+    if (command) await setAdPreferenceFor(input.actorId, command.placement, command.visible);
+    const subscriber = all ? await hasPaidPlan(input.actorId, input.market.id) : false;
+    if (all && subscriber) await setAllAdsFor(input.actorId, all.visible);
+    const card = await preferenceCardFor(input.actorId, input.market.id);
+    const prompt = all
+      ? subscriber
+        ? all.visible
+          ? "شغّلت الإعلانات التي تظهر لك. الأنواع التي أخفيتها بنفسك تبقى مخفية."
+          : "أوقفت كل الإعلانات التي تظهر لك، ولم تتغير حملاتك أنت. تستطيع تشغيلها متى شئت بقول «شغّل الإعلانات»."
+        : "إيقاف كل الإعلانات بضغطة واحدة متاح لمشتركي Go وPro. ويمكنك إخفاء أي نوع من البطاقة أدناه."
+      : command
       ? `${command.visible ? "أظهرت لك" : "أخفيت عنك"} ${AD_PLACEMENT_LABELS[command.placement]}. بقية الأنواع كما اخترتها، ولم تتغير أي حملة.`
       : `${card.title}: يمكنك إيقاف أو تشغيل كل نوع من الأنواع أدناه. اختر من البطاقة أو قل مثلًا «أخفِ الإعلان الجانبي».`;
     return {
@@ -225,6 +257,20 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
     // A sentence that points at one listing («لهذا المنتج», «للثاني») keeps that listing's plan card.
     if (GROW.test(t) && index === undefined && !NAMES_ONE_LISTING.test(t)) {
       const plan = await goSellPlanFor({ sellerId: input.actorId, market: input.market });
+      const card = {
+        kind: "ADS_GO_SELL" as const,
+        title: "جاسم روح بيع لي — فرص الطلب المجمّعة",
+        threshold: plan.threshold,
+        reason: plan.reason,
+        ...(salesAgentEnabled() ? { salesAgent: true } : {}),
+        items: plan.items.map((item) => ({
+          listingId: item.listingId,
+          title: item.title,
+          rationaleAr: item.rationaleAr,
+          aggregatedDemandBadge: item.aggregatedDemandBadge ?? null,
+          waitingBuyers: item.waitingBuyers,
+        })),
+      };
       return {
         tool: "sellerListingManagement",
         version: 1,
@@ -233,9 +279,9 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
           surface: "PROMOTION",
           resultSetId: randomUUID(),
           resourceIds: plan.items.map((item) => item.listingId),
-          query: { kind: "ADS_GO_SELL", ownerId: input.actorId, view: "GO_SELL", threshold: plan.threshold, reason: plan.reason },
+          query: { kind: "ADS_GO_SELL", ownerId: input.actorId, view: "GO_SELL", threshold: plan.threshold, reason: plan.reason, card },
           listings: [] as [],
-          prompt: goSellPrompt(plan),
+          prompt: goSellPrompt(plan, await demandPrices(input.market)),
         },
       };
     }
@@ -258,7 +304,7 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
     const opened = await adsCampaignConversationTurn({ ...input, actorId: input.actorId, forced: { kind: "OPEN", campaignType: "PRODUCT" }, subjectId: target.id });
     if (opened) {
       // A seller who names a quantity must hear, before any price, that a campaign does not sell it.
-      const turn = storedAdsTurn(opened);
+      const turn = (await readyOffer(opened, { ...input, actorId: input.actorId })) ?? storedAdsTurn(opened);
       return quantity ? { ...turn, result: { ...turn.result, prompt: `${lead}\n${turn.result.prompt}` } } : turn;
     }
     return adsNoticeTurn(input.actorId, `${lead} تعذر فتح بطاقة الحملة الآن. لم يتغير أي شيء.`, "UNAVAILABLE");

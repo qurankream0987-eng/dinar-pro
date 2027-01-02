@@ -311,6 +311,8 @@ export const SurfaceSectionSchema = z.discriminatedUnion("type", [
       subtitle: line.optional(),
       /** A subtitle that is a status ("not approved yet"), not a value, is shown muted. */
       subtitleMuted: z.boolean().optional(),
+      /** Short benefit lines, shown with a check mark. */
+      benefits: z.array(z.string().trim().min(1).max(80)).max(6).optional(),
       badge: z.object({ label: short, tone }).strict().optional(),
       highlighted: z.boolean().optional(),
       /** The option's main stored photo (same rule as the gallery). */

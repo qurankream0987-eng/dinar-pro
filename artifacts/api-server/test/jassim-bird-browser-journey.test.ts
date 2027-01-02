@@ -179,6 +179,17 @@ test("JB-UI browser: visitor none; strip labelled, no leak, never over the compo
     assert.equal(rewards[0]!.status, "REDEEMED", "the browser redemption is what the database holds");
     const drafts = await db.select().from(birdCampaigns).where(and(eq(birdCampaigns.sellerId, seller.id), eq(birdCampaigns.status, "DRAFT")));
     assert.equal(drafts.length, 1, "the chat created one draft");
+
+    // The many ways to call the bird, behind their switch.
+    // With direct orders too, so the sidebar carries every shortcut it can.
+    process.env.DINAR_BIRD_ON_REQUEST = "true";
+    process.env.DINAR_DIRECT_ORDERS = "true";
+    try {
+      await browser({ ways: true, seller, player: { phone: await account("ways-phone"), desktop: await account("ways-desktop") } }, web);
+    } finally {
+      delete process.env.DINAR_BIRD_ON_REQUEST;
+      delete process.env.DINAR_DIRECT_ORDERS;
+    }
   } finally {
     await web.stop();
   }

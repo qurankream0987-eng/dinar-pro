@@ -21,6 +21,9 @@ const router: IRouter = Router();
 router.get("/healthz", (_req, res) => {
   const data = HealthCheckResponse.parse({ status: "ok" });
   res.setHeader("Cache-Control", "no-store");
+  // Which published commit answers, so a check after a merge knows the new version is up.
+  const commit = process.env.RAILWAY_GIT_COMMIT_SHA;
+  if (commit && /^[0-9a-f]{40}$/.test(commit)) res.setHeader("X-Jassim-Release", commit);
   res.json(data);
 });
 

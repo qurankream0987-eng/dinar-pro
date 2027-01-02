@@ -11,6 +11,7 @@
  * Every function re-reads the order inside the caller's transaction, authorizes the
  * authenticated actor against it, and never trusts a client-supplied role or owner.
  */
+import { endOrderDeliveries } from "./order-delivery-end";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
@@ -411,7 +412,10 @@ export function buildDeliveryView(
   const byPurpose = new Map(locations.map((row) => [row.purpose, row]));
   const view = (purpose: LocationPurpose) => {
     const row = byPurpose.get(purpose);
-    return row ? locationView(row, order) : null;
+    if (!row) return null;
+    const shown = locationView(row, order);
+    // A direct order's written address reaches the seller only once they accept; before that, the area.
+    return role === "SELLER" && order.status === "CREATED" && (order.data as { direct?: unknown }).direct ? { ...shown, latitude: null, longitude: null, addressText: null, note: null } : shown;
   };
   const status = fulfillment?.status as DeliveryStatus | undefined;
   const method = fulfillment?.method as DeliveryMethod | undefined;
@@ -838,7 +842,9 @@ export async function recordOrderHandoff(tx: any, order: OrderRow, actorId: stri
     if (assignment?.driverId !== actorId)
       throw fail(403, "يسجّل مندوب التوصيل المسند تسليم هذا الطلب.", "ROLE_FORBIDDEN");
   }
+  // A direct order needs no separate «ready» or «on the way» step: the handover itself records it.
   const ready =
+    (Boolean((order.data as { direct?: unknown }).direct) && fulfillment.method !== "COURIER") ||
     ((fulfillment.method === "SELLER_DELIVERY" || fulfillment.method === "COURIER") && fulfillment.status === "OUT_FOR_DELIVERY") ||
     (fulfillment.method === "PICKUP" && fulfillment.status === "READY_FOR_PICKUP");
   if (!ready)
@@ -889,6 +895,7 @@ export async function orderHandoff(
 export async function settleOrderFulfillment(tx: any, orderId: string, terminal: "COMPLETED" | "CANCELLED", now: Date) {
   // A finished order never keeps a live driver position.
   await endLocationSharingForOrder(tx, orderId, "DELIVERY_ENDED", now);
+  await endOrderDeliveries(tx, orderId, terminal, now);
   await tx
     .update(transactionLocations)
     .set({ latitude: null, longitude: null, accuracyMeters: null, addressText: null, note: null, redactedAt: now, updatedAt: now })

@@ -4287,6 +4287,7 @@ export const previewAiConversationResponseBlocksItemPayloadUniversalCardsCardsIt
 
 export const previewAiConversationResponseBlocksItemPayloadUniversalCardsCardsItemDescriptionMax = 700;
 
+export const previewAiConversationResponseBlocksItemPayloadUniversalCardsCardsItemPhotoRegExp = new RegExp('^\\/api\\/connect\\/store-photo\\/(?:public|offer)\\/[A-Za-z0-9_-]{1,80}\\/[0-9a-f]{24}$');
 export const previewAiConversationResponseBlocksItemPayloadUniversalCardsCardsItemInternalResourceIdMax = 200;
 
 export const previewAiConversationResponseBlocksItemPayloadUniversalCardsCardsItemProviderIdMax = 80;
@@ -4434,6 +4435,7 @@ export const PreviewAiConversationResponse = zod.object({
   "version": zod.literal(1),
   "payload": zod.object({
   "adsCampaign": zod.record(zod.string(), zod.unknown()).optional().describe('The Jassim Ads seller-builder card (AdsSellerCard): campaign type, subject, slot, days, the catalog price, wallet status, eligibility, missing fields, the task stage (never above CAMPAIGN_READY), lifecycle state and allowed actions. Server-built from the stored task snapshot; the client never invents a stage.\n'),
+  "adsCard": zod.record(zod.string(), zod.unknown()).optional().describe('Conversational Jassim Ads cards rendered inside PromotionSurface (ADS_PREFERENCES, ADS_OPTIONS, ADS_SHELF, ADS_GO_SELL). Rebuilt or refreshed from server state on read.\n'),
   "draft": zod.record(zod.string(), zod.unknown()).optional(),
   "draftStep": zod.string().optional(),
   "draftReview": zod.record(zod.string(), zod.unknown()).optional().describe('Typed seller draft review built by the server: each value with its provenance (USER_DECLARED, IMAGE_INFERRED, DINAR_DERIVED, SERVER_FACT, UNKNOWN), image guesses marked as needing confirmation, every missing required field, and the allowed actions (PUBLISH only when nothing is missing, EDIT, CANCEL).\n'),
@@ -4508,6 +4510,7 @@ export const PreviewAiConversationResponse = zod.object({
   "commerceMode": zod.enum(['INTERNAL_DINAR', 'EXTERNAL_REFERRAL', 'EXTERNAL_AUTHORIZED_ACTION']),
   "title": zod.string().min(1).max(previewAiConversationResponseBlocksItemPayloadUniversalCardsCardsItemTitleMax),
   "description": zod.string().max(previewAiConversationResponseBlocksItemPayloadUniversalCardsCardsItemDescriptionMax).optional(),
+  "photo": zod.string().regex(previewAiConversationResponseBlocksItemPayloadUniversalCardsCardsItemPhotoRegExp).optional(),
   "internalResourceId": zod.string().min(1).max(previewAiConversationResponseBlocksItemPayloadUniversalCardsCardsItemInternalResourceIdMax).optional(),
   "providerId": zod.string().min(1).max(previewAiConversationResponseBlocksItemPayloadUniversalCardsCardsItemProviderIdMax).optional(),
   "facts": zod.array(zod.object({
@@ -4773,6 +4776,22 @@ export const createAiGuestHandoffBodyContinuationBodyMax = 2000;
 
 export const createAiGuestHandoffBodyContinuationListingIdMax = 200;
 
+export const createAiGuestHandoffBodyCardsItemResourceIdsItemMax = 200;
+
+export const createAiGuestHandoffBodyCardsItemResourceIdsMax = 24;
+
+export const createAiGuestHandoffBodyCardsItemSearchStateSearchMax = 200;
+
+export const createAiGuestHandoffBodyCardsItemSearchStateCategoryIdMax = 80;
+
+export const createAiGuestHandoffBodyCardsItemSearchStateFiltersItemFieldMax = 80;
+
+export const createAiGuestHandoffBodyCardsItemSearchStateFiltersItemValueOneMax = 200;
+
+export const createAiGuestHandoffBodyCardsItemSearchStateFiltersMax = 12;
+
+export const createAiGuestHandoffBodyCardsMax = 6;
+
 export const createAiGuestHandoffBodyDraftDraftStepMax = 40;
 
 
@@ -4791,6 +4810,20 @@ export const CreateAiGuestHandoffBody = zod.object({
   "body": zod.string().min(1).max(createAiGuestHandoffBodyContinuationBodyMax),
   "listingId": zod.string().min(1).max(createAiGuestHandoffBodyContinuationListingIdMax).optional()
 }).optional(),
+  "cards": zod.array(zod.object({
+  "messageId": zod.uuid(),
+  "resourceIds": zod.array(zod.string().min(1).max(createAiGuestHandoffBodyCardsItemResourceIdsItemMax)).min(1).max(createAiGuestHandoffBodyCardsItemResourceIdsMax),
+  "searchState": zod.object({
+  "search": zod.string().max(createAiGuestHandoffBodyCardsItemSearchStateSearchMax),
+  "categoryId": zod.string().max(createAiGuestHandoffBodyCardsItemSearchStateCategoryIdMax).optional(),
+  "filters": zod.array(zod.object({
+  "field": zod.string().min(1).max(createAiGuestHandoffBodyCardsItemSearchStateFiltersItemFieldMax),
+  "operator": zod.enum(['eq', 'ne', 'contains', 'gt', 'gte', 'lt', 'lte']),
+  "value": zod.union([zod.string().max(createAiGuestHandoffBodyCardsItemSearchStateFiltersItemValueOneMax),zod.number()])
+})).max(createAiGuestHandoffBodyCardsItemSearchStateFiltersMax),
+  "sort": zod.enum(['RELEVANCE', 'PRICE_ASC', 'PRICE_DESC', 'NEWEST', 'YEAR_ASC', 'YEAR_DESC', 'MILEAGE_ASC', 'MILEAGE_DESC', 'PROPERTY_SIZE_ASC', 'PROPERTY_SIZE_DESC']).optional()
+}).optional()
+})).max(createAiGuestHandoffBodyCardsMax).optional().describe('The search cards of the transferred replies. Only listing ids move: every listing is read again from the account\'s market, and a card with nothing left there is not restored.\n'),
   "draft": zod.object({
   "draft": zod.record(zod.string(), zod.unknown()),
   "draftStep": zod.string().max(createAiGuestHandoffBodyDraftDraftStepMax)
@@ -4837,6 +4870,7 @@ export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadUniversalC
 
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemDescriptionMax = 700;
 
+export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemPhotoRegExp = new RegExp('^\\/api\\/connect\\/store-photo\\/(?:public|offer)\\/[A-Za-z0-9_-]{1,80}\\/[0-9a-f]{24}$');
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemInternalResourceIdMax = 200;
 
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemProviderIdMax = 80;
@@ -4997,11 +5031,13 @@ export const CreateAiGuestHandoffResponse = zod.object({
   "createdAt": zod.string(),
   "turnStatus": zod.enum(['pending', 'completed', 'failed', 'uncertain']).optional().describe('Owner-visible server execution state of a user turn; never supplied by the client.'),
   "replyToMessageId": zod.string().optional().describe('The user message answered by this server-persisted assistant message.'),
+  "fromCard": zod.string().optional().describe('The message whose card button sent this user message. Display only.'),
   "blocks": zod.array(zod.object({
   "type": zod.enum(['LISTING_RESULTS', 'SURFACE']),
   "version": zod.literal(1),
   "payload": zod.object({
   "adsCampaign": zod.record(zod.string(), zod.unknown()).optional().describe('The Jassim Ads seller-builder card (AdsSellerCard): campaign type, subject, slot, days, the catalog price, wallet status, eligibility, missing fields, the task stage (never above CAMPAIGN_READY), lifecycle state and allowed actions. Server-built from the stored task snapshot; the client never invents a stage.\n'),
+  "adsCard": zod.record(zod.string(), zod.unknown()).optional().describe('Conversational Jassim Ads cards rendered inside PromotionSurface (ADS_PREFERENCES, ADS_OPTIONS, ADS_SHELF, ADS_GO_SELL). Rebuilt or refreshed from server state on read.\n'),
   "draft": zod.record(zod.string(), zod.unknown()).optional(),
   "draftStep": zod.string().optional(),
   "draftReview": zod.record(zod.string(), zod.unknown()).optional().describe('Typed seller draft review built by the server: each value with its provenance (USER_DECLARED, IMAGE_INFERRED, DINAR_DERIVED, SERVER_FACT, UNKNOWN), image guesses marked as needing confirmation, every missing required field, and the allowed actions (PUBLISH only when nothing is missing, EDIT, CANCEL).\n'),
@@ -5076,6 +5112,7 @@ export const CreateAiGuestHandoffResponse = zod.object({
   "commerceMode": zod.enum(['INTERNAL_DINAR', 'EXTERNAL_REFERRAL', 'EXTERNAL_AUTHORIZED_ACTION']),
   "title": zod.string().min(1).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemTitleMax),
   "description": zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemDescriptionMax).optional(),
+  "photo": zod.string().regex(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemPhotoRegExp).optional(),
   "internalResourceId": zod.string().min(1).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemInternalResourceIdMax).optional(),
   "providerId": zod.string().min(1).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemProviderIdMax).optional(),
   "facts": zod.array(zod.object({
@@ -5284,6 +5321,7 @@ export const getAiConversationResponseMessagesItemBlocksItemPayloadUniversalCard
 
 export const getAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemDescriptionMax = 700;
 
+export const getAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemPhotoRegExp = new RegExp('^\\/api\\/connect\\/store-photo\\/(?:public|offer)\\/[A-Za-z0-9_-]{1,80}\\/[0-9a-f]{24}$');
 export const getAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemInternalResourceIdMax = 200;
 
 export const getAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemProviderIdMax = 80;
@@ -5444,11 +5482,13 @@ export const GetAiConversationResponse = zod.object({
   "createdAt": zod.string(),
   "turnStatus": zod.enum(['pending', 'completed', 'failed', 'uncertain']).optional().describe('Owner-visible server execution state of a user turn; never supplied by the client.'),
   "replyToMessageId": zod.string().optional().describe('The user message answered by this server-persisted assistant message.'),
+  "fromCard": zod.string().optional().describe('The message whose card button sent this user message. Display only.'),
   "blocks": zod.array(zod.object({
   "type": zod.enum(['LISTING_RESULTS', 'SURFACE']),
   "version": zod.literal(1),
   "payload": zod.object({
   "adsCampaign": zod.record(zod.string(), zod.unknown()).optional().describe('The Jassim Ads seller-builder card (AdsSellerCard): campaign type, subject, slot, days, the catalog price, wallet status, eligibility, missing fields, the task stage (never above CAMPAIGN_READY), lifecycle state and allowed actions. Server-built from the stored task snapshot; the client never invents a stage.\n'),
+  "adsCard": zod.record(zod.string(), zod.unknown()).optional().describe('Conversational Jassim Ads cards rendered inside PromotionSurface (ADS_PREFERENCES, ADS_OPTIONS, ADS_SHELF, ADS_GO_SELL). Rebuilt or refreshed from server state on read.\n'),
   "draft": zod.record(zod.string(), zod.unknown()).optional(),
   "draftStep": zod.string().optional(),
   "draftReview": zod.record(zod.string(), zod.unknown()).optional().describe('Typed seller draft review built by the server: each value with its provenance (USER_DECLARED, IMAGE_INFERRED, DINAR_DERIVED, SERVER_FACT, UNKNOWN), image guesses marked as needing confirmation, every missing required field, and the allowed actions (PUBLISH only when nothing is missing, EDIT, CANCEL).\n'),
@@ -5523,6 +5563,7 @@ export const GetAiConversationResponse = zod.object({
   "commerceMode": zod.enum(['INTERNAL_DINAR', 'EXTERNAL_REFERRAL', 'EXTERNAL_AUTHORIZED_ACTION']),
   "title": zod.string().min(1).max(getAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemTitleMax),
   "description": zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemDescriptionMax).optional(),
+  "photo": zod.string().regex(getAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemPhotoRegExp).optional(),
   "internalResourceId": zod.string().min(1).max(getAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemInternalResourceIdMax).optional(),
   "providerId": zod.string().min(1).max(getAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemProviderIdMax).optional(),
   "facts": zod.array(zod.object({
@@ -5769,6 +5810,7 @@ export const copyAiConversationResponseMessagesItemBlocksItemPayloadUniversalCar
 
 export const copyAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemDescriptionMax = 700;
 
+export const copyAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemPhotoRegExp = new RegExp('^\\/api\\/connect\\/store-photo\\/(?:public|offer)\\/[A-Za-z0-9_-]{1,80}\\/[0-9a-f]{24}$');
 export const copyAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemInternalResourceIdMax = 200;
 
 export const copyAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemProviderIdMax = 80;
@@ -5929,11 +5971,13 @@ export const CopyAiConversationResponse = zod.object({
   "createdAt": zod.string(),
   "turnStatus": zod.enum(['pending', 'completed', 'failed', 'uncertain']).optional().describe('Owner-visible server execution state of a user turn; never supplied by the client.'),
   "replyToMessageId": zod.string().optional().describe('The user message answered by this server-persisted assistant message.'),
+  "fromCard": zod.string().optional().describe('The message whose card button sent this user message. Display only.'),
   "blocks": zod.array(zod.object({
   "type": zod.enum(['LISTING_RESULTS', 'SURFACE']),
   "version": zod.literal(1),
   "payload": zod.object({
   "adsCampaign": zod.record(zod.string(), zod.unknown()).optional().describe('The Jassim Ads seller-builder card (AdsSellerCard): campaign type, subject, slot, days, the catalog price, wallet status, eligibility, missing fields, the task stage (never above CAMPAIGN_READY), lifecycle state and allowed actions. Server-built from the stored task snapshot; the client never invents a stage.\n'),
+  "adsCard": zod.record(zod.string(), zod.unknown()).optional().describe('Conversational Jassim Ads cards rendered inside PromotionSurface (ADS_PREFERENCES, ADS_OPTIONS, ADS_SHELF, ADS_GO_SELL). Rebuilt or refreshed from server state on read.\n'),
   "draft": zod.record(zod.string(), zod.unknown()).optional(),
   "draftStep": zod.string().optional(),
   "draftReview": zod.record(zod.string(), zod.unknown()).optional().describe('Typed seller draft review built by the server: each value with its provenance (USER_DECLARED, IMAGE_INFERRED, DINAR_DERIVED, SERVER_FACT, UNKNOWN), image guesses marked as needing confirmation, every missing required field, and the allowed actions (PUBLISH only when nothing is missing, EDIT, CANCEL).\n'),
@@ -6008,6 +6052,7 @@ export const CopyAiConversationResponse = zod.object({
   "commerceMode": zod.enum(['INTERNAL_DINAR', 'EXTERNAL_REFERRAL', 'EXTERNAL_AUTHORIZED_ACTION']),
   "title": zod.string().min(1).max(copyAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemTitleMax),
   "description": zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemDescriptionMax).optional(),
+  "photo": zod.string().regex(copyAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemPhotoRegExp).optional(),
   "internalResourceId": zod.string().min(1).max(copyAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemInternalResourceIdMax).optional(),
   "providerId": zod.string().min(1).max(copyAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemProviderIdMax).optional(),
   "facts": zod.array(zod.object({
@@ -6177,6 +6222,8 @@ export const SendAiConversationTurnParams = zod.object({
 
 export const sendAiConversationTurnBodyMessageMax = 4000;
 
+export const sendAiConversationTurnBodyFromCardMax = 64;
+
 export const sendAiConversationTurnBodyImageObjectPathsItemMax = 500;
 
 export const sendAiConversationTurnBodyImageObjectPathsMax = 4;
@@ -6207,6 +6254,7 @@ export const SendAiConversationTurnBody = zod.object({
   "modelPreference": zod.enum(['DEFAULT', 'PREMIUM_TRIAL', 'AUTO', 'ECONOMY', 'CORE', 'ADVANCED']).optional().describe('Model class the user asks for. DEFAULT and AUTO let Jassim choose the best authorized model; ECONOMY, CORE and ADVANCED are honoured only when the account is eligible; PREMIUM_TRIAL uses one complimentary premium message when available.'),
   "clientMessageId": zod.uuid().optional().describe('Stable identifier for safe turn retries.'),
   "spoken": zod.boolean().optional().describe('The answer will be read aloud in a call. It changes the wording only.'),
+  "fromCard": zod.string().min(1).max(sendAiConversationTurnBodyFromCardMax).optional().describe('Id of the message whose card button sent these words. Display only: the answer\'s card is drawn in its place.'),
   "imageObjectPaths": zod.array(zod.string().min(1).max(sendAiConversationTurnBodyImageObjectPathsItemMax)).max(sendAiConversationTurnBodyImageObjectPathsMax).optional(),
   "locationRequestId": zod.uuid().optional().describe('The delivery location request or preview this explicit submission answers.'),
   "location": zod.object({
@@ -6281,6 +6329,7 @@ export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadUniversa
 
 export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadUniversalCardsCardsItemDescriptionMax = 700;
 
+export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadUniversalCardsCardsItemPhotoRegExp = new RegExp('^\\/api\\/connect\\/store-photo\\/(?:public|offer)\\/[A-Za-z0-9_-]{1,80}\\/[0-9a-f]{24}$');
 export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadUniversalCardsCardsItemInternalResourceIdMax = 200;
 
 export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadUniversalCardsCardsItemProviderIdMax = 80;
@@ -6433,11 +6482,13 @@ export const AddAiListingToCartResponse = zod.object({
   "createdAt": zod.string(),
   "turnStatus": zod.enum(['pending', 'completed', 'failed', 'uncertain']).optional().describe('Owner-visible server execution state of a user turn; never supplied by the client.'),
   "replyToMessageId": zod.string().optional().describe('The user message answered by this server-persisted assistant message.'),
+  "fromCard": zod.string().optional().describe('The message whose card button sent this user message. Display only.'),
   "blocks": zod.array(zod.object({
   "type": zod.enum(['LISTING_RESULTS', 'SURFACE']),
   "version": zod.literal(1),
   "payload": zod.object({
   "adsCampaign": zod.record(zod.string(), zod.unknown()).optional().describe('The Jassim Ads seller-builder card (AdsSellerCard): campaign type, subject, slot, days, the catalog price, wallet status, eligibility, missing fields, the task stage (never above CAMPAIGN_READY), lifecycle state and allowed actions. Server-built from the stored task snapshot; the client never invents a stage.\n'),
+  "adsCard": zod.record(zod.string(), zod.unknown()).optional().describe('Conversational Jassim Ads cards rendered inside PromotionSurface (ADS_PREFERENCES, ADS_OPTIONS, ADS_SHELF, ADS_GO_SELL). Rebuilt or refreshed from server state on read.\n'),
   "draft": zod.record(zod.string(), zod.unknown()).optional(),
   "draftStep": zod.string().optional(),
   "draftReview": zod.record(zod.string(), zod.unknown()).optional().describe('Typed seller draft review built by the server: each value with its provenance (USER_DECLARED, IMAGE_INFERRED, DINAR_DERIVED, SERVER_FACT, UNKNOWN), image guesses marked as needing confirmation, every missing required field, and the allowed actions (PUBLISH only when nothing is missing, EDIT, CANCEL).\n'),
@@ -6512,6 +6563,7 @@ export const AddAiListingToCartResponse = zod.object({
   "commerceMode": zod.enum(['INTERNAL_DINAR', 'EXTERNAL_REFERRAL', 'EXTERNAL_AUTHORIZED_ACTION']),
   "title": zod.string().min(1).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadUniversalCardsCardsItemTitleMax),
   "description": zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadUniversalCardsCardsItemDescriptionMax).optional(),
+  "photo": zod.string().regex(addAiListingToCartResponseAssistantMessageBlocksItemPayloadUniversalCardsCardsItemPhotoRegExp).optional(),
   "internalResourceId": zod.string().min(1).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadUniversalCardsCardsItemInternalResourceIdMax).optional(),
   "providerId": zod.string().min(1).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadUniversalCardsCardsItemProviderIdMax).optional(),
   "facts": zod.array(zod.object({
@@ -8336,7 +8388,7 @@ export const GetPublicBusinessResponse = zod.object({
   "area": zod.string().nullish(),
   "openingHours": zod.array(zod.record(zod.string(), zod.unknown())).optional(),
   "servicePreferences": zod.record(zod.string(), zod.unknown()).optional(),
-  "verified": zod.literal(true),
+  "verified": zod.boolean(),
   "verifiedLabel": zod.string()
 })
 
@@ -8407,7 +8459,7 @@ export const GetBusinessStorefrontResponse = zod.object({
   "operatingMode": zod.enum(['INTERNAL_DINAR']),
   "marketId": zod.string(),
   "currency": zod.string(),
-  "verified": zod.literal(true),
+  "verified": zod.boolean(),
   "verificationStatus": zod.enum(['VERIFIED']),
   "profile": zod.object({
   "area": zod.string().optional(),
@@ -10570,6 +10622,18 @@ export const syncConnectCatalogResponseBatchIdRegExp = new RegExp('^[A-Za-z0-9][
 export const syncConnectCatalogResponseAcceptedMin = 0;
 export const syncConnectCatalogResponseAcceptedMax = 100;
 
+export const syncConnectCatalogResponsePricesUpdatedMin = 0;
+export const syncConnectCatalogResponsePricesUpdatedMax = 9007199254740991;
+
+export const syncConnectCatalogResponsePricesUnchangedMin = 0;
+export const syncConnectCatalogResponsePricesUnchangedMax = 9007199254740991;
+
+export const syncConnectCatalogResponsePricesHeldMin = 0;
+export const syncConnectCatalogResponsePricesHeldMax = 9007199254740991;
+
+export const syncConnectCatalogResponsePricesUnknownMin = 0;
+export const syncConnectCatalogResponsePricesUnknownMax = 9007199254740991;
+
 export const syncConnectCatalogResponseHiddenCountMin = 0;
 export const syncConnectCatalogResponseHiddenCountMax = 9007199254740991;
 
@@ -10581,6 +10645,12 @@ export const SyncConnectCatalogResponse = zod.object({
   "accepted": zod.int().min(syncConnectCatalogResponseAcceptedMin).max(syncConnectCatalogResponseAcceptedMax),
   "duplicate": zod.boolean(),
   "internalListingsCreated": zod.literal(0),
+  "prices": zod.object({
+  "updated": zod.int().min(syncConnectCatalogResponsePricesUpdatedMin).max(syncConnectCatalogResponsePricesUpdatedMax),
+  "unchanged": zod.int().min(syncConnectCatalogResponsePricesUnchangedMin).max(syncConnectCatalogResponsePricesUnchangedMax),
+  "held": zod.int().min(syncConnectCatalogResponsePricesHeldMin).max(syncConnectCatalogResponsePricesHeldMax),
+  "unknown": zod.int().min(syncConnectCatalogResponsePricesUnknownMin).max(syncConnectCatalogResponsePricesUnknownMax)
+}).optional(),
   "source": zod.literal("WEBSITE").optional(),
   "websiteStatus": zod.enum(['OBSERVED', 'NO_VERIFIABLE_DATA']).optional(),
   "hiddenCount": zod.int().min(syncConnectCatalogResponseHiddenCountMin).max(syncConnectCatalogResponseHiddenCountMax).optional(),
@@ -10664,6 +10734,18 @@ export const ChangeConnectParticipationModeBody = zod.object({
 })
 
 export const ChangeConnectParticipationModeResponse = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')
+
+
+/**
+ * OWNER only. What the business does (delivery, food, bookings). Display and routing only; it grants nothing.
+ */
+export const SetConnectPartnerKindParams = zod.object({
+  "id": zod.uuid()
+})
+
+export const SetConnectPartnerKindBody = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')
+
+export const SetConnectPartnerKindResponse = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')
 
 
 /**
@@ -10879,6 +10961,24 @@ export const importConnectOwnerCatalogBodyItemsItemOptionsItemValuesMax = 20;
 
 export const importConnectOwnerCatalogBodyItemsItemOptionsMax = 4;
 
+export const importConnectOwnerCatalogBodyItemsItemImageUrlMax = 1000;
+
+
+export const importConnectOwnerCatalogBodyItemsItemImageUrlRegExp = new RegExp('^https:\\/\\/[^\\s"\'<>\\\\]+$');
+export const importConnectOwnerCatalogBodyItemsItemTradeBarcodeRegExp = new RegExp('^\\d{8,14}$');
+export const importConnectOwnerCatalogBodyItemsItemTradeSkuMax = 60;
+
+export const importConnectOwnerCatalogBodyItemsItemTradeStockMin = 0;
+export const importConnectOwnerCatalogBodyItemsItemTradeStockMax = 1000000;
+
+export const importConnectOwnerCatalogBodyItemsItemTradeMinOrderMax = 1000000;
+
+export const importConnectOwnerCatalogBodyItemsItemTradeTiersItemMinQuantityMin = 2;
+export const importConnectOwnerCatalogBodyItemsItemTradeTiersItemMinQuantityMax = 1000000;
+
+export const importConnectOwnerCatalogBodyItemsItemTradeTiersItemUnitPriceRegExp = new RegExp('^\\d{1,9}(?:\\.\\d{1,3})?$');
+export const importConnectOwnerCatalogBodyItemsItemTradeTiersMax = 5;
+
 export const importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceAmountMinorMin = 0;
 export const importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceAmountMinorMax = 9007199254740991;
 
@@ -10917,6 +11017,17 @@ export const ImportConnectOwnerCatalogBody = zod.object({
   "name": zod.string().min(1).max(importConnectOwnerCatalogBodyItemsItemOptionsItemNameMax),
   "values": zod.array(zod.string().min(1).max(importConnectOwnerCatalogBodyItemsItemOptionsItemValuesItemMax)).min(1).max(importConnectOwnerCatalogBodyItemsItemOptionsItemValuesMax)
 })).max(importConnectOwnerCatalogBodyItemsItemOptionsMax).optional(),
+  "imageUrl": zod.string().max(importConnectOwnerCatalogBodyItemsItemImageUrlMax).regex(importConnectOwnerCatalogBodyItemsItemImageUrlRegExp).optional(),
+  "trade": zod.object({
+  "barcode": zod.string().regex(importConnectOwnerCatalogBodyItemsItemTradeBarcodeRegExp).optional(),
+  "sku": zod.string().min(1).max(importConnectOwnerCatalogBodyItemsItemTradeSkuMax).optional(),
+  "stock": zod.int().min(importConnectOwnerCatalogBodyItemsItemTradeStockMin).max(importConnectOwnerCatalogBodyItemsItemTradeStockMax).optional(),
+  "minOrder": zod.int().min(1).max(importConnectOwnerCatalogBodyItemsItemTradeMinOrderMax).optional(),
+  "tiers": zod.array(zod.object({
+  "minQuantity": zod.int().min(importConnectOwnerCatalogBodyItemsItemTradeTiersItemMinQuantityMin).max(importConnectOwnerCatalogBodyItemsItemTradeTiersItemMinQuantityMax),
+  "unitPrice": zod.string().regex(importConnectOwnerCatalogBodyItemsItemTradeTiersItemUnitPriceRegExp)
+})).min(1).max(importConnectOwnerCatalogBodyItemsItemTradeTiersMax).optional()
+}).optional(),
   "deal": zod.union([zod.object({
   "regularPrice": zod.object({
   "amountMinor": zod.int().min(importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceAmountMinorMin).max(importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceAmountMinorMax),
@@ -10933,6 +11044,18 @@ export const importConnectOwnerCatalogResponseBatchIdRegExp = new RegExp('^[A-Za
 export const importConnectOwnerCatalogResponseAcceptedMin = 0;
 export const importConnectOwnerCatalogResponseAcceptedMax = 100;
 
+export const importConnectOwnerCatalogResponsePricesUpdatedMin = 0;
+export const importConnectOwnerCatalogResponsePricesUpdatedMax = 9007199254740991;
+
+export const importConnectOwnerCatalogResponsePricesUnchangedMin = 0;
+export const importConnectOwnerCatalogResponsePricesUnchangedMax = 9007199254740991;
+
+export const importConnectOwnerCatalogResponsePricesHeldMin = 0;
+export const importConnectOwnerCatalogResponsePricesHeldMax = 9007199254740991;
+
+export const importConnectOwnerCatalogResponsePricesUnknownMin = 0;
+export const importConnectOwnerCatalogResponsePricesUnknownMax = 9007199254740991;
+
 export const importConnectOwnerCatalogResponseHiddenCountMin = 0;
 export const importConnectOwnerCatalogResponseHiddenCountMax = 9007199254740991;
 
@@ -10944,6 +11067,12 @@ export const ImportConnectOwnerCatalogResponse = zod.object({
   "accepted": zod.int().min(importConnectOwnerCatalogResponseAcceptedMin).max(importConnectOwnerCatalogResponseAcceptedMax),
   "duplicate": zod.boolean(),
   "internalListingsCreated": zod.literal(0),
+  "prices": zod.object({
+  "updated": zod.int().min(importConnectOwnerCatalogResponsePricesUpdatedMin).max(importConnectOwnerCatalogResponsePricesUpdatedMax),
+  "unchanged": zod.int().min(importConnectOwnerCatalogResponsePricesUnchangedMin).max(importConnectOwnerCatalogResponsePricesUnchangedMax),
+  "held": zod.int().min(importConnectOwnerCatalogResponsePricesHeldMin).max(importConnectOwnerCatalogResponsePricesHeldMax),
+  "unknown": zod.int().min(importConnectOwnerCatalogResponsePricesUnknownMin).max(importConnectOwnerCatalogResponsePricesUnknownMax)
+}).optional(),
   "source": zod.literal("WEBSITE").optional(),
   "websiteStatus": zod.enum(['OBSERVED', 'NO_VERIFIABLE_DATA']).optional(),
   "hiddenCount": zod.int().min(importConnectOwnerCatalogResponseHiddenCountMin).max(importConnectOwnerCatalogResponseHiddenCountMax).optional(),
@@ -10990,6 +11119,24 @@ export const importConnectProviderCatalogBodyItemsItemOptionsItemValuesMax = 20;
 
 export const importConnectProviderCatalogBodyItemsItemOptionsMax = 4;
 
+export const importConnectProviderCatalogBodyItemsItemImageUrlMax = 1000;
+
+
+export const importConnectProviderCatalogBodyItemsItemImageUrlRegExp = new RegExp('^https:\\/\\/[^\\s"\'<>\\\\]+$');
+export const importConnectProviderCatalogBodyItemsItemTradeBarcodeRegExp = new RegExp('^\\d{8,14}$');
+export const importConnectProviderCatalogBodyItemsItemTradeSkuMax = 60;
+
+export const importConnectProviderCatalogBodyItemsItemTradeStockMin = 0;
+export const importConnectProviderCatalogBodyItemsItemTradeStockMax = 1000000;
+
+export const importConnectProviderCatalogBodyItemsItemTradeMinOrderMax = 1000000;
+
+export const importConnectProviderCatalogBodyItemsItemTradeTiersItemMinQuantityMin = 2;
+export const importConnectProviderCatalogBodyItemsItemTradeTiersItemMinQuantityMax = 1000000;
+
+export const importConnectProviderCatalogBodyItemsItemTradeTiersItemUnitPriceRegExp = new RegExp('^\\d{1,9}(?:\\.\\d{1,3})?$');
+export const importConnectProviderCatalogBodyItemsItemTradeTiersMax = 5;
+
 export const importConnectProviderCatalogBodyItemsItemDealOneRegularPriceAmountMinorMin = 0;
 export const importConnectProviderCatalogBodyItemsItemDealOneRegularPriceAmountMinorMax = 9007199254740991;
 
@@ -11028,6 +11175,17 @@ export const ImportConnectProviderCatalogBody = zod.object({
   "name": zod.string().min(1).max(importConnectProviderCatalogBodyItemsItemOptionsItemNameMax),
   "values": zod.array(zod.string().min(1).max(importConnectProviderCatalogBodyItemsItemOptionsItemValuesItemMax)).min(1).max(importConnectProviderCatalogBodyItemsItemOptionsItemValuesMax)
 })).max(importConnectProviderCatalogBodyItemsItemOptionsMax).optional(),
+  "imageUrl": zod.string().max(importConnectProviderCatalogBodyItemsItemImageUrlMax).regex(importConnectProviderCatalogBodyItemsItemImageUrlRegExp).optional(),
+  "trade": zod.object({
+  "barcode": zod.string().regex(importConnectProviderCatalogBodyItemsItemTradeBarcodeRegExp).optional(),
+  "sku": zod.string().min(1).max(importConnectProviderCatalogBodyItemsItemTradeSkuMax).optional(),
+  "stock": zod.int().min(importConnectProviderCatalogBodyItemsItemTradeStockMin).max(importConnectProviderCatalogBodyItemsItemTradeStockMax).optional(),
+  "minOrder": zod.int().min(1).max(importConnectProviderCatalogBodyItemsItemTradeMinOrderMax).optional(),
+  "tiers": zod.array(zod.object({
+  "minQuantity": zod.int().min(importConnectProviderCatalogBodyItemsItemTradeTiersItemMinQuantityMin).max(importConnectProviderCatalogBodyItemsItemTradeTiersItemMinQuantityMax),
+  "unitPrice": zod.string().regex(importConnectProviderCatalogBodyItemsItemTradeTiersItemUnitPriceRegExp)
+})).min(1).max(importConnectProviderCatalogBodyItemsItemTradeTiersMax).optional()
+}).optional(),
   "deal": zod.union([zod.object({
   "regularPrice": zod.object({
   "amountMinor": zod.int().min(importConnectProviderCatalogBodyItemsItemDealOneRegularPriceAmountMinorMin).max(importConnectProviderCatalogBodyItemsItemDealOneRegularPriceAmountMinorMax),
@@ -11044,6 +11202,18 @@ export const importConnectProviderCatalogResponseBatchIdRegExp = new RegExp('^[A
 export const importConnectProviderCatalogResponseAcceptedMin = 0;
 export const importConnectProviderCatalogResponseAcceptedMax = 100;
 
+export const importConnectProviderCatalogResponsePricesUpdatedMin = 0;
+export const importConnectProviderCatalogResponsePricesUpdatedMax = 9007199254740991;
+
+export const importConnectProviderCatalogResponsePricesUnchangedMin = 0;
+export const importConnectProviderCatalogResponsePricesUnchangedMax = 9007199254740991;
+
+export const importConnectProviderCatalogResponsePricesHeldMin = 0;
+export const importConnectProviderCatalogResponsePricesHeldMax = 9007199254740991;
+
+export const importConnectProviderCatalogResponsePricesUnknownMin = 0;
+export const importConnectProviderCatalogResponsePricesUnknownMax = 9007199254740991;
+
 export const importConnectProviderCatalogResponseHiddenCountMin = 0;
 export const importConnectProviderCatalogResponseHiddenCountMax = 9007199254740991;
 
@@ -11055,6 +11225,12 @@ export const ImportConnectProviderCatalogResponse = zod.object({
   "accepted": zod.int().min(importConnectProviderCatalogResponseAcceptedMin).max(importConnectProviderCatalogResponseAcceptedMax),
   "duplicate": zod.boolean(),
   "internalListingsCreated": zod.literal(0),
+  "prices": zod.object({
+  "updated": zod.int().min(importConnectProviderCatalogResponsePricesUpdatedMin).max(importConnectProviderCatalogResponsePricesUpdatedMax),
+  "unchanged": zod.int().min(importConnectProviderCatalogResponsePricesUnchangedMin).max(importConnectProviderCatalogResponsePricesUnchangedMax),
+  "held": zod.int().min(importConnectProviderCatalogResponsePricesHeldMin).max(importConnectProviderCatalogResponsePricesHeldMax),
+  "unknown": zod.int().min(importConnectProviderCatalogResponsePricesUnknownMin).max(importConnectProviderCatalogResponsePricesUnknownMax)
+}).optional(),
   "source": zod.literal("WEBSITE").optional(),
   "websiteStatus": zod.enum(['OBSERVED', 'NO_VERIFIABLE_DATA']).optional(),
   "hiddenCount": zod.int().min(importConnectProviderCatalogResponseHiddenCountMin).max(importConnectProviderCatalogResponseHiddenCountMax).optional(),
@@ -11080,6 +11256,7 @@ export const searchConnectCatalogResponseCardsItemTitleMax = 180;
 
 export const searchConnectCatalogResponseCardsItemDescriptionMax = 700;
 
+export const searchConnectCatalogResponseCardsItemPhotoRegExp = new RegExp('^\\/api\\/connect\\/store-photo\\/(?:public|offer)\\/[A-Za-z0-9_-]{1,80}\\/[0-9a-f]{24}$');
 export const searchConnectCatalogResponseCardsItemInternalResourceIdMax = 200;
 
 export const searchConnectCatalogResponseCardsItemProviderIdMax = 80;
@@ -11161,6 +11338,7 @@ export const SearchConnectCatalogResponse = zod.object({
   "commerceMode": zod.enum(['INTERNAL_DINAR', 'EXTERNAL_REFERRAL', 'EXTERNAL_AUTHORIZED_ACTION']),
   "title": zod.string().min(1).max(searchConnectCatalogResponseCardsItemTitleMax),
   "description": zod.string().max(searchConnectCatalogResponseCardsItemDescriptionMax).optional(),
+  "photo": zod.string().regex(searchConnectCatalogResponseCardsItemPhotoRegExp).optional(),
   "internalResourceId": zod.string().min(1).max(searchConnectCatalogResponseCardsItemInternalResourceIdMax).optional(),
   "providerId": zod.string().min(1).max(searchConnectCatalogResponseCardsItemProviderIdMax).optional(),
   "facts": zod.array(zod.object({
@@ -12344,6 +12522,14 @@ export const GetAdPlacementCardsResponse = zod.record(zod.string(), zod.unknown(
 export const RecordAdPlacementEngagementBody = zod.record(zod.string(), zod.unknown()).describe('Commercial economy request/response object; bodies are validated strictly on the server and never accept owners, prices, balances or paid flags.')
 
 export const RecordAdPlacementEngagementResponse = zod.record(zod.string(), zod.unknown()).describe('Commercial economy request/response object; bodies are validated strictly on the server and never accept owners, prices, balances or paid flags.')
+
+
+/**
+ * @summary Jassim Ads: a paid card was really seen on the screen; checked and counted server-side, never charged
+ */
+export const RecordAdPlacementImpressionBody = zod.record(zod.string(), zod.unknown()).describe('Commercial economy request/response object; bodies are validated strictly on the server and never accept owners, prices, balances or paid flags.')
+
+export const RecordAdPlacementImpressionResponse = zod.record(zod.string(), zod.unknown()).describe('Commercial economy request/response object; bodies are validated strictly on the server and never accept owners, prices, balances or paid flags.')
 
 
 /**

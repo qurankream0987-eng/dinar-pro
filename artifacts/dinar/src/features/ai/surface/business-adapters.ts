@@ -38,6 +38,7 @@ const IDENTITY_LABEL: Record<string, string> = {
   PENDING_D2: "هوية النشاط قيد الاعتماد",
   UNVERIFIED: "هوية غير معتمدة",
   REJECTED: "اعتماد الهوية مرفوض",
+  DRAFT: "لم تُقدَّم للاعتماد بعد",
 };
 
 const listingLine = (listing: BusinessListing) =>
@@ -65,7 +66,7 @@ function identityRows(payload: BusinessPayload) {
     ...(payload.businessTypeLabel ? [{ label: "النوع", value: clip(payload.businessTypeLabel, 80) }] : []),
     { label: "الحالة", value: statusLabel(payload.status) },
     ...(payload.identityStatus
-      ? [{ label: "الهوية التجارية", value: clip(IDENTITY_LABEL[payload.identityStatus] ?? payload.identityStatus, 120) }]
+      ? [{ label: "الهوية التجارية", value: clip(IDENTITY_LABEL[payload.identityStatus] ?? IDENTITY_LABEL.DRAFT!, 120) }]
       : []),
     { label: "التشغيل", value: payload.operatingMode === "INTERNAL_DINAR" ? "داخل جاسم فقط" : clip(payload.operatingMode ?? "—", 80) },
   ];

@@ -43,7 +43,7 @@ test("G1-G5 home, privacy and terms answer 200 without login and carry their tex
   const privacy = await get("/privacy");
   assert.equal(privacy.status, 200);
   const policy = currentPolicy("privacy")!;
-  assert.equal(policy.version, "2026-11-18");
+  assert.equal(policy.version, "2026-12-27");
   assert.match(privacy.html, /سياسة الخصوصية/u);
   assert.match(privacy.html, /تسجيل الدخول بحساب Google/u);
   assert.match(privacy.html, /لا نرسل بريدك أو معرّفك في Google إلى مزودي نماذج الذكاء الاصطناعي/u);
@@ -62,7 +62,7 @@ test("G6/G15 the published policy API and the sign-in routes are unchanged", asy
   const policies = await fetch(`${origin}/api/policies`);
   assert.equal(policies.status, 200);
   const privacy = await (await fetch(`${origin}/api/policies/privacy`)).json() as { version: string };
-  assert.equal(privacy.version, "2026-11-18", "the app shows the same version as the public page");
+  assert.equal(privacy.version, "2026-12-27", "the app shows the same version as the public page");
   const old = await fetch(`${origin}/api/policies/privacy`);
   assert.equal(old.status, 200);
   for (const pathname of ["/login", "/register", "/policies", "/policies/privacy"]) {
@@ -115,7 +115,43 @@ test("SEO robots.txt and sitemap.xml: only the canonical host is indexable, and 
   const robots = await as("/robots.txt", "jassimai.com");
   assert.equal(robots.status, 200);
   assert.match(robots.type, /text\/plain/u);
-  for (const line of ["Allow: /$", "Allow: /privacy$", "Allow: /terms$", "Allow: /assets/", "Disallow: /", "Sitemap: https://jassimai.com/sitemap.xml"]) assert.ok(robots.text.includes(line), line);
+  for (const line of [
+    "User-agent: *",
+    "Allow: /$",
+    "Allow: /privacy$",
+    "Allow: /terms$",
+    "Allow: /policies",
+    "Allow: /assets/",
+    "Allow: /brand/",
+    "Allow: /sitemap.xml$",
+    "Disallow: /",
+    "Sitemap: https://jassimai.com/sitemap.xml",
+  ]) {
+    assert.ok(robots.text.includes(line), line);
+  }
+  const allowSitemapIndex = robots.text.indexOf("Allow: /sitemap.xml$");
+  const disallowRootIndex = robots.text.indexOf("Disallow: /");
+  assert.ok(allowSitemapIndex !== -1 && allowSitemapIndex < disallowRootIndex, "Allow: /sitemap.xml$ must precede Disallow: /");
+  // Simple RFC 9309 longest-match check for User-agent: *
+  const isAllowed = (pathname: string) => {
+    const rules = robots.text
+      .split("\n")
+      .map((line) => line.match(/^(Allow|Disallow):\s*(.+)$/u))
+      .filter((match): match is RegExpMatchArray => Boolean(match))
+      .map((match) => ({ allow: match[1] === "Allow", pattern: match[2].trim() }))
+      .filter(({ pattern }) => {
+        const anchored = pattern.endsWith("$");
+        const body = (anchored ? pattern.slice(0, -1) : pattern).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+        return new RegExp(`^${body}${anchored ? "$" : ""}`, "u").test(pathname);
+      })
+      .sort((a, b) => b.pattern.length - a.pattern.length || Number(b.allow) - Number(a.allow));
+    return rules[0]?.allow ?? true;
+  };
+  assert.equal(isAllowed("/sitemap.xml"), true, "/sitemap.xml must be allowed");
+  assert.equal(isAllowed("/sitemap.xml/extra"), false, "/sitemap.xml/extra must remain disallowed");
+  assert.equal(isAllowed("/api/healthz"), false, "/api/healthz must remain disallowed");
+  assert.equal(isAllowed("/account"), false, "/account must remain disallowed");
+  assert.equal(isAllowed("/login"), false, "/login must remain disallowed");
   const sitemap = await as("/sitemap.xml", "jassimai.com");
   assert.equal(sitemap.status, 200);
   assert.match(sitemap.type, /application\/xml/u);
@@ -128,4 +164,18 @@ test("SEO robots.txt and sitemap.xml: only the canonical host is indexable, and 
     assert.equal(blocked.text, "User-agent: *\nDisallow: /\n", host);
     assert.equal((await as("/sitemap.xml", host)).status, 404, host);
   }
+  const home = await as("/", "jassimai.com");
+  assert.equal(home.status, 200);
+  assert.ok(home.text.includes('<link rel="canonical" href="https://jassimai.com/" />'));
+  assert.ok(home.text.includes('<meta property="og:url" content="https://jassimai.com/" />'));
+  assert.ok(home.text.includes('<meta property="og:site_name" content="JassimAI" />'));
+  assert.ok(home.text.includes('<meta property="og:image" content="https://jassimai.com/brand/jassimai-mark.png" />'));
+  assert.ok(home.text.includes('<meta name="twitter:image" content="https://jassimai.com/brand/jassimai-mark.png" />'));
+  assert.ok(home.text.includes('<script type="application/ld+json">'));
+  assert.ok(home.text.includes('"@type":"WebSite"'));
+  const privacy = await as("/privacy", "jassimai.com");
+  assert.equal(privacy.status, 200);
+  assert.ok(privacy.text.includes('<link rel="canonical" href="https://jassimai.com/privacy" />'));
+  assert.ok(privacy.text.includes('<meta property="og:url" content="https://jassimai.com/privacy" />'));
+  assert.ok(!privacy.text.includes('<script type="application/ld+json">'));
 });

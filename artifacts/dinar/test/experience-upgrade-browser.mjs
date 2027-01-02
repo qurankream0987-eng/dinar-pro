@@ -1267,7 +1267,8 @@ try {
         await page.getByTestId(`link-profile-${shortcut}`).click();
         if (target === "listings") await expect(page.locator('[data-testid^="chat-seller-listing-"]').first()).toBeVisible({ timeout: 5_000 });
         if (target === "listings") {
-          const edit = page.locator('[data-testid^="chat-edit-listing-"]').first();
+          // The newest listing comes first; the one the concurrent-edit journey owns is left alone.
+          const edit = page.locator(`[data-testid^="chat-edit-listing-"]:not([data-testid="chat-edit-listing-${process.env.XP_CONCURRENT_EDIT_LISTING}"])`).first();
           const listingId = (await edit.getAttribute("data-testid")).replace("chat-edit-listing-", "");
           const routeBefore = page.url();
           const updates = [];
@@ -1544,7 +1545,7 @@ try {
         check(live === 1, `exactly one live sign-in form (found ${live}, earlier ${earlier})`);
         check(!paths.includes("/login") && new URL(page.url()).pathname === "/", "the account button stays in the conversation", paths.join(","));
         const card = page.getByTestId("guest-sign-in-card");
-        await card.getByRole("heading", { name: "مرحبًا بعودتك" }).waitFor();
+        await card.getByRole("heading", { name: "تسجيل الدخول" }).waitFor();
         const overflowX = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
         check(overflowX <= 0, `no horizontal overflow at ${width}`, String(overflowX));
         // A wrong password keeps the card in place with an error, then the real sign-in.
@@ -1796,7 +1797,7 @@ try {
         await shot(page, `guest-cart-auth-${width}`);
         // The cart card opens on «create a free account»; this actor already has one.
         await card.getByRole("link", { name: "سجّل الدخول" }).click();
-        await card.getByRole("heading", { name: "مرحبًا بعودتك" }).waitFor();
+        await card.getByRole("heading", { name: "تسجيل الدخول" }).waitFor();
         await card.getByTestId("select-dial-code").click();
         await page.getByTestId("button-country-KW").click();
         await card.locator('input[name="phoneNumber"]').fill(auth[actor].phoneNumber);
@@ -1890,7 +1891,7 @@ try {
         const card = page.getByTestId("guest-sign-in-card");
         await card.waitFor();
         await card.getByRole("link", { name: "سجّل الدخول" }).click();
-        await card.getByRole("heading", { name: "مرحبًا بعودتك" }).waitFor();
+        await card.getByRole("heading", { name: "تسجيل الدخول" }).waitFor();
         await card.getByTestId("select-dial-code").click();
         await page.getByTestId("button-country-KW").click();
         await card.locator('input[name="phoneNumber"]').fill(auth[actor].phoneNumber);
@@ -1986,7 +1987,7 @@ try {
         check(await page.getByText(/السلة مرتبطة بحسابك/).first().isVisible(), "the store's add asks for an account, with the reason");
         const signIn = page.getByTestId("guest-sign-in-card");
         await signIn.getByRole("link", { name: "سجّل الدخول" }).click();
-        await signIn.getByRole("heading", { name: "مرحبًا بعودتك" }).waitFor();
+        await signIn.getByRole("heading", { name: "تسجيل الدخول" }).waitFor();
         await signIn.getByTestId("select-dial-code").click();
         await page.getByTestId("button-country-KW").click();
         await signIn.locator('input[name="phoneNumber"]').fill(auth[actor].phoneNumber);

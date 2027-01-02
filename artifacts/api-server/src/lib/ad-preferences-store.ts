@@ -6,9 +6,11 @@
  */
 import { and, eq } from "drizzle-orm";
 import { adPlacementPreferences, db } from "@workspace/db";
+import { hasPaidPlan } from "./business.ts";
 import {
+  ALL_ADS,
   adPreferencesFromRows,
-  placementVisible,
+  preferenceCard,
   setAdPreference,
   type AdPreferences,
 } from "./ads/ad-preferences.ts";
@@ -36,6 +38,23 @@ export async function setAdPreferenceFor(userId: string, placement: string, visi
   return next;
 }
 
+/** The subscriber's one switch. The caller has checked that a paid plan is live. */
+export async function setAllAdsFor(userId: string, visible: boolean): Promise<void> {
+  await db
+    .insert(adPlacementPreferences)
+    .values({ userId, placement: ALL_ADS, visible, updatedAt: new Date() })
+    .onConflictDoUpdate({
+      target: [adPlacementPreferences.userId, adPlacementPreferences.placement],
+      set: { visible, updatedAt: new Date() },
+    });
+}
+
+/** The settings card for this account now: the kinds, and the one switch while a paid plan is live. */
+export async function preferenceCardFor(userId: string, marketId: string) {
+  const [prefs, subscriber, visible] = await Promise.all([readAdPreferences(userId), hasPaidPlan(userId, marketId), placementAllowedForViewer(userId, ALL_ADS)]);
+  return preferenceCard(prefs, subscriber ? { visible } : undefined);
+}
+
 /**
  * Whether this viewer allows this placement. Read before any campaign is chosen: a paid campaign
  * never overrides the viewer's own switch.
@@ -47,5 +66,5 @@ export async function placementAllowedForViewer(userId: string | undefined, plac
     .from(adPlacementPreferences)
     .where(and(eq(adPlacementPreferences.userId, userId), eq(adPlacementPreferences.placement, placement)));
   if (!row) return true;
-  return placementVisible(adPreferencesFromRows([{ placement, visible: row.visible }]), placement);
+  return row.visible === true;
 }

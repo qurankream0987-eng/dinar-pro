@@ -524,7 +524,7 @@ await test("D6-AI-01 scripted read-only tool results ground the final comparison
     // Contract (C-12): listing prose is server-authored from the canonical read, never the model's
     // text. The read listing appears with its exact persisted title and price, and model prose is dropped.
     assert.doesNotMatch(reply.body, /SCRIPTED_GROUNDED_COMPARISON/u, "model prose about listings is not shown");
-    assert.ok(reply.body.includes(`«جوال بكسل 7 ${run}» (180.000 JOD)`), reply.body);
+    assert.ok(reply.body.includes(`«جوال ريدمي نوت ${run}» (120.000 JOD)`), reply.body);
     assert.ok(reply.listingIds.includes(ids.pixel!));
     assert.ok(reply.listingIds.includes(ids.redmi!));
     const resultSets = await db.select().from(aiResultSets).where(eq(aiResultSets.conversationId, user.conv));
@@ -551,8 +551,8 @@ await test("D6-AI-01 blocks a repeated identical read and returns only verified 
     calls = 0;
 
     const reply = await say(user.cookie, user.conv, text, clientMessageId);
-    assert.equal(calls, 2, "the second identical request is rejected before another canonical execution");
-    assert.match(reply.body, /تكرر/u);
+    assert.equal(calls, 3, "the second identical request is not executed; the model is asked once more, to answer");
+    assert.doesNotMatch(reply.body, /تكرر/u, "an answer, not a notice about the loop");
     assert.ok(reply.listingIds.includes(ids.pixel!));
     const intermediate = await db.select().from(aiResultSets).where(eq(aiResultSets.messageId, clientMessageId));
     assert.equal(intermediate.length, 1, "only one intermediate result set exists");
@@ -630,8 +630,8 @@ await test("D6-AI-01 resumes a stale read-only loop from persisted feedback", as
     assert.equal(calls, 2, "the resumed turn uses prior search feedback instead of repeating the search");
     // Contract (C-12): the resumed answer is built from the persisted canonical results.
     assert.doesNotMatch(resumed.body, /RESUMED_FROM_PERSISTED_RESULTS/u, "model prose about listings is not shown");
-    assert.ok(resumed.body.includes(`«جوال بكسل 7 ${run}» (180.000 JOD)`), resumed.body);
-    assert.ok(resumed.listingIds.includes(ids.pixel!));
+    assert.ok(resumed.body.includes(`«جوال ريدمي نوت ${run}» (120.000 JOD)`), resumed.body);
+    assert.ok(resumed.listingIds.includes(ids.redmi!));
     assert.equal((await db.select().from(aiResultSets).where(eq(aiResultSets.messageId, clientMessageId))).length, 1);
   });
 });

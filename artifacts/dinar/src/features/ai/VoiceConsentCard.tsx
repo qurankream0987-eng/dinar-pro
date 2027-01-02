@@ -1,16 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Link } from "wouter";
-import { Mic, X } from "lucide-react";
+import { AudioLines, FileText, Hand, Mic } from "lucide-react";
 import { friendlyError } from "@/lib/errors";
+import { Button } from "@/ui/Button";
+import { InlineAlert } from "@/ui/Feedback";
+import { Sheet } from "@/ui/Sheet";
 import { saveVoiceConsent, VOICE_NOTICE } from "./voice-consent";
-import "./live-call.css";
 
-/** Asked once, before the first voice message or call. Saying no leaves typing as it was. */
-export function VoiceConsentCard({ onAgree, onClose }: { onAgree: () => void; onClose: () => void }) {
+const ICONS = [AudioLines, FileText, Hand];
+
+/** Asked once, before the first voice message or call; agreeing goes straight on. Saying no leaves typing as it was. */
+export function VoiceConsentCard({ call, onAgree, onClose }: { call: boolean; onAgree: () => void; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const heading = useRef<HTMLParagraphElement>(null);
-  useEffect(() => heading.current?.focus(), []);
   const agree = async () => {
     setBusy(true);
     setError("");
@@ -23,15 +25,28 @@ export function VoiceConsentCard({ onAgree, onClose }: { onAgree: () => void; on
     }
   };
   return (
-    <section aria-label="الموافقة على استخدام الصوت" data-testid="voice-consent" className="jc-live">
-      <p ref={heading} tabIndex={-1} className="jc-live-state outline-none">قبل أن تتكلم مع جاسم</p>
-      {VOICE_NOTICE.map((line) => <p key={line} className="jc-live-notice">{line}</p>)}
-      <p className="jc-live-notice"><Link href="/privacy" className="underline underline-offset-4">سياسة الخصوصية</Link></p>
-      {error && <p role="alert" className="jc-live-notice">{error}</p>}
-      <div className="jc-live-actions">
-        <button type="button" className="jc-live-wide" disabled={busy} onClick={() => void agree()} data-testid="button-voice-consent-agree"><Mic size={18} aria-hidden />أوافق على استخدام الصوت</button>
-        <button type="button" className="jc-live-round" aria-label="ليس الآن" disabled={busy} onClick={onClose} data-testid="button-voice-consent-close"><X size={20} aria-hidden /></button>
-      </div>
-    </section>
+    <Sheet
+      open
+      onOpenChange={(open) => { if (!open && !busy) onClose(); }}
+      hideClose
+      width={440}
+      title="قبل أن تتكلم مع جاسم"
+      testId="voice-consent"
+      footer={
+        <div className="flex flex-col-reverse gap-2 sm:flex-row">
+          <Button variant="secondary" block disabled={busy} onClick={onClose} data-testid="button-voice-consent-close">ليس الآن</Button>
+          <Button block loading={busy} onClick={() => void agree()} data-testid="button-voice-consent-agree"><Mic size={18} aria-hidden />{call ? "أوافق وابدأ المكالمة" : "أوافق وتكلّم"}</Button>
+        </div>
+      }
+    >
+      <ul className="space-y-3">
+        {VOICE_NOTICE.map((line, index) => {
+          const Icon = ICONS[index] ?? FileText;
+          return <li key={line} className="flex gap-3 text-sm leading-6 text-text-secondary"><Icon size={18} aria-hidden className="mt-1 shrink-0 text-primary" /><span>{line}</span></li>;
+        })}
+      </ul>
+      <Link href="/privacy" className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold text-primary underline-offset-4 hover:underline">سياسة الخصوصية</Link>
+      {error && <InlineAlert tone="danger">{error}</InlineAlert>}
+    </Sheet>
   );
 }

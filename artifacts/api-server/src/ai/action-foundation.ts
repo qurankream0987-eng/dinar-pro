@@ -9,6 +9,7 @@
  * action is scoped to actor, action, resource, expected server state and expiry; any
  * newer conversation step or changed state invalidates it.
  */
+import { autoReviewOn } from "../lib/auto-review";
 import { announceOrder } from "../lib/order-events";
 import { randomUUID } from "node:crypto";
 import { and, count, desc, eq, gt, isNull, ne, sql } from "drizzle-orm";
@@ -16,7 +17,7 @@ import {
   CONVERSATION_ACTION_REGISTRY,
   type ConversationActionId,
 } from "@workspace/api-zod/conversation-runtime";
-import { aiResultSets, aiUiBlocks, conversations, db, driverProfiles, markets, messages, offers, orders, paymentIntents, providerConnections, providerCredentials, users } from "@workspace/db";
+import { aiResultSets, aiUiBlocks, conversations, courierFareProposals, db, driverProfiles, markets, messages, offers, orders, paymentIntents, providerConnections, providerCredentials, users } from "@workspace/db";
 import { isMarketAvailable, resolveMarket, type marketFor } from "../lib/markets";
 import {
   assertSellerEmployeeCapabilityTx,
@@ -27,7 +28,13 @@ import {
 import { buildListingUpdateBody, parseListingPriceMinor, updateOwnedListing } from "../lib/listing-management";
 import { addMarketplaceCartItem } from "../lib/marketplace-cart";
 import { METHOD_LABELS, deliveryOptions, selectDeliveryMethod, type DeliveryMethod } from "../lib/delivery";
-import { checkoutForActor } from "../routes/marketplace";
+import { checkoutForActor, orderClosingStepForActor, runOrderAction } from "../routes/marketplace";
+import { STEP_EFFECT, STEP_RULES, type OrderStep } from "./order-control-turn";
+import { afterAcceptance } from "../lib/direct-orders";
+import { answerFare, answerJob, answerProblem, cancelCarrier, deliverOwn, latestDeliveryOf, requestCarrier, runDispatch, type DeclineReason, type ProblemKind } from "../lib/order-delivery";
+import { DELIVERY_STEPS, DELIVERY_STEP_EFFECT, type DeliveryStep } from "./delivery-control-turn";
+import { setOrderContactConsent } from "../lib/order-contact-consent";
+import { confirmCourierFare, proposeCourierFare } from "../lib/courier-economics";
 import { createTestPaymentIntent, paymentSimulationEnabled } from "../routes/payments";
 import {
   DRIVER_STATUS_LABELS,
@@ -66,6 +73,10 @@ import {
   resolveCommercialUnitPrice,
   roleOf,
 } from "../lib/negotiations";
+import { notifyOfferParty } from "../lib/offer-notices";
+import { RIDE_DRIVER_ACTIONS, driverRideAction, passengerRideAction, requestRide } from "../lib/rides";
+import { rideRequests } from "@workspace/db";
+import { answerForSeller } from "../lib/sales-agent";
 import {
   directPurchaseAllowed,
   priceRepresentationOf,
@@ -294,7 +305,9 @@ export async function resolveReference(input: {
     const set = (await conversationSets(input.conversationId, input.marketId)).find(
       (candidate) => live(candidate) && isListingSet(candidate, input.actorId),
     );
-    const resourceId = set?.resourceIds[parsed.ordinal - 1];
+    // After sign-in a visitor's «اشتري العرض 3» resumes over the one listing they chose, kept with its number.
+    const restored = (set?.query as { restoredOrdinal?: unknown } | null)?.restoredOrdinal === parsed.ordinal;
+    const resourceId = set?.resourceIds[restored ? 0 : parsed.ordinal - 1];
     return set && resourceId ? { resourceId, resultSetId: set.id, ordinal: parsed.ordinal } : undefined;
   }
   if (parsed.deictic) return focusedResource(input.conversationId);
@@ -341,6 +354,10 @@ type ServerSnapshot = {
   /** NEXT G2: the actor's role and the listing title in an inquiry thread. */
   inquiryRole?: "BUYER" | "SELLER";
   inquiryTitle?: string;
+  /** Batch 2 of full chat control: the actor's role in the order an ORDER_STEP targets. */
+  orderRole?: "BUYER" | "SELLER";
+  /** The delivery steps by words: whether the actor is a party to the order or the driver carrying it. */
+  deliveryActor?: "PARTY" | "DRIVER";
 };
 
 type ActionDefinition = {
@@ -455,6 +472,80 @@ async function readOwnProfile(actorId: string, key: string, tx: any = db): Promi
   };
 }
 
+const ORDER_KEY = /^order:([0-9a-f-]{36})$/;
+async function readOrderForStep(actorId: string, key: string, tx: any = db): Promise<ServerSnapshot | undefined> {
+  const match = ORDER_KEY.exec(key);
+  if (!match) return undefined;
+  const [order] = await tx.select().from(orders).where(eq(orders.id, match[1]!));
+  if (!order || (order.buyerId !== actorId && order.sellerId !== actorId)) return undefined;
+  const [actor] = await tx.select({ status: users.status }).from(users).where(eq(users.id, actorId));
+  if (!actor) return undefined;
+  return {
+    actorStatus: actor.status,
+    actorMarketId: order.marketId,
+    resourceMarketId: order.marketId,
+    resourceStatus: order.status,
+    ownerId: actorId,
+    unitPriceMinor: null,
+    available: null,
+    version: `${order.status}:${order.updatedAt.toISOString()}`,
+    orderRole: order.sellerId === actorId ? "SELLER" : "BUYER",
+    inquiryTitle: String(order.data?.listingTitle ?? ""),
+  };
+}
+
+const DELIVERY_KEY = /^delivery:([0-9a-f-]{36})$/;
+async function readDeliveryForStep(actorId: string, key: string, tx: any = db): Promise<ServerSnapshot | undefined> {
+  const match = DELIVERY_KEY.exec(key);
+  if (!match) return undefined;
+  const [order] = await tx.select().from(orders).where(eq(orders.id, match[1]!));
+  if (!order) return undefined;
+  const row = await latestDeliveryOf(order.id);
+  const party = order.buyerId === actorId || order.sellerId === actorId;
+  if (!party && row?.driverId !== actorId) return undefined;
+  const [actor] = await tx.select({ status: users.status }).from(users).where(eq(users.id, actorId));
+  if (!actor) return undefined;
+  return {
+    actorStatus: actor.status, actorMarketId: order.marketId, resourceMarketId: order.marketId, resourceStatus: order.status, ownerId: actorId,
+    unitPriceMinor: null, available: null,
+    // The problem at the door is part of what was reviewed: a changed report needs a new look.
+    version: `${order.status}:${row?.id ?? "-"}:${row?.status ?? "-"}:${row?.fareState ?? "-"}:${row?.fareMinor ?? "-"}:${String((row?.receipt as Record<string, unknown> | undefined)?.jassimProblem ?? "-")}`,
+    deliveryActor: party ? "PARTY" : "DRIVER",
+    inquiryTitle: String(order.data?.listingTitle ?? ""),
+  };
+}
+const DISPATCH_KEY = /^dispatch:([0-9a-f-]{36}):([A-Z]{2})$/;
+async function readDispatch(actorId: string, key: string, tx: any = db): Promise<ServerSnapshot | undefined> {
+  const match = DISPATCH_KEY.exec(key);
+  if (!match || match[1] !== actorId) return undefined;
+  const [actor] = await tx.select({ status: users.status }).from(users).where(eq(users.id, actorId));
+  if (!actor) return undefined;
+  return { actorStatus: actor.status, actorMarketId: match[2]!, resourceMarketId: match[2]!, resourceStatus: "OPEN", ownerId: actorId, unitPriceMinor: null, available: null, version: "PLAN" };
+}
+const DRIVER_STEP_ACTION = { DRIVER_ACCEPT: "ACCEPT", DRIVER_DECLINE: "DECLINE", DRIVER_QUOTE: "QUOTE", DRIVER_WAY: "ON_THE_WAY", DRIVER_DONE: "DELIVERED", DRIVER_PROBLEM: "PROBLEM", DRIVER_AT_PICKUP: "AT_PICKUP", DRIVER_AT_DROPOFF: "AT_DROPOFF" } as const;
+
+const RIDE_NEW_KEY = /^ride:new:([0-9a-f-]{36}):([A-Z]{2})$/;
+const RIDE_KEY = /^ride:([0-9a-f-]{36})$/;
+async function readRideNew(actorId: string, key: string, tx: any = db): Promise<ServerSnapshot | undefined> {
+  const match = RIDE_NEW_KEY.exec(key);
+  if (!match || match[1] !== actorId) return undefined;
+  const [actor] = await tx.select({ status: users.status }).from(users).where(eq(users.id, actorId));
+  if (!actor) return undefined;
+  return { actorStatus: actor.status, actorMarketId: match[2]!, resourceMarketId: match[2]!, resourceStatus: "OPEN", ownerId: actorId, unitPriceMinor: null, available: null, version: "NEW" };
+}
+async function readRide(actorId: string, key: string, tx: any = db): Promise<ServerSnapshot | undefined> {
+  const match = RIDE_KEY.exec(key);
+  if (!match) return undefined;
+  const [row] = await tx.select({ ride: rideRequests, driverUserId: driverProfiles.userId }).from(rideRequests).innerJoin(driverProfiles, eq(driverProfiles.id, rideRequests.driverProfileId)).where(eq(rideRequests.id, match[1]!));
+  if (!row || (row.ride.passengerId !== actorId && row.driverUserId !== actorId)) return undefined;
+  const [actor] = await tx.select({ status: users.status }).from(users).where(eq(users.id, actorId));
+  if (!actor) return undefined;
+  return {
+    actorStatus: actor.status, actorMarketId: row.ride.marketId, resourceMarketId: row.ride.marketId, resourceStatus: "OPEN", ownerId: actorId, unitPriceMinor: null, available: null,
+    version: `${row.ride.status}:${row.ride.fareState ?? "-"}:${row.ride.fareMinor ?? "-"}`, deliveryActor: row.driverUserId === actorId ? "DRIVER" : "PARTY",
+  };
+}
+
 /** Only these names can ever be reviewed or executed; each delegates to an existing authority. */
 export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
   /**
@@ -511,6 +602,158 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
         .returning({ displayName: users.displayName });
       if (!row) throw fail(404, "الحساب غير موجود");
       return { displayName: row.displayName };
+    },
+  },
+  /** Batch 2 of full chat control: one party's order step, run by the order card's own authority. */
+  ORDER_STEP: {
+    required: ["targetResource", "step"],
+    requiresConfirmation: true,
+    read: readOrderForStep,
+    allowed: (snapshot, _actorId, input) => {
+      const rule = STEP_RULES[String(input.step) as OrderStep];
+      if (!rule) return "خطوة غير معروفة";
+      if (rule.role !== "EITHER" && rule.role !== snapshot.orderRole) return rule.role === "SELLER" ? "هذه الخطوة للبائع" : "هذه الخطوة للمشتري";
+      if (!rule.statuses.includes(snapshot.resourceStatus)) return "الطلب في حالة لا تسمح بهذه الخطوة الآن";
+      if (input.step === "HANDOVER_CODE" && !/^\d{4}$/u.test(String(input.code ?? ""))) return "اكتب رمز التسليم من أربعة أرقام";
+      if (input.step === "FARE_PROPOSE" && !/^\d{1,4}(?:\.\d{1,3})?$/u.test(String(input.amount ?? ""))) return "اكتب الأجرة رقمًا، مثل «اقترح أجرة التوصيل 3»";
+      return undefined;
+    },
+    reviewLines: (snapshot, input, market) => [
+      `الطلب: «${snapshot.inquiryTitle || "طلب"}»`,
+      ...(input.step === "HANDOVER_CODE" ? [`الرمز الذي كتبته: ${String(input.code)}`] : []),
+      ...(input.step === "FARE_PROPOSE" ? [`الأجرة المقترحة: ${String(input.amount)} ${market.currencyCode}`] : []),
+      STEP_EFFECT[String(input.step) as OrderStep],
+    ],
+    execute: async ({ actionId, actorId, market, resourceId, values }) => {
+      const orderId = ORDER_KEY.exec(resourceId)?.[1];
+      if (!orderId) throw fail(404, "الطلب غير موجود");
+      const step = String(values.step) as OrderStep;
+      const actor = { id: actorId };
+      if (step === "ACCEPT") {
+        // A direct order (0130) is accepted through its own steps: payment agreement and delivery.
+        const [row] = await db.select({ data: orders.data }).from(orders).where(eq(orders.id, orderId));
+        const direct = row?.data?.direct as { method?: string } | undefined;
+        if (direct?.method === "CLIQ") throw fail(409, "هذا الطلب يُدفع عبر كليك؛ اقبله من بطاقة الطلب لتكتب اسم حساب كليك");
+        const result = await runOrderAction({ actor, params: { id: orderId, action: "accept" }, body: {} });
+        if (result.expired) throw fail(409, "انتهت مهلة قبول الطلب وأُعيد المخزون");
+        if (direct) await afterAcceptance({ actorId, orderId, market });
+        return { orderId, status: "ACCEPTED" };
+      }
+      if (step === "DECLINE" || step === "CANCEL" || step === "RECEIVED") {
+        const action = step === "RECEIVED" ? "confirm" : "cancel";
+        const body = step === "RECEIVED" ? { received: true } : { reason: step === "DECLINE" ? "رفض البائع الطلب من المحادثة" : "ألغى المشتري الطلب من المحادثة" };
+        const result = await runOrderAction({ actor, params: { id: orderId, action }, body });
+        if (result.expired) throw fail(409, "انتهت مهلة قبول الطلب وأُعيد المخزون");
+        return { orderId, status: (result.order as { status?: string } | undefined)?.status ?? "" };
+      }
+      if (step === "SHARE_PHONE" || step === "SHARE_WHATSAPP" || step === "STOP_SHARING") {
+        const grant = step !== "STOP_SHARING";
+        await setOrderContactConsent({ actorId, orderId, marketId: market.id, phone: grant, whatsapp: step === "SHARE_WHATSAPP", confirmed: grant });
+        return { orderId, shared: grant };
+      }
+      if (step === "FARE_PROPOSE")
+        return db.transaction(async (tx) => ({ orderId, fare: await proposeCourierFare({ actorId, orderId, market, amount: String(values.amount), idempotencyKey: `chat-fare-${actionId}` }, tx) }));
+      if (step === "FARE_ACCEPT") {
+        const [proposal] = await db
+          .select({ id: courierFareProposals.id })
+          .from(courierFareProposals)
+          .where(and(eq(courierFareProposals.orderId, orderId), eq(courierFareProposals.status, "PENDING")))
+          .orderBy(desc(courierFareProposals.createdAt))
+          .limit(1);
+        if (!proposal) throw fail(409, "لا توجد أجرة مقترحة من المندوب بانتظار موافقتك");
+        return db.transaction(async (tx) => ({ orderId, fare: await confirmCourierFare({ actorId, orderId, market, proposalId: proposal.id }, tx) }));
+      }
+      const updated = await orderClosingStepForActor({ actorId, orderId, step, ...(step === "HANDOVER_CODE" ? { code: String(values.code) } : {}) });
+      return { orderId, status: updated.status };
+    },
+  },
+  /** Delivery steps by typing, voice or call (DINAR_DELIVERY_CHAT): the card's own authorities, after «نعم». */
+  DELIVERY_STEP: {
+    required: ["targetResource", "step", "summary"],
+    requiresConfirmation: true,
+    read: readDeliveryForStep,
+    allowed: (snapshot, _actorId, input) => {
+      const step = String(input.step);
+      if (!DELIVERY_STEPS.includes(step as DeliveryStep)) return "خطوة غير معروفة";
+      if (step.startsWith("DRIVER_") !== (snapshot.deliveryActor === "DRIVER")) return step.startsWith("DRIVER_") ? "هذه الخطوة لمن يوصل الطلب" : "هذه الخطوة لطرفي الطلب";
+      return undefined;
+    },
+    reviewLines: (snapshot, input) => [`الطلب: «${snapshot.inquiryTitle || "طلب"}»`, String(input.summary).slice(0, 300), DELIVERY_STEP_EFFECT[String(input.step) as DeliveryStep]],
+    execute: async ({ actorId, market, resourceId, values }) => {
+      const orderId = DELIVERY_KEY.exec(resourceId)?.[1];
+      if (!orderId) throw fail(404, "الطلب غير موجود");
+      const step = String(values.step) as DeliveryStep;
+      const input = { actorId, orderId, market };
+      if (step === "REQUEST") {
+        let address: { city: string; area: string; details: string } | undefined;
+        try { address = values.address ? JSON.parse(String(values.address)) : undefined; } catch { throw fail(400, "عنوان التوصيل غير مفهوم"); }
+        await requestCarrier({ ...input, option: String(values.option), ...(address ? { address } : {}) });
+      }
+      else if (step === "FARE_YES" || step === "FARE_NO") await answerFare({ ...input, accept: step === "FARE_YES", ...(step === "FARE_YES" ? { fare: Number(values.fare) } : {}) });
+      else if (step === "OWN_START" || step === "OWN_WAY") await deliverOwn({ ...input, step: step === "OWN_START" ? "START" : "ON_THE_WAY" });
+      else if (step === "CANCEL") await cancelCarrier(input);
+      else if (step === "PROBLEM_RETRY" || step === "PROBLEM_RETURN" || step === "PROBLEM_REASSIGN") await answerProblem({ ...input, decision: step === "PROBLEM_RETRY" ? "RETRY" : step === "PROBLEM_RETURN" ? "RETURN" : "REASSIGN" });
+      else {
+        const row = await latestDeliveryOf(orderId);
+        if (!row || row.driverId !== actorId) throw fail(409, "تغيّرت حالة التوصيل");
+        await answerJob({ actorId, id: row.id, market, action: DRIVER_STEP_ACTION[step], ...(step === "DRIVER_QUOTE" ? { fare: String(values.amount) } : {}), ...(step === "DRIVER_DONE" ? { code: String(values.code) } : {}), ...(step === "DRIVER_PROBLEM" ? { problem: String(values.problem) as ProblemKind } : {}), ...(step === "DRIVER_DECLINE" && values.reason ? { reason: String(values.reason) as DeclineReason } : {}) });
+      }
+      return { orderId, step };
+    },
+  },
+  /** The merchant's deliveries at once (DINAR_MERCHANT_DISPATCH): each planned order becomes a request, after «نعم». */
+  DELIVERY_DISPATCH: {
+    required: ["targetResource", "plan", "summary"],
+    requiresConfirmation: true,
+    read: readDispatch,
+    allowed: (_snapshot, _actorId, input) => {
+      try {
+        const plan = JSON.parse(String(input.plan));
+        return Array.isArray(plan) && plan.length && plan.length <= 30 ? undefined : "لا توجد طلبات لتوزيعها";
+      } catch {
+        return "خطة غير صالحة";
+      }
+    },
+    reviewLines: (_snapshot, input) => [...String(input.summary).split("\n").slice(0, 5), "يصل كل طلب لموصّله ليقبله أو يعتذر، كما من بطاقة الطلب. تُدفع الأجرة لكل موصّل مباشرة."],
+    execute: async ({ actorId, market, values }) => {
+      const text = (value: unknown, max: number) => typeof value === "string" && value.trim() && value.length <= max;
+      const plan = (JSON.parse(String(values.plan)) as { orderId: string; option: string; fee?: string | null; address?: { city: string; area: string; details: string } }[])
+        .filter((entry) => typeof entry?.orderId === "string" && /^[cd]:[A-Za-z0-9-]{8,80}$/u.test(String(entry.option)))
+        .map(({ orderId, option, fee, address }) => ({ orderId, option, ...(fee === null || (typeof fee === "string" && fee.length <= 200) ? { fee } : {}), ...(address && text(address.city, 80) && text(address.area, 80) && text(address.details, 300) ? { address: { city: address.city, area: address.area, details: address.details } } : {}) }));
+      return runDispatch(actorId, market, plan);
+    },
+  },
+  /** Jassim Ride (DINAR_JASSIM_RIDE): a trip asked of one verified passenger driver, after «نعم». */
+  RIDE_REQUEST: {
+    required: ["targetResource", "pickup", "dropoff", "driver", "summary"],
+    requiresConfirmation: true,
+    read: readRideNew,
+    allowed: () => undefined,
+    reviewLines: (_snapshot, input) => [...String(input.summary).split("\n").slice(0, 4), "يصل الطلب للسائق ليقبله أو يعتذر خلال 10 دقائق. يعرض أجرته وتقبلها قبل أن يبدأ، وتدفعها له مباشرة."],
+    execute: async ({ actorId, market, values }) => {
+      const place = (raw: unknown) => { const value = JSON.parse(String(raw)) as { city: string; area: string; details?: string }; return { city: String(value.city).slice(0, 100), area: String(value.area).slice(0, 100), details: value.details ? String(value.details).slice(0, 300) : null }; };
+      const { ride } = await requestRide({ passengerId: actorId, market, pickup: place(values.pickup), dropoff: place(values.dropoff), seats: Number(values.seats ?? 1), driverProfileId: String(values.driver) });
+      return { rideId: ride.id };
+    },
+  },
+  RIDE_STEP: {
+    required: ["targetResource", "step", "summary"],
+    requiresConfirmation: true,
+    read: readRide,
+    allowed: (snapshot, _actorId, input) => {
+      const step = String(input.step);
+      const driverStep = (RIDE_DRIVER_ACTIONS as string[]).includes(step);
+      if (!driverStep && !["FARE_YES", "FARE_NO", "CANCEL"].includes(step)) return "خطوة غير معروفة";
+      return driverStep === (snapshot.deliveryActor === "DRIVER") ? undefined : driverStep ? "هذه الخطوة لسائق المشوار" : "هذه الخطوة للراكب";
+    },
+    reviewLines: (_snapshot, input) => [String(input.summary).slice(0, 300)],
+    execute: async ({ actorId, resourceId, values }) => {
+      const rideId = RIDE_KEY.exec(resourceId)?.[1];
+      if (!rideId) throw fail(404, "المشوار غير موجود");
+      const step = String(values.step);
+      if ((RIDE_DRIVER_ACTIONS as string[]).includes(step)) await driverRideAction({ userId: actorId, rideId, action: step as (typeof RIDE_DRIVER_ACTIONS)[number], ...(values.amount ? { fare: String(values.amount) } : {}) });
+      else await passengerRideAction({ userId: actorId, rideId, action: step as "FARE_YES" | "FARE_NO" | "CANCEL", ...(step === "FARE_YES" && values.fare ? { fare: Number(values.fare) } : {}) });
+      return { rideId, step };
     },
   },
   /** NEXT G2: one buyer–seller message, sent verbatim only after its author confirms it. */
@@ -691,7 +934,7 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
             : snapshot.resourceStatus !== "COMPLETE"
               ? "المسودة ناقصة"
               : undefined,
-    reviewLines: () => ["يُنشر عبر نموذج النشر نفسه بعد التحقق من البيانات الحالية"],
+    reviewLines: () => ["يُنشر إعلانك بهذه البيانات فور موافقتك"],
     execute: async ({ actionId, actorId, resourceId }) => publishDraft({ actionId, actorId, draftId: resourceId }),
   },
   /** Block F4: a driver sends a complete DRAFT profile for administrator review. */
@@ -707,7 +950,7 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
           : snapshot.resourceStatus !== "DRAFT"
             ? `طلب التسجيل ${DRIVER_STATUS_LABELS[snapshot.resourceStatus] ?? ""} بالفعل`
             : undefined,
-    reviewLines: () => ["يُرسل الطلب لمراجعة إدارة جاسم؛ لا يُعتمد تلقائيًا"],
+    reviewLines: () => [autoReviewOn() ? "يُعتمد الطلب فور إرساله إن اكتملت بياناته" : "يُرسل الطلب لمراجعة إدارة جاسم؛ لا يُعتمد تلقائيًا"],
     execute: async ({ actorId, market, resourceId }) => {
       const profile = await submitDriverProfile({ userId: actorId, market, profileId: resourceId });
       return { driverProfileId: profile.id, status: profile.status };
@@ -779,7 +1022,9 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
     ],
     execute: async ({ actorId, market, resourceId, values }) => {
       const negotiation = await openNegotiation({ buyerId: actorId, listingId: resourceId, amountMinor: Number(values.amountMinor), quantity: Number(values.quantity), market });
-      return { negotiationId: negotiation.id, status: negotiation.status };
+      const sellerReply = await answerForSeller(negotiation.id, market);
+      if (!sellerReply) notifyOfferParty("deal.offer_new", negotiation.sellerId);
+      return { negotiationId: negotiation.id, status: negotiation.status, ...(sellerReply ? { sellerReply } : {}) };
     },
   },
   /** A buyer asks the seller for their price through the same negotiation authority. */
@@ -810,7 +1055,9 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
         quantity: Number(values.quantity),
         market,
       });
-      return { negotiationId: negotiation.id, status: negotiation.status };
+      const sellerReply = await answerForSeller(negotiation.id, market);
+      if (!sellerReply) notifyOfferParty("deal.offer_new", negotiation.sellerId);
+      return { negotiationId: negotiation.id, status: negotiation.status, ...(sellerReply ? { sellerReply } : {}) };
     },
   },
   /** G2: the seller answers a buyer's open offer with a counter amount. */
@@ -828,7 +1075,9 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
     ],
     execute: async ({ actorId, market, resourceId, values, expected }) => {
       const negotiation = await decideNegotiation({ actorId, negotiationId: resourceId, decision: "COUNTER", amountMinor: Number(values.amountMinor), market, expectedVersion: Number(expected.version) });
-      return { negotiationId: negotiation.id, status: negotiation.status };
+      const sellerReply = negotiation.buyerId === actorId ? await answerForSeller(negotiation.id, market) : null;
+      if (!sellerReply) notifyOfferParty(negotiation.buyerId === actorId ? "deal.offer_new" : "deal.offer_answered", otherParty(negotiation, actorId));
+      return { negotiationId: negotiation.id, status: negotiation.status, ...(sellerReply ? { sellerReply } : {}) };
     },
   },
   /** G2: the party the negotiation awaits accepts the amount on the table. */
@@ -844,6 +1093,7 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
     ],
     execute: async ({ actorId, market, resourceId, expected }) => {
       const negotiation = await decideNegotiation({ actorId, negotiationId: resourceId, decision: "ACCEPT", market, expectedVersion: Number(expected.version) });
+      notifyOfferParty("deal.offer_answered", otherParty(negotiation, actorId));
       return { negotiationId: negotiation.id, status: negotiation.status };
     },
   },
@@ -856,6 +1106,7 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
     reviewLines: (snapshot, _input, market) => [`المبلغ المعروض: ${money(snapshot.unitPriceMinor, market)}`, "يُغلق عرض السعر دون أي طلب"],
     execute: async ({ actorId, market, resourceId, expected }) => {
       const negotiation = await decideNegotiation({ actorId, negotiationId: resourceId, decision: "REJECT", market, expectedVersion: Number(expected.version) });
+      notifyOfferParty("deal.offer_answered", otherParty(negotiation, actorId));
       return { negotiationId: negotiation.id, status: negotiation.status };
     },
   },
@@ -975,6 +1226,8 @@ async function readNegotiationSnapshot(actorId: string, negotiationId: string, t
     negotiationRole: role,
   };
 }
+
+const otherParty = (row: { buyerId: string; sellerId: string }, actorId: string) => (row.buyerId === actorId ? row.sellerId : row.buyerId);
 
 function negotiationTurnAllowed(role?: "BUYER" | "SELLER") {
   return (snapshot: ServerSnapshot) => {

@@ -3,7 +3,9 @@
  * bullet and numbered lists, simple tables, bold and inline code. It produces data only; the
  * renderer builds React elements from it, so no answer text is ever treated as HTML.
  */
-export type Inline = { kind: "text" | "bold" | "italic" | "code"; text: string };
+import { isFormula } from "./math-text";
+
+export type Inline = { kind: "text" | "bold" | "italic" | "code" | "math"; text: string };
 export type RichBlock =
   | { kind: "paragraph"; lines: Inline[][] }
   | { kind: "quote"; lines: Inline[][] }
@@ -11,18 +13,28 @@ export type RichBlock =
   | { kind: "heading"; level: 3 | 4; inline: Inline[] }
   | { kind: "list"; ordered: boolean; items: Inline[][] }
   | { kind: "code"; language: string; code: string }
+  | { kind: "math"; source: string }
   | { kind: "table"; header: Inline[][]; rows: Inline[][][] };
 
 export function parseInline(text: string): Inline[] {
   const parts: Inline[] = [];
-  const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|(?<![\w*])\*(?![\s*])[^*\n]+?(?<!\s)\*(?![\w*]))/gu;
+  const pattern = /(`[^`\n]+`|\$\$[^$\n]+\$\$|\\\([^\n]+?\\\)|\$(?![\s$])[^$\n]+?(?<!\s)\$(?![\d$])|\*\*[^*\n]+\*\*|(?<![\w*])\*(?![\s*])[^*\n]+?(?<!\s)\*(?![\w*]))/gu;
   let last = 0;
   for (const match of text.matchAll(pattern)) {
     const index = match.index ?? 0;
     if (index > last) parts.push({ kind: "text", text: text.slice(last, index) });
     const token = match[0];
+    const formula = token.startsWith("$$") || token.startsWith("\\(") ? token.slice(2, -2).trim() : token.startsWith("$") ? token.slice(1, -1) : undefined;
+    // A pair of prices is not a formula: the text stays as written.
+    if (token.startsWith("$") && !token.startsWith("$$") && !isFormula(formula!)) {
+      parts.push({ kind: "text", text: token });
+      last = index + token.length;
+      continue;
+    }
     parts.push(
-      token.startsWith("`")
+      formula !== undefined
+        ? { kind: "math", text: formula }
+        : token.startsWith("`")
         ? { kind: "code", text: token.slice(1, -1) }
         : token.startsWith("**")
           ? { kind: "bold", text: token.slice(2, -2) }
@@ -54,6 +66,10 @@ export function textDirection(text: string): "rtl" | "ltr" | undefined {
   return LATIN_LETTER.test(text) ? "ltr" : undefined;
 }
 export const inlineText = (parts: Inline[]) => parts.map((part) => part.text).join("");
+/** A formula on its own line or lines: $$…$$ or \[…\]. */
+const MATH_LINE = /^\s*(?:\$\$(.+?)\$\$|\\\[(.+?)\\\])\s*$/u;
+const MATH_OPEN = /^\s*(\$\$|\\\[)\s*$/u;
+const MATH_LINES = 12;
 const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$/u;
 
 const cells = (line: string) =>
@@ -96,6 +112,23 @@ export function parseRichText(body: string): RichBlock[] {
       while (index < lines.length && !FENCE.test(lines[index]!)) code.push(lines[index++]!);
       blocks.push({ kind: "code", language: fence[1] ?? "", code: code.join("\n") });
       continue;
+    }
+    const formula = line.match(MATH_LINE);
+    if (formula) {
+      flush();
+      blocks.push({ kind: "math", source: (formula[1] ?? formula[2])!.trim() });
+      continue;
+    }
+    const opened = line.match(MATH_OPEN);
+    if (opened) {
+      const end = opened[1] === "$$" ? "$$" : "\\]";
+      const close = lines.findIndex((next, position) => position > index && next.trim() === end);
+      if (close > index + 1 && close - index <= MATH_LINES) {
+        flush();
+        blocks.push({ kind: "math", source: lines.slice(index + 1, close).join(" ").trim() });
+        index = close;
+        continue;
+      }
     }
     if (TABLE_ROW.test(line) && TABLE_RULE.test(lines[index + 1] ?? "")) {
       flush();

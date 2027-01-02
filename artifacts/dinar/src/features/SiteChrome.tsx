@@ -56,9 +56,10 @@ const NAV = [
   },
 ];
 
-/** G-16: «طلباتي» only when the server runs CHECKOUT; standalone UI tests have no provider. */
+/** G-16: «طلباتي» only when orders exist (CHECKOUT, or direct orders); standalone UI tests have no provider. */
 function useVisibleNav() {
-  const checkout = useAccount()?.checkoutEnabled === true;
+  const account = useAccount();
+  const checkout = account?.checkoutEnabled === true || account?.directOrders === true;
   return checkout ? NAV : NAV.filter((item) => item.href !== "/orders");
 }
 
@@ -355,7 +356,7 @@ export function TopBar({ location, minimal }: { location: string; minimal: boole
           href="/"
           data-testid="link-brand"
           aria-label="JassimAI — الرئيسية"
-          className="shrink-0 rounded-md lg:hidden"
+          className={cn("shrink-0 rounded-md", !minimal && "lg:hidden")}
         >
           <BrandMark
             size={34}

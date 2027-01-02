@@ -5,6 +5,7 @@
  * DINAR general marketplace API with seller-defined listing prices
  * OpenAPI spec version: 0.1.0
  */
+import type { ConnectCatalogReceiptPrices } from './connectCatalogReceiptPrices';
 import type { ConnectCatalogReceiptWebsiteStatus } from './connectCatalogReceiptWebsiteStatus';
 
 export interface ConnectCatalogReceipt {
@@ -17,6 +18,7 @@ export interface ConnectCatalogReceipt {
   accepted: number;
   duplicate: boolean;
   internalListingsCreated: 0;
+  prices?: ConnectCatalogReceiptPrices;
   source?: 'WEBSITE';
   websiteStatus?: ConnectCatalogReceiptWebsiteStatus;
   /**

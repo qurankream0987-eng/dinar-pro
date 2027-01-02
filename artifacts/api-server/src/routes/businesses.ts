@@ -4,11 +4,12 @@
  * from the owner's private records (contact numbers, verification documents, analytics,
  * audit, internal notes) is exposed. A suspended, closed or unpublished business is a 404.
  */
+import { approvedByCode } from "../lib/auto-review";
 import { Router } from "express";
 import { GetBusinessStorefrontResponse } from "@workspace/api-zod";
 import { searchMarketplaceListings } from "../lib/marketplace-listings";
 import { assertMarketActive, marketFor } from "../lib/markets";
-import { businessPublicListingIds, publicBusiness } from "../lib/business-catalog";
+import { businessPublicListingIds, publicStore } from "../lib/business-catalog";
 import { d2BusinessIdentity } from "../lib/d2-business-identity";
 
 const router = Router();
@@ -37,7 +38,7 @@ function publicProfile(profile: Record<string, unknown>) {
 router.get("/businesses/:id/storefront", async (req, res) => {
   const market = await marketFor(req);
   assertMarketActive(market);
-  const business = await publicBusiness(req.params.id, market.id);
+  const business = await publicStore(req.params.id, market.id);
   if (!business) throw fail(404, "النشاط غير موجود");
   // Only this business's linked, published listings; the search applies the same live
   // eligibility rules (policy, seller status, stock, suspension) the marketplace enforces.
@@ -73,7 +74,8 @@ router.get("/businesses/:id/storefront", async (req, res) => {
     operatingMode: business.operatingMode,
     marketId: market.id,
     currency: market.currencyCode,
-    verified: true,
+    // Accepted by code, not by a person: shown as a business on Jassim, without the badge.
+    verified: !(await approvedByCode([business.d2BusinessId!])).size,
     verificationStatus: "VERIFIED",
     profile: publicProfile(business.profile ?? {}),
     // Only published listings of an ACTIVE business; publicBusiness already enforced ACTIVE.

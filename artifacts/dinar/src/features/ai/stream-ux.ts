@@ -82,7 +82,7 @@ export function reconcileCompletedTurn(
   for (const msg of current) {
     const mapped =
       msg.id === localUserId
-        ? serverUser
+        ? { ...(msg.fromCard ? { fromCard: msg.fromCard } : {}), ...serverUser }
         : msg.id === localAssistantId
           ? finalAssistant
           : msg;
@@ -91,6 +91,35 @@ export function reconcileCompletedTurn(
     next.push(mapped);
   }
   return next;
+}
+
+/**
+ * The page keeps its own copy of the messages while people talk; the server's re-read after each turn
+ * says where an earlier price offer stands now. Only that card's state is taken from it: a cancelled,
+ * sent or passed review never keeps a live button, and nothing else on screen moves.
+ */
+export function withOfferStates(local: AiMessage[], server: AiMessage[] | undefined): AiMessage[] {
+  if (!server?.length) return local;
+  const read = new Map(server.map((message) => [message.id, message]));
+  let changed = false;
+  const next = local.map((message) => {
+    const now = read.get(message.id);
+    if (!now || now === message || now.blocks.length !== message.blocks.length) return message;
+    let moved = false;
+    const blocks = message.blocks.map((block, index) => {
+      const fresh = now.blocks[index];
+      if (block.type !== "SURFACE" || fresh?.type !== "SURFACE" || !block.payload.negotiation || !fresh.payload.negotiation) return block;
+      if (JSON.stringify(block.payload.negotiation) === JSON.stringify(fresh.payload.negotiation)) return block;
+      moved = true;
+      return { ...block, payload: { ...block.payload, negotiation: fresh.payload.negotiation } } as AiUiBlock;
+    });
+    // The line under the card is the same step's receipt: it says what became of it, not that it still waits.
+    const receipts = now.receipts?.length && message.receipts?.length && JSON.stringify(now.receipts) !== JSON.stringify(message.receipts) ? now.receipts : undefined;
+    if (!moved && !receipts) return message;
+    changed = true;
+    return { ...message, blocks, ...(receipts ? { receipts } : {}) };
+  });
+  return changed ? next : local;
 }
 
 /**
@@ -118,7 +147,7 @@ export function preserveInterruptedTurn(
 
 export function deriveStreamUxState(input: {
   streaming: boolean;
-  stage: "uploading" | "understanding" | "searching" | null;
+  stage: "uploading" | "understanding" | "searching" | "searchingWeb" | null;
   hasPartialBody: boolean;
   hasPendingVerification: boolean;
   hasInterruptedPartial: boolean;
@@ -127,7 +156,7 @@ export function deriveStreamUxState(input: {
 }): StreamUxPhase {
   if (input.hasPendingVerification) return "RECOVERABLE_ERROR";
   if (input.streaming) {
-    if (input.stage === "searching") return "WAITING_FOR_CARDS";
+    if (input.stage === "searching" || input.stage === "searchingWeb") return "WAITING_FOR_CARDS";
     if (input.hasPartialBody) return "ACTIVE_STREAMING";
     return "INITIAL_LOADING";
   }

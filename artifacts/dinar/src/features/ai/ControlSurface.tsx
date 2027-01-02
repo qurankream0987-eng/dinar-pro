@@ -2,14 +2,16 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { ActiveConversationContext } from "./active-conversation-context";
 export { ActiveConversationContext };
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, CircleAlert, Download, Globe2, Moon, Monitor, Sun, UserRound } from "lucide-react";
+import { Bell, Check, CircleAlert, Download, Globe2, MessageSquarePlus, Mic, Moon, Monitor, Sun, Trash2, UserRound } from "lucide-react";
 import { acknowledgeAiControlAction } from "@workspace/api-client-react";
 import { ProductControlPayload } from "@workspace/api-zod/conversation-runtime";
 import { Button } from "@/ui/Button";
+import { SupplyOrderCard } from "@/features/ai/SupplyOrderCard";
 import { api, useAccount } from "@/account/Account";
 import { Input } from "@/ui/Field";
 import { friendlyError } from "@/lib/errors";
 import { setThemePreference, type ThemePreference } from "@/lib/theme";
+import { enablePushFromUserAction } from "@/push/pushClient";
 
 /**
  * Universal product control in the conversation: theme, browsing market, profile name and
@@ -188,12 +190,73 @@ function Notice({ control, active, onSend }: { control: Extract<ControlPayload, 
         <span>{control.title}</span>
       </h3>
       {control.lines.map((line) => <p key={line} className="leading-6 text-muted-foreground">{line}</p>)}
+      {control.download && (
+        <a href={control.download.href} download className="inline-flex min-h-11 items-center rounded-xl border px-4 font-semibold text-primary" data-testid="control-download">
+          {control.download.label}
+        </a>
+      )}
+      {control.supplyOrder && <SupplyOrderCard planId={control.supplyOrder} />}
       {control.options && active && onSend && (
         <div className="flex flex-wrap gap-2 pt-1">
           {control.options.map((option) => (
             <Button key={option.message} size="sm" variant="secondary" onClick={() => onSend(option.message)} data-testid="control-option">{option.label}</Button>
           ))}
         </div>
+      )}
+    </section>
+  );
+}
+
+const DEVICE_ICON = { ENABLE_PUSH: Bell, OPEN_NOTIFICATION_SETTINGS: Bell, NEW_CONVERSATION: MessageSquarePlus, DELETE_CONVERSATION: Trash2, OPEN_VOICE_SETTINGS: Mic } as const;
+const PUSH_RESULT = {
+  ENABLED: "فُعّلت الإشعارات على هذا الجهاز.",
+  DENIED: "رفض المتصفح الإذن. اسمح بالإشعارات لهذا الموقع من إعدادات المتصفح ثم اضغط مرة أخرى.",
+  UNAVAILABLE: "هذا المتصفح أو الجهاز لا يدعم الإشعارات هنا. جرّب تثبيت جاسم كتطبيق ثم اضغط مرة أخرى.",
+} as const;
+
+/**
+ * A step only this device can take. Opening a new conversation runs once on the newest card;
+ * notification permission waits for the tap (browsers refuse it otherwise); deletion opens the
+ * page's own confirmation dialog, which asks before anything is deleted.
+ */
+function DeviceAction({ control, active }: { control: Extract<ControlPayload, { view: "DEVICE_ACTION" }>; active: boolean }) {
+  const conversationId = useContext(ActiveConversationContext);
+  const [result, setResult] = useState("");
+  const [busy, setBusy] = useState(false);
+  const started = useRef(false);
+  const type = control.clientAction.type;
+  const run = async () => {
+    if (type === "ENABLE_PUSH") {
+      setBusy(true);
+      try {
+        setResult(PUSH_RESULT[await enablePushFromUserAction()]);
+      } catch {
+        setResult(PUSH_RESULT.UNAVAILABLE);
+      } finally {
+        setBusy(false);
+      }
+    } else if (type === "OPEN_NOTIFICATION_SETTINGS") window.dispatchEvent(new CustomEvent("dinar:open-notification-settings"));
+    else if (type === "OPEN_VOICE_SETTINGS") window.dispatchEvent(new CustomEvent("dinar:settings"));
+    else if (type === "NEW_CONVERSATION") window.dispatchEvent(new CustomEvent("dinar:new-conversation"));
+    else if (type === "DELETE_CONVERSATION" && conversationId) window.dispatchEvent(new CustomEvent("dinar:delete-conversation", { detail: { id: conversationId } }));
+  };
+  useEffect(() => {
+    // Asked for in words, done at once on the newest card; a reloaded card only offers its button.
+    if (!active || started.current || (type !== "NEW_CONVERSATION" && type !== "OPEN_NOTIFICATION_SETTINGS" && type !== "DELETE_CONVERSATION")) return;
+    started.current = true;
+    void run();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, type]);
+  const Icon = DEVICE_ICON[type];
+  return (
+    <section dir="rtl" aria-label={control.title} data-testid="control-device" data-action={type} className="ai-surface space-y-2 text-sm">
+      <h3 className="flex items-center gap-2 font-semibold"><Icon size={16} aria-hidden />{control.title}</h3>
+      {control.lines.map((line) => <p key={line} className="leading-6 text-muted-foreground">{line}</p>)}
+      {result && <p role="status" className="text-xs" data-testid="control-device-result">{result}</p>}
+      {result !== PUSH_RESULT.ENABLED && (
+        <Button size="sm" {...(type === "DELETE_CONVERSATION" ? { variant: "secondary" as const } : {})} disabled={busy} onClick={() => void run()} data-testid="control-device-button">
+          {busy ? "لحظة…" : control.buttonLabel}
+        </Button>
       )}
     </section>
   );
@@ -211,6 +274,8 @@ export function ControlSurface({ control, resultSetId, active, onSend }: { contr
       return <ProfileSurface control={control} active={active} onSend={onSend} />;
     case "PRIVACY_EXPORT":
       return <PrivacyExport control={control} />;
+    case "DEVICE_ACTION":
+      return <DeviceAction control={control} active={active} />;
     default:
       return <Notice control={control} active={active} onSend={onSend} />;
   }

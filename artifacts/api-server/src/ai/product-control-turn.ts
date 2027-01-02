@@ -12,6 +12,11 @@
  * The model may name a capability (PRODUCT_CAPABILITY_CATALOG); the server re-enters here
  * with that capability's canonical utterance, so a suggestion never executes anything itself.
  */
+import { decideRideStep } from "./ride-turn";
+import { executeSupplyOrderTurn } from "./supply-order-turn";
+import { executeShopWordsTurn } from "./shop-words-turn";
+import { executeSheetTemplateTurn } from "./sheet-template-turn";
+import { executeBulkCompareTurn } from "./bulk-compare-turn";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { countries } from "@workspace/global";
@@ -36,6 +41,10 @@ import { shareBusinessPickupPoint, shareLocationWithAssignedDriver } from "./del
 import { draftPublicBusinessLocation } from "./inquiry-turn";
 import { executeRegisteredTool, type ToolResult } from "./tool-registry";
 import { executePrivacyTurn } from "./privacy-turn";
+import { executeSettingsControlTurn } from "./settings-control-turn";
+import { decideOrderStep, executeOrderControlTurn } from "./order-control-turn";
+import { decideDeliveryStep, executeDeliveryControlTurn } from "./delivery-control-turn";
+import { executeConnectStatusTurn } from "./connect-status-turn";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
 type Turn = { tool: string; version: number; result: ToolResult };
@@ -428,7 +437,35 @@ export async function executeProductControlTurn(input: Input): Promise<Turn | nu
   if (!input.actorId) return null;
   const actor = { ...input, actorId: input.actorId };
 
-  if (CONFIRM.test(text) || CANCEL.test(text)) return decide(actor, CONFIRM.test(text) ? "CONFIRM" : "CANCEL");
+  if (CONFIRM.test(text) || CANCEL.test(text)) {
+    const decision = CONFIRM.test(text) ? "CONFIRM" : "CANCEL";
+    return (await decide(actor, decision)) ?? (await decideOrderStep(actor, decision)) ?? (await decideDeliveryStep(actor, decision)) ?? (await decideRideStep(actor, decision));
+  }
+
+  const template = executeSheetTemplateTurn(text);
+  if (template) return template;
+  // Bulk price comparison across suppliers (DINAR_BULK_COMPARE): search and arithmetic in code, no model.
+  const bulk = await executeBulkCompareTurn({ message: actor.message ?? text, market: actor.market, actorId: actor.actorId });
+  if (bulk) return bulk;
+  // A shop's list from several suppliers in one card (DINAR_COMBINED_ORDER).
+  const supply = await executeSupplyOrderTurn({ conversationId: actor.conversationId, message: actor.message, market: actor.market, actorId: actor.actorId });
+  if (supply) return supply;
+  // «ضيفلي 10 كراتين», «زيدلي كمان 5», «طلبي المعتاد» about that list (DINAR_SHOP_WORDS).
+  const shop = await executeShopWordsTurn({ conversationId: actor.conversationId, message: actor.message, market: actor.market, actorId: actor.actorId });
+  if (shop) return shop;
+
+  // Delivery steps by typing or voice, before the older courier fare words (DINAR_DELIVERY_CHAT).
+  const deliveryStep = await executeDeliveryControlTurn(actor, text);
+  if (deliveryStep) return deliveryStep;
+  // Order steps by typing: accept, decline, cancel, received, handover code (DINAR_CHAT_FULL_CONTROL).
+  const orderStep = await executeOrderControlTurn(actor, text);
+  if (orderStep) return orderStep;
+  const connectStatus = await executeConnectStatusTurn(actor, text);
+  if (connectStatus) return connectStatus;
+
+  // Notifications, smart ads, voice, public city/area and this conversation (DINAR_CHAT_FULL_CONTROL).
+  const settings = await executeSettingsControlTurn({ conversationId: input.conversationId, message: input.message, actorId: input.actorId }, text);
+  if (settings) return settings;
 
   const location = locationRecipientRequest(input.message);
   if (location) return locationTurn(actor, location);

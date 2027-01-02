@@ -9,7 +9,8 @@ import { randomUUID } from "node:crypto";
 import { pool } from "@workspace/db";
 import app from "../src/app";
 import type { ConversationModelGateway } from "../src/ai/model-gateway";
-import { GUEST_DAY_EXHAUSTED_MESSAGE } from "../src/routes/ai";
+import { BASIC_MODE_NOTE, GUEST_DAY_EXHAUSTED_MESSAGE } from "../src/routes/ai";
+import { searchMarketplaceListings } from "../src/lib/marketplace-listings";
 import { aiUsageSummary, guestIdUsageKey, reserveAiUsage, settleAiUsage, type AiUsageOwner } from "../src/lib/ai-usage";
 import { clearGuestId, GUEST_ID_COOKIE, countGuestAddressReply, guestAddressDayLimited, guestIdFor, secondsToUtcMidnight } from "../src/lib/guest-policy";
 import { marketFor } from "../src/lib/markets";
@@ -201,6 +202,42 @@ await test("GP2-8 a guest market search is not counted", async () => {
   const second = await guestTurn(ip, start.cookie, "ابحث عن سماعات");
   assert.equal(second.status, 200, second.raw);
   assert.equal(await usedToday(start.cookie), 0, "searching the market does not use the allowance");
+});
+
+await test("GP2-9 basic mode: a visitor whose replies are spent still gets the market searched with their words", async () => {
+  // A word that alone finds listings in this market, from the fixtures themselves.
+  const shown = await searchMarketplaceListings(market, { conversational: true, sponsoredPlacement: false, limit: 50, search: "" });
+  let word: string | undefined;
+  for (const candidate of shown.flatMap((item) => String(item.title).split(/\s+/u)))
+    if ([...candidate].length >= 4 && /^[\u0621-\u064A]+$/u.test(candidate) && !["اختبار", "تطوير"].includes(candidate) &&
+      (await searchMarketplaceListings(market, { conversational: true, sponsoredPlacement: false, limit: 1, search: candidate })).length) { word = candidate; break; }
+  assert.ok(word, "the fixtures publish a listing with a searchable word");
+  const sentence = `${word} مناسب لأخي الصغير في البيت، شو بتنصحني؟`;
+  const ip = freshIp();
+  let turn = await guestTurn(ip, "");
+  const cookie = turn.cookie;
+  for (let index = 1; index < 10; index += 1) turn = await guestTurn(ip, cookie);
+  assert.equal(await usedToday(cookie), 10);
+  const before = process.env.DINAR_SEARCH_BASIC_MODE;
+  try {
+    delete process.env.DINAR_SEARCH_BASIC_MODE;
+    const off = await guestTurn(ip, cookie, sentence);
+    assert.ok(exhausted(off.raw), "off: the refusal as before");
+    process.env.DINAR_SEARCH_BASIC_MODE = "true";
+    const calls = modelCalls.length;
+    const on = await guestTurn(ip, cookie, sentence);
+    assert.equal(on.status, 200, on.raw);
+    assert.ok(on.raw.includes(BASIC_MODE_NOTE.slice(0, 20)), on.raw.slice(0, 300));
+    assert.ok(on.raw.includes("LISTING_RESULTS"), "the market's own results");
+    assert.ok(!exhausted(on.raw));
+    assert.equal(modelCalls.length, calls, "no model is asked");
+    assert.equal(await usedToday(cookie), 10, "nothing is counted");
+    const nothing = await guestTurn(ip, cookie, "ما عاصمة اليابان؟");
+    assert.ok(exhausted(nothing.raw), "words that name nothing on sale keep the refusal");
+  } finally {
+    if (before === undefined) delete process.env.DINAR_SEARCH_BASIC_MODE;
+    else process.env.DINAR_SEARCH_BASIC_MODE = before;
+  }
 });
 
 server.close();

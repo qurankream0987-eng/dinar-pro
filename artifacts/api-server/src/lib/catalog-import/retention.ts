@@ -43,7 +43,7 @@ export const CATALOG_IMPORT_RETENTION = {
 
 export const CATALOG_IMPORT_PREFIX = "catalog-imports";
 const uuid = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
-const canonical = new RegExp(`^/objects/${CATALOG_IMPORT_PREFIX}/(${uuid})/(${uuid})/(?:source\\.pdf|[A-Za-z0-9_-]{1,40}\\.png)$`, "i");
+const canonical = new RegExp(`^/objects/${CATALOG_IMPORT_PREFIX}/(${uuid})/(${uuid})/(?:source\\.(?:pdf|xlsx|csv)|[A-Za-z0-9_-]{1,60}\\.(?:png|jpg|webp))$`, "i");
 const ownerPattern = new RegExp(`^${uuid}$`, "i");
 const intentPattern = new RegExp(`^/objects/${CATALOG_IMPORT_PREFIX}/(${uuid})/(${uuid})/publish-(${uuid})\\.intent$`, "i");
 
@@ -51,7 +51,7 @@ const intentPattern = new RegExp(`^/objects/${CATALOG_IMPORT_PREFIX}/(${uuid})/(
 export const publishIntentPath = (ownerId: string, importId: string, listingId: string) =>
   `/objects/${CATALOG_IMPORT_PREFIX}/${ownerId}/${importId}/publish-${listingId}.intent`;
 /** The sealed listing photo an approval creates for this listing id (one per attempt, never reused). */
-export const catalogPhotoSnapshotPath = (ownerId: string, listingId: string) => `/objects/listing-photos/${ownerId}/sealed-${listingId}.png`;
+export const catalogPhotoSnapshotPath = (ownerId: string, listingId: string, extension = "png") => `/objects/listing-photos/${ownerId}/sealed-${listingId}.${extension}`;
 
 type Row = typeof catalogImports.$inferSelect;
 type Storage = Pick<ObjectStorageService, "listObjectEntityFiles" | "getObjectEntityFile" | "trySetObjectEntityAclPolicy">;
@@ -104,7 +104,7 @@ async function deletePaths(paths: string[], storage: Storage) {
 }
 
 /** Items without their working-copy photos (the card then shows no image for them). */
-const withoutPhotos = (items: unknown) => ((items as StoredItem[]) ?? []).map(({ imagePath: _drop, ...item }) => item);
+const withoutPhotos = (items: unknown) => ((items as StoredItem[]) ?? []).map(({ imagePath: _drop, photoUrl: _link, sharedFrom: _shared, ...item }) => item);
 
 export type CatalogImportSweepResult = { expired: number; finishedPurged: number; filesDeleted: number; orphansDeleted: number; intentsResolved: number; photosRemoved: number };
 
@@ -136,8 +136,8 @@ export async function resolvePublishIntents(paths: string[], storage: Storage = 
           }
         }
         const [listed] = await tx.select({ id: offers.id }).from(offers).where(eq(offers.id, listingId)).limit(1);
-        if (!listed) {
-          const photo = catalogPhotoSnapshotPath(ownerId, listingId);
+        if (!listed) for (const extension of ["png", "jpg", "webp"]) {
+          const photo = catalogPhotoSnapshotPath(ownerId, listingId, extension);
           if (!(await referencedByListings([photo])).has(photo)) {
             try {
               await storage.trySetObjectEntityAclPolicy(photo, { owner: ownerId, visibility: "private" });

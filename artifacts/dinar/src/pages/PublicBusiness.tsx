@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useLocation, useParams } from "wouter";
 import { BadgeCheck, MessagesSquare, Clock, MapPin, Store } from "lucide-react";
 import { api } from "@/account/Account";
+import { usePageTitle } from "@/lib/use-page-title";
 import { OfferCard, OfferGrid, OfferGridSkeleton } from "@/features/OfferCard";
 import { fulfilment as fulfilmentOf, type Offer } from "@/lib/marketplace";
 import { Button } from "@/ui/Button";
@@ -52,6 +53,8 @@ export default function PublicBusinessPage() {
     staleTime: 30_000,
     retry: false,
   });
+
+  usePageTitle(business.data?.name);
 
   const openListingInChat = useCallback(
     (title: string) => {
