@@ -598,6 +598,7 @@ export * from './readinessStatus';
 export * from './readinessStatusChecks';
 export * from './readinessStatusChecksConfiguration';
 export * from './readinessStatusChecksDatabase';
+export * from './readinessStatusChecksMarketSpend';
 export * from './readinessStatusChecksMigrations';
 export * from './readinessStatusChecksPhoneVerification';
 export * from './readinessStatusChecksPremiumAds';

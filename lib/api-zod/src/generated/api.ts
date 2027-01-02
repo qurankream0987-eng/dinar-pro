@@ -424,7 +424,8 @@ export const ReadinessCheckResponse = zod.object({
   "configuration": zod.enum(['ready', 'invalid']),
   "phoneVerification": zod.enum(['ready', 'deferred', 'not_configured']).describe('deferred = no SMS provider, sessions require a verified email (DEFERRED_WITH_VERIFIED_EMAIL); counts as ready.'),
   "push": zod.enum(['disabled', 'not_configured', 'configured']).optional().describe('Informational only (G-15, flag DINAR_PUSH); never affects readiness.'),
-  "premiumAds": zod.enum(['off', 'ready', 'no_plan_available', 'unchecked']).optional().describe('Informational only, present only while DINAR_PREMIUM_ADS_GATE is on; no_plan_available = the gate is on and an open market sells no active Jassim Go or Jassim Pro plan. Never affects readiness.')
+  "premiumAds": zod.enum(['off', 'ready', 'no_plan_available', 'unchecked']).optional().describe('Informational only, present only while DINAR_PREMIUM_ADS_GATE is on; no_plan_available = the gate is on and an open market sells no active Jassim Go or Jassim Pro plan. Never affects readiness.'),
+  "marketSpend": zod.enum(['capped', 'over_cap', 'unchecked']).optional().describe('Informational only, present together with premiumAds; over_cap = an Arab market other than Jordan may spend more on the model than the owner\'s monthly cap. Never affects readiness.')
 })
 })
 

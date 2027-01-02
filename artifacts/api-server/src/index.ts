@@ -28,6 +28,7 @@ import { sweepBirdRewardContacts } from "./lib/ads/jassim-bird";
 import { startConnectCatalogRefresh } from "./connect/catalog-refresh";
 import { ensureDemoMarket } from "./lib/demo-market";
 import { startTestPaymentsCleanup } from "./lib/test-payments";
+import { ensureMarketSpendCaps } from "./lib/arab-markets-open";
 import { ensureArabPlans } from "./lib/arab-plans-open";
 import { closeTrialAccounts } from "./lib/trial-accounts";
 import { sweepDealThreads } from "./lib/deal-thread";
@@ -177,7 +178,7 @@ startTestPaymentsCleanup();
 void reportPaymentReadiness().then(() => ensureDemoMarket());
 // Owner-approved chat allowances (lib/approved-chat-allowances.ts), only with DINAR_APPROVED_CHAT_ALLOWANCES=true.
 // Then Go and Pro in every open Arab market (lib/arab-plans-open.ts); in turn, as both write the market's policy.
-void applyApprovedChatAllowances().then(() => ensureArabPlans());
+void applyApprovedChatAllowances().then(() => ensureMarketSpendCaps()).then(() => ensureArabPlans());
 // Acceptance only: trial accounts of an earlier test are closed (lib/trial-accounts.ts).
 void closeTrialAccounts();
 const server = app.listen(port, (err) => {

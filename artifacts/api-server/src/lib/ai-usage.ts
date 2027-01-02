@@ -299,6 +299,7 @@ export async function reserveAiUsage(input: {
         purpose: input.resource,
         resource: input.resource,
         policy,
+        marketId: input.owner.market.id,
         usageReservationId: row!.id,
         expectedModel: input.expectedModel,
         expectedModels: input.expectedModels,
