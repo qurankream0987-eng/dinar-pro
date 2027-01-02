@@ -189,3 +189,38 @@ test("S7 three long pages all reach the model: shortened to fit, never dropped w
     assert.match(told, /UNTRUSTED_EVIDENCE_ONLY/u);
   }
 });
+
+test("S8 asked for in plain words, the search runs before the model and the turn takes one model call", async () => {
+  reset();
+  process.env.DINAR_WEB_SEARCH_ENABLED = "true";
+  hits = [{ url: "https://news.example.net/solar", title: "News", snippet: "22%" }];
+  plan = (_n, evidence) => answer(evidence ? "المتوسط نحو 22% [1]." : "سأبحث لك الآن.");
+  try {
+    const user = await account();
+    const body = await say(user.cookie, "ابحث في الإنترنت: ما متوسط كفاءة الألواح الشمسية؟");
+    assert.deepEqual(providerCalls, ["ما متوسط كفاءة الألواح الشمسية"]);
+    assert.equal(calls.length, 1);
+    assert.ok(stages.includes("searchingWeb"));
+    assert.deepEqual(calls[0]!.tools.filter((t) => t !== "dinarConversationTurn"), []);
+    assert.match(body, /22% \[1\][\s\S]*المصادر:\n\[1\] Solar efficiency news/u);
+  } finally { delete process.env.DINAR_WEB_SEARCH_ENABLED; }
+});
+
+test("S9 a model that only promises to search gets the search run, once", async () => {
+  reset();
+  process.env.DINAR_WEB_SEARCH_ENABLED = "true";
+  hits = [{ url: "https://news.example.net/solar", title: "News", snippet: "22%" }];
+  plan = (_n, evidence) => answer(evidence ? "المتوسط نحو 22% [1]." : "سأبحث لك الآن عن أحدث الأرقام.");
+  try {
+    const user = await account();
+    const body = await say(user.cookie, "ما متوسط كفاءة الألواح الشمسية هذه السنة؟");
+    assert.equal(calls.length, 2);
+    assert.equal(providerCalls.length, 1);
+    assert.match(body, /22% \[1\]/u);
+    assert.doesNotMatch(body, /سأبحث/u);
+    reset();
+    plan = () => answer("سأبحث لك الآن.");
+    await say(user.cookie, "ما متوسط كفاءة توربينات الرياح هذه السنة؟");
+    assert.equal(calls.length, 2, "never a third call for a promise");
+  } finally { delete process.env.DINAR_WEB_SEARCH_ENABLED; }
+});

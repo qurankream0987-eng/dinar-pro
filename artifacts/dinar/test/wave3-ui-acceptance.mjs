@@ -100,12 +100,12 @@ try {
   await visitor.getByTestId("link-policy-fees").click();
   await visitor.getByTestId("policy-fees").waitFor();
   assert.match(await visitor.getByTestId("policy-fees").innerText(), /5%/); // approved commission (PLATFORM_FEE_BASIS_POINTS = 500, owner decision 2026-11-25)
-  await visitor.getByTestId("badge-legal-review").waitFor();
+  assert.equal(await visitor.getByTestId("badge-legal-review").count(), 0); // removed from the public pages (owner decision 2027-01-02); the recorded status stays
   // /terms is the terms document itself (public, required for Google OAuth verification).
   await visitor.goto("/terms");
   await visitor.getByTestId("policy-terms").waitFor();
   assert.equal(new URL(visitor.url()).pathname, "/terms", "chat-only mode keeps policy routes");
-  checks.push("policy surfaces navigable in chat-only mode with legal-review marker");
+  checks.push("policy surfaces navigable in chat-only mode");
 
   // 2. Reporter files a listing report through the UI.
   const reporter = await openContext(reporterCookie, { fullRoutes: true });

@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "wouter";
 import { ChevronLeft, FileText } from "lucide-react";
 import { api } from "@/account/Account";
-import { Badge, ErrorState, Skeleton } from "@/ui/Feedback";
+import { ErrorState, Skeleton } from "@/ui/Feedback";
 import { PageHeader } from "@/ui/Layout";
 
 export type PolicySummary = {
@@ -46,14 +46,6 @@ function usePageTitle(title: string | undefined) {
     window.document.title = `${title} — JassimAI`;
     return () => { window.document.title = before; };
   }, [title]);
-}
-
-function LegalReviewBadge({ status }: { status: PolicySummary["legalReviewStatus"] }) {
-  return status === "APPROVED" ? null : (
-    <Badge tone="warning" testId="badge-legal-review">
-      بانتظار المراجعة القانونية
-    </Badge>
-  );
 }
 
 export function PoliciesIndexPage() {
@@ -133,7 +125,6 @@ function PolicyDocument({ policyKey }: { policyKey: string }) {
         back="/policies"
         title={document.titleAr}
         subtitle={`الإصدار ${document.version} · ساري من ${document.effectiveDate}`}
-        actions={<LegalReviewBadge status={document.legalReviewStatus} />}
       />
       <div className="space-y-3">
         {document.sections.map((section, index) => (
