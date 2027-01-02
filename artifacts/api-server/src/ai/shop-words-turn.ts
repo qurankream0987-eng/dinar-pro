@@ -26,7 +26,7 @@ const WANT = "(?:بدي|ابي|اريد|ابغي|احتاج|لازمني|محت�
 const GET = "(?:جهز|حضر|رتب|اعمل|كرر|عيد|اعد|اطلب|هات|جيب)";
 
 export type ShopWords =
-  | { kind: "ADD" | "SET"; quantity?: number; ordinal?: number; name?: string }
+  | { kind: "ADD" | "SET"; quantity?: number; ordinal?: number; name?: string; /** Counted in cartons, boxes…: a shop's order even with none open. */ pack?: true }
   | { kind: "ONE"; item: SupplyItem }
   | { kind: "LIST_WITHOUT_COUNTS"; names: string[] }
   | { kind: "SHOW" }
@@ -43,6 +43,8 @@ export function shopWordsOf(message: string): ShopWords | null {
   const text = clean(message);
   if (!text || text.length > 160) return null;
   if (/^(?:(?:و?رج|فرج)يني|ورني|وريني|اعرض(?:\s*لي)?|هات)\s+(?:طلبيتي|الطلبيه|سلتي)(?:\s+(?:الان|الحين|هلا))?$/u.test(text)) return { kind: "SHOW" };
+  // The card shows each supplier's total.
+  if (/^(?:كم|شو|قديش|وش|ايش|ما)\s+(?:هو\s+)?(?:مجموع|اجمالي|حساب|صار\s+(?:مجموع|حساب))\s+(?:طلبيتي|الطلبيه|سلتي|السله)$/u.test(text)) return { kind: "SHOW" };
   if (new RegExp(`^${GET}(?:\\s*لي)?\\s+(?:كل\\s+)?(?:ال)?(?:طلبيات|طلبيه|طلبات)$`, "u").test(text)) return { kind: "PREPARE" };
   if (/^(?:اختار|اختر|خذ|خد|نقي)(?:\s*لي)?\s+(?:ال)?ارخص(?:\s+(?:واحد|شي|فيهم|منهم))?$/u.test(text)) return { kind: "CHEAPEST" };
   if (new RegExp(`^(?:(?:${GET}|${WANT})(?:\\s*لي)?\\s+){0,2}(?:طلبي|طلبيتي|الطلبيه|الطلب|طلبيه|طلب)\\s+(?:ال)?(?:معتاد|معتاده|عادي|عاديه|كل\\s+مره|كل\\s+اسبوع)$`, "u").test(text)) return { kind: "USUAL" };
@@ -72,7 +74,7 @@ export function shopWordsOf(message: string): ShopWords | null {
     const rest = words.slice(verb + 1).filter((word) => !/^(?:لي|لنا|كمان|ايضا)$/u.test(word)).join(" ").replace(/\s+(?:ل|لل|على|علي)\s*(?:ال)?(?:سله|طلبيه|طلبيتي)$/u, "");
     if (kind !== "ADD" || verb !== 0 || ordinal !== undefined || unknown.length > 5) return null;
     const item = itemOf(rest);
-    return item ? { kind, quantity: item.quantity, name: item.name } : quantity === undefined && unknown.length <= 3 ? { kind, name: rest.replace(/^ال/u, "") } : null;
+    return item ? { kind, quantity: item.quantity, name: item.name, ...(item.unit ? { pack: true } : {}) } : quantity === undefined && unknown.length <= 3 ? { kind, name: rest.replace(/^ال/u, "") } : null;
   }
   const shop = new RegExp(`^(?:${WANT}|اطلب|اشتري)(?:\\s+(?:اطلب|اشتري|طلبيه|اغراض))?\\s+(?:لل|ل)\\s?${SHOP}\\s+(.+)$`, "u").exec(text);
   if (shop && !/\d/u.test(shop[1]!)) {
@@ -141,7 +143,7 @@ export async function executeShopWordsTurn(input: Input) {
     return plannedReply(await plan(list), [], `«${line.name}»: الكمية الآن ${next.quantity}.`);
   }
   if (said.kind !== "ADD" || (open && items.length >= MAX_SUPPLY_ITEMS)) return null;
-  if (said.name) return open ? plannedReply(await plan([...items, { quantity: said.quantity!, name: said.name }])) : null;
+  if (said.name) return open ? plannedReply(await plan([...items, { quantity: said.quantity!, name: said.name }])) : said.pack && said.quantity! >= 2 ? plannedReply(await plan([{ quantity: said.quantity!, name: said.name }])) : null;
   if (said.ordinal === undefined || open?.latest) return null;
   const shown = await resolveReference({ conversationId: input.conversationId, marketId: input.market.id, actorId: input.actorId, message: `العرض ${said.ordinal}` });
   const chosen = shown && (await listed(shown.resourceId));

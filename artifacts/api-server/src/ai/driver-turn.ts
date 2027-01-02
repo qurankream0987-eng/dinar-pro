@@ -30,6 +30,7 @@ import {
   driverHandoff,
   driverOutForDelivery,
   recordCourierProgress,
+  decideWaitingDriver,
   driverProfileFor,
   ensureDriverDraft,
   listDeliveryWork,
@@ -203,6 +204,7 @@ async function phoneVerified(actorId: string) {
 }
 
 async function statusTurn(ctx: Context, lead = ""): Promise<Turn> {
+  await decideWaitingDriver(ctx.actorId, ctx.market.id);
   const profile = await driverProfileFor(ctx.actorId, ctx.market.id);
   if (!profile) return notice(`${lead}لست مسجلًا كسائق في هذا السوق بعد. قل «أريد أشتغل سائق» لبدء التسجيل.`.trim());
   const view = profileView(profile, await phoneVerified(ctx.actorId), ctx.market)!;

@@ -50,6 +50,8 @@ test("حساب: يشتري منتجًا حتى زر الإرسال", async ({ ja
   await jassim.fits();
 });
 
+/** The test account may have no plan: the plans card is then the right answer, and nothing is bought. */
+const FOR_SUBSCRIBERS = /متاح لمشتركي/u;
 const ADS: [string, string, RegExp][] = [
   ["إعلان مميز", "أريد إعلان مميز لمنتجي", /إعلان مميز/u],
   ["جاسم روح بِع لي", "روح بيع لي", /جاسم روح/u],
@@ -89,13 +91,17 @@ test(PRODUCTION ? "حساب: يجهّز منتجًا من صورة ويرى كل
     await jassim.newConversation();
     for (const [name, ask, expected] of ADS)
       await test.step(name, async () => {
-        const card = (await jassim.say(ask)).getByTestId("commercial-surface").first();
+        const reply = await jassim.say(ask);
+        const card = reply.getByTestId("commercial-surface").first();
+        await expect(card).toBeVisible();
+        if (FOR_SUBSCRIBERS.test(await reply.innerText())) return jassim.fits();
         await expect(card).toContainText(expected);
         await expect(card).toContainText(/\d\.\d{3} JOD/u);
         await jassim.fits();
       });
     await test.step("جاسم الطائر", async () => {
-      await expect((await jassim.say("أطلق حملة جاسم الطائر لمنتجي")).locator('[data-testid^="jassim-bird"]').first()).toBeVisible();
+      const reply = await jassim.say("أطلق حملة جاسم الطائر لمنتجي");
+      if (!FOR_SUBSCRIBERS.test(await reply.innerText())) await expect(reply.locator('[data-testid^="jassim-bird"]').first()).toBeVisible();
       await jassim.fits();
     });
     if (PRODUCTION) return;

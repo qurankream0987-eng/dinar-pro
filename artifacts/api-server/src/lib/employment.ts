@@ -95,7 +95,7 @@ export function nextJobDraftField(draft: JobDraft): JobDraftField | undefined {
 
 export const JOB_FIELD_PROMPTS: Record<JobDraftField, string> = {
   title: "ما المسمى الوظيفي؟ مثل: محاسب، مندوب مبيعات، مطور Front-end.",
-  skills: "ما المهارات المطلوبة؟ اكتبها مفصولة بفواصل، مثل: React، TypeScript.",
+  skills: "ما المهارات المطلوبة؟ اكتبها مفصولة بفواصل، مثل: خدمة العملاء، Excel.",
   experience: "كم سنة خبرة تشترط؟ يمكنك كتابة «بدون خبرة».",
   employment: "ما نوع الدوام ومكان العمل؟ مثل: دوام كامل وهجين، أو دوام جزئي عن بعد.",
   city: "في أي مدينة مكان العمل؟",

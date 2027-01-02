@@ -107,8 +107,12 @@ await test("JW-02 everyday sentences reach the command that exists", () => {
     ["بدي حملة إعلانية لمتجري", "روج لمتجري"],
     ["بدي أوظف موظفة استقبال في عمان", "انشر وظيفة موظفة استقبال في عمان"],
     ["مين قدم على وظيفتي؟", "المتقدمين"],
+    ["بكم إعلان الواجهة", "ما فائدة الإعلان الرئيسي"],
+    ["كم سعر الإعلان الجانبي؟", "ما فائدة الإعلان الجانبي"],
+    ["عندي شركة توصيل وبدي أنضم", "سجل شركة توصيل"],
+    ["شو وضع طلبي كسائق", "حالة تسجيلي كسائق"],
   ] as const) assert.equal(journeyCommand(said), command, said);
-  for (const said of ["بدي سيارة في عمان", "كم سعر الطاولة؟", "بدي طير كناري", "بدي أبيع قالب كيك", "وين وصل طلبي؟", "بدي أتوظف محاسب"])
+  for (const said of ["بدي سيارة في عمان", "كم سعر الطاولة؟", "بدي طير كناري", "بدي أبيع قالب كيك", "وين وصل طلبي؟", "بدي أتوظف محاسب", "كم سعر واجهة زجاج؟", "بدي شركة توصيل لطرد"])
     assert.equal(journeyCommand(said), said);
   for (const said of ["أنا مورد", "أنا مورد وبدي أبيع جملة على جاسم", "كيف أسجل كمورد؟", "سجلني كموزع"]) assert.ok(executeSupplierStartTurn(said), said);
   for (const said of ["بدي مورد أجهزة", "أنا مورد مشروبات كرتونة 5 دنانير"]) assert.equal(executeSupplierStartTurn(said), null, said);
@@ -145,14 +149,22 @@ await test("JW-04 five journeys in everyday words, no model", async () => {
   assert.match(await driver("معي رخصة وتأمين ساريين"), /سجّلت إقرارك/u);
   assert.match(await driver("نعم"), /DRIVER_ONBOARDING_REVIEW/u);
   assert.match(await driver("نعم"), /DRIVER_STATUS/u);
+  // Sent before approval by code was on: decided when the driver asks.
+  assert.match(await driver("شو وضع طلبي كسائق"), /بانتظار التحقق/u);
+  process.env.DINAR_AUTO_REVIEW = "on";
+  assert.match(await driver("شو وضع طلبي كسائق"), /حالة تسجيلك كسائق: معتمد/u);
+  delete process.env.DINAR_AUTO_REVIEW;
 
   const company = await talk("شركة الكلام");
-  await company("سجّل شركة توصيل");
+  assert.match(await company("عندي شركة توصيل وبدي أنضم"), /ما اسم الشركة/u);
   await company("اسمها شركة السهم");
   await company("رقم الترخيص 12345");
   const review = await company("عمان");
   assert.match(review, /DRIVER_ONBOARDING_REVIEW/u);
   assert.match(review, /السهم/u);
+
+  const advertiser = await talk("معلن الكلام");
+  assert.match(await advertiser("بكم إعلان الواجهة"), /ADS_SHELF|الإعلان الرئيسي/u);
 
   const business = await talk("نشاط الكلام");
   assert.match(await business("بدي أوثق نشاطي التجاري"), /ما الاسم التجاري/u);

@@ -113,7 +113,7 @@ await test("SW-01 the whole sentence is understood, or it is left alone", () => 
   assert.deepEqual(shopWordsOf("الأول، ضيفلي ١٠ كراتين"), { kind: "ADD", quantity: 10, ordinal: 1 });
   assert.deepEqual(shopWordsOf("زيدلي كمان خمسة"), { kind: "ADD", quantity: 5 });
   assert.deepEqual(shopWordsOf("لا، رجّعهم 10"), { kind: "SET", quantity: 10 });
-  assert.deepEqual(shopWordsOf("ضيف 5 كراتين شاي"), { kind: "ADD", quantity: 5, name: "شاي" });
+  assert.deepEqual(shopWordsOf("ضيف 5 كراتين شاي"), { kind: "ADD", quantity: 5, name: "شاي", pack: true });
   assert.deepEqual(shopWordsOf("بدي أطلب لمحلّي مشروبات وسناكس ومواد تنظيف"), { kind: "LIST_WITHOUT_COUNTS", names: ["مشروبات", "سناكس", "مواد تنظيف"] });
   assert.equal(shopWordsOf("جهزلي طلبي المعتاد")?.kind, "USUAL");
   assert.deepEqual(shopWordsOf("بدي أطلب نفس طلبية الأسبوع الماضي، بس هالمرة بدي أوفر شوي"), { kind: "LAST_WEEK", cheaper: true });
