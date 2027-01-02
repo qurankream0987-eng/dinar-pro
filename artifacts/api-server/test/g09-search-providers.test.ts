@@ -10,7 +10,7 @@ import { eq } from "drizzle-orm";
 import { db, embeddingUsageDaily, pool } from "@workspace/db";
 import {
   braveSearchProvider, googleCseSearchProvider, searchConfigurationFromEnv, searxngSearchProvider,
-  tavilySearchProvider, withDailyLimit,
+  tavilySearchProvider, withBackupSearch, withDailyLimit,
 } from "../src/ai/search-providers";
 import { WEB_SEARCH_USAGE } from "../src/lib/daily-allowance";
 import { registerSearchProvider, runWebResearch, webSearchEnabled } from "../src/ai/web-research";
@@ -141,4 +141,37 @@ test("G09-7 the configured provider is used by runWebResearch only when enabled,
     Object.assign(process.env, saved);
     registerSearchProvider(previous);
   }
+});
+
+test("G09 CLOUDFLARE: the documented request, results mapped, and the chat's own account, token and gateway", async () => {
+  const id = "0123456789abcdef0123456789abcdef";
+  const { calls, impl } = fake({ items: [{ url: "https://c.example/a", title: "أ", description: "وصف" }, { url: "ftp://x", title: "no" }], metadata: { latencyMs: 5 } });
+  const chat = { DINAR_WEB_SEARCH_ENABLED: "true", DINAR_WEB_SEARCH_PROVIDER: "CLOUDFLARE", DINAR_AI_API_KEY: SECRET, DINAR_AI_GATEWAY_ID: "g1", DINAR_AI_BASE_URL: `https://api.cloudflare.com/client/v4/accounts/${id}/ai/v1` } as NodeJS.ProcessEnv;
+  const ready = searchConfigurationFromEnv(chat, impl);
+  assert.ok(ready.status === "READY" && ready.provider.name === "CLOUDFLARE");
+  assert.deepEqual(await ready.provider.search("أسعار الذهب", 50, signal), [{ url: "https://c.example/a", title: "أ", snippet: "وصف" }]);
+  assert.equal(calls[0]!.url, `https://api.cloudflare.com/client/v4/accounts/${id}/ai/websearch/`);
+  assert.equal((calls[0]!.init.headers as Record<string, string>).Authorization, `Bearer ${SECRET}`);
+  assert.deepEqual(JSON.parse(String(calls[0]!.init.body)), { query: "أسعار الذهب", provider: "linkup", limit: 10, options: { gateway: { id: "g1" } } });
+  for (const missing of [{ DINAR_CLOUDFLARE_SEARCH_ENGINE: "other" }, { DINAR_AI_GATEWAY_ID: "" }, { DINAR_AI_API_KEY: "" }, { DINAR_AI_BASE_URL: `https://evil.example/client/v4/accounts/${id}/ai/v1` }])
+    assert.deepEqual(searchConfigurationFromEnv({ ...chat, ...missing }, impl), { status: "DISABLED", reason: "MISSING_CREDENTIAL" });
+});
+
+test("G09 backup search: asked only when the first fails, is empty or is silent; a cancelled search is not repeated", async () => {
+  const hit = (url: string) => [{ url, title: "t", snippet: "" }];
+  let second = 0;
+  const backup = { name: "B", search: async () => { second += 1; return hit("https://b.example"); } };
+  const first = (search: (signal: AbortSignal) => Promise<ReturnType<typeof hit>>) => withBackupSearch({ name: "A", search: (_q, _l, s) => search(s) }, backup, 20);
+  const silent = (s: AbortSignal) => new Promise<never>((_, reject) => { const stop = () => reject(new Error("aborted")); if (s.aborted) stop(); else s.addEventListener("abort", stop); });
+  const keepAlive = setTimeout(() => undefined, 5_000);
+  assert.equal((await first(async () => hit("https://a.example")).search("q", 3, signal))[0]!.url, "https://a.example");
+  assert.equal(second, 0);
+  for (const way of [async () => { throw new Error("HTTP 403"); }, async () => [], silent])
+    assert.equal((await first(way).search("q", 3, signal))[0]!.url, "https://b.example");
+  assert.equal(second, 3);
+  const cancelled = new AbortController();
+  cancelled.abort();
+  await assert.rejects(first(silent).search("q", 3, cancelled.signal));
+  clearTimeout(keepAlive);
+  assert.equal(second, 3);
 });
