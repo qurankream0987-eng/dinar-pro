@@ -31,6 +31,8 @@ import {
   listingDraft,
 } from "./listing-draft";
 import { shopCommand } from "./shop-words-turn";
+import { executeSupplierStartTurn, journeyAnswerIn, journeyCommand, journeyWordsOn, verifyBusinessCommand } from "./journey-words";
+import { listOwnBusinesses } from "../lib/business-profiles";
 import { spokenCommand } from "./spoken-commands";
 import { namesListingTitle } from "../lib/listing-title";
 import { orderContext } from "./order-context";
@@ -845,7 +847,15 @@ export async function executeAiConversationTurn(
   if (addressed !== context.message) context = { ...context, message: addressed };
   // «وين الطلبات اللي عندي؟», «متجري على شوبيفاي»: the everyday wording of a command Jassim has.
   if (!options.planStep && !context.imageObjectPaths?.length && context.location === undefined) {
-    const spoken = spokenCommand(shopCommand(context.message));
+    const supplier = executeSupplierStartTurn(context.message);
+    if (supplier) return supplier;
+    if (journeyWordsOn() && context.actorId) {
+      const { actorId, market } = context;
+      const meant = (await journeyAnswerIn(context.conversationId, context.message)) ??
+        (await verifyBusinessCommand(context.message, async () => (await listOwnBusinesses(actorId, market)).some((item) => item.verificationStatus !== "REJECTED")));
+      if (meant) context = { ...context, message: meant };
+    }
+    const spoken = spokenCommand(journeyCommand(shopCommand(context.message)));
     if (spoken !== context.message) context = { ...context, message: spoken };
     // A listing's own title, typed or tapped as it is written, is a search for it: no model has to guess.
     else if (context.actorId && (await namesListingTitle(context.message, context.market.id)) && !(await hasActiveListingDraft(context.conversationId)))

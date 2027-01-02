@@ -51,6 +51,7 @@ import {
 } from "../lib/business-profiles";
 import { buildListingUpdateBody, parseListingPriceMinor } from "../lib/listing-management";
 import type { ToolResult } from "./tool-registry";
+import { businessPaperwork } from "./journey-words";
 import { STORE_THEMES, storeThemeLabel, storeThemeOf, storeThemeRequest } from "../lib/store-theme";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -1876,7 +1877,8 @@ export async function executeBusinessTurn(input: {
     prompt.businessId === resolved.business.id &&
     resolved.business.status === "DRAFT" &&
     wordCount(input.message) <= 24 &&
-    !/[؟?]/u.test(input.message)
+    !/[؟?]/u.test(input.message) &&
+    !businessPaperwork(input.message)
   ) {
     return answerSetupStep({
       conversationId: input.conversationId,
