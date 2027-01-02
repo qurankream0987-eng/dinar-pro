@@ -21,6 +21,7 @@ import {
   priceRepresentationOf,
   proposalCeilingMinor,
 } from "@workspace/api-zod/listing-pricing";
+import { shownTemporaryPrice } from "./offer-metadata";
 import { closeDearerOrders } from "./open-direct-order";
 import { announceOrder } from "./order-events";
 import { salesNoteFor } from "./sales-agent";
@@ -145,7 +146,7 @@ export function resolveCommercialUnitPrice(
     return null;
   return {
     source: "LISTING_PRICE",
-    unitPriceMinor: listing.unitPriceMinor,
+    unitPriceMinor: shownTemporaryPrice(listing) ?? listing.unitPriceMinor,
     listedUnitPriceMinor: listing.unitPriceMinor,
   };
 }

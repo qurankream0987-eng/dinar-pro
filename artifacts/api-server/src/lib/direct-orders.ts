@@ -26,6 +26,7 @@ import { directPurchaseAllowed, priceRepresentationOf } from "@workspace/api-zod
 import { savedPlace } from "./my-place";
 import { wholesaleTermsOf } from "./wholesale-orders";
 import { acceptedAgreementsByListing } from "./negotiations";
+import { shownTemporaryPrice } from "./offer-metadata";
 import { carrierView, orderReadyForCarrier } from "./order-delivery";
 import { autoAcceptOn, savedOrderDetails } from "./order-preferences";
 import { recordSalesEvent, salesAgentAcceptsOrders } from "./sales-agent";
@@ -74,7 +75,7 @@ export async function orderableListing(listingId: string, market: Market, buyerI
   if (terms.minimum > Math.min(available ?? MAX_ORDER_QUANTITY, MAX_ORDER_QUANTITY)) return null;
   return {
     ...row, data, payments, available, fulfilment: data.fulfilmentType as DirectFulfilment,
-    unitPriceMinor: agreed?.agreedAmountMinor ?? row.offer.unitPriceMinor!,
+    unitPriceMinor: agreed?.agreedAmountMinor ?? shownTemporaryPrice(row.offer) ?? row.offer.unitPriceMinor!,
     agreedQuantity: agreed ? agreed.quantity : null,
     minQuantity: agreed ? 1 : Math.max(terms.minimum, await minimumQuantity(row.offer)),
     tiers: terms.tiers,
