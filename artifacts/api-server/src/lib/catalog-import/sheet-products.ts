@@ -96,7 +96,12 @@ const whole = (cell: string) => {
   return match ? Number(match[1]) : undefined;
 };
 
-export function sheetProducts(sheets: Sheet[]): SheetProducts {
+/**
+ * `codes`: a file may also name its products by barcode or code alone and state only a price or only a
+ * stock (DINAR_SHEET_UPDATE). The caller matches those rows to products that exist; a row without a name
+ * is never a new product.
+ */
+export function sheetProducts(sheets: Sheet[], { codes = false }: { codes?: boolean } = {}): SheetProducts {
   const items: SheetProduct[] = [];
   const notes: SheetNote[] = [];
   let over = 0;
@@ -108,7 +113,9 @@ export function sheetProducts(sheets: Sheet[]): SheetProducts {
     let columns: Column[] = [];
     for (let i = 0; i < Math.min(sheet.rows.length, 20); i++) {
       const read = columnsOf(sheet.rows[i]!);
-      if ((has(read, "name") || has(read, "description")) && (has(read, "price") || has(read, "wholesale"))) {
+      const named = has(read, "name") || has(read, "description");
+      const priced = has(read, "price") || has(read, "wholesale");
+      if ((named && priced) || (codes && (named || has(read, "barcode") || has(read, "sku")) && (priced || has(read, "stock")))) {
         at = i;
         columns = read;
         break;
@@ -119,14 +126,14 @@ export function sheetProducts(sheets: Sheet[]): SheetProducts {
     const first = (field: Field) => columns.find((column) => "field" in column && column.field === field);
     const prices = columns.filter((column) => "field" in column && column.field === "price");
     if (prices.length > 1) return { ok: false, code: "SHEET_TWO_PRICES", columns: prices.map((column) => column.heading) };
-    const nameColumn = (first("name") ?? first("description"))!;
-    const priceColumn = (prices[0] ?? first("wholesale"))!;
+    const nameColumn = first("name") ?? first("description");
+    const priceColumn = prices[0] ?? first("wholesale");
     const wholesale = prices[0] ? first("wholesale") : undefined;
     const from = first("wholesaleFrom");
     const tiers = columns.filter((column): column is Column & { tier: number } => "tier" in column);
     const ignored = columns.filter((column) => "unknown" in column).map((column) => column.heading.slice(0, 40));
     if (ignored.length) notes.push({ code: "COLUMNS_IGNORED", page, text: ignored.slice(0, 12).join("، ") });
-    const stated = headingCurrency(priceColumn.heading);
+    const stated = priceColumn && headingCurrency(priceColumn.heading);
     // What was not used, a cost above all, is not copied into the review either.
     const dropped = new Set(columns.filter((column) => "unknown" in column || ("field" in column && column.field === "cost")).map((column) => column.index));
     let section = "";
@@ -135,8 +142,9 @@ export function sheetProducts(sheets: Sheet[]): SheetProducts {
       const cell = (column: Column | undefined) => (column ? (row[column.index] ?? "") : "");
       const filled = row.filter(Boolean);
       const name = cell(nameColumn);
-      if (!filled.length || !name || TOTAL.test(normal(name))) continue;
-      if (filled.length === 1) {
+      const coded = codes && Boolean(cell(first("barcode")) || cell(first("sku")));
+      if (!filled.length || (!name && !coded) || TOTAL.test(normal(name))) continue;
+      if (filled.length === 1 && name) {
         section = name; // a title across the table, such as «مشروبات»
         continue;
       }
@@ -145,7 +153,7 @@ export function sheetProducts(sheets: Sheet[]): SheetProducts {
         continue;
       }
       const currency = (cell(first("currency")) && currencyOf(cell(first("currency")))) || stated;
-      const { price, issue } = amountOf(cell(priceColumn), currency);
+      const { price, issue } = priceColumn ? amountOf(cell(priceColumn), currency) : {};
       const trade: TradeTerms = {};
       const steps: { minQuantity: number; unitPrice: string }[] = [];
       const step = (minQuantity: number | undefined, value: string) => {
@@ -167,7 +175,7 @@ export function sheetProducts(sheets: Sheet[]): SheetProducts {
       if (cell(first("unit"))) trade.unit = cell(first("unit")).slice(0, 40);
       const pack = cell(first("pack"));
       const full = (pack && !normal(name).includes(normal(pack)) ? `${name} ${pack}` : name).slice(0, 120);
-      const written = nameColumn === first("description") ? "" : cell(first("description"));
+      const written = nameColumn && nameColumn === first("description") ? "" : cell(first("description"));
       const brand = cell(first("brand"));
       // Only what the row says: a seller's own words, or its columns side by side.
       const description = written.length >= 10 ? written : [full, written, brand && `العلامة: ${brand}`, trade.unit && `وحدة البيع: ${trade.unit}`].filter(Boolean).join(" · ");

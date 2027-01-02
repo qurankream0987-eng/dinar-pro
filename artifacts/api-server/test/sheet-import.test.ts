@@ -240,6 +240,91 @@ await test("SH-06 bad files are refused in words; off, a sheet is not accepted a
   }
 });
 
+await test("SH-07 the ready file: its headings are read as they are, with the market's currency; chat offers it", async () => {
+  const off = await request("/catalog-imports/template", "GET", undefined, merchant.cookie);
+  assert.equal(off.status, 404);
+  process.env.DINAR_SHEET_TEMPLATE = "true";
+  const file = await request("/catalog-imports/template", "GET", undefined, merchant.cookie);
+  assert.equal(file.status, 200);
+  const read = readSheet(file.buffer, "XLSX");
+  assert.ok(read.ok);
+  assert.equal(read.sheets.length, 2);
+  assert.deepEqual(sheetProducts(read.sheets), { ok: false, code: "NO_PRODUCTS" }, "the help sheet is not read as products");
+  read.sheets[0]!.rows.push(["6250000000028", "سكر تجريبي", "", "كيس", "2.000", "1.800", "10", "5", "40", "S-1"]);
+  const filled = sheetProducts(read.sheets);
+  assert.ok(filled.ok);
+  assert.deepEqual([filled.items[0]!.price, filled.items[0]!.trade, filled.notes], [
+    { raw: "2.000", amount: "2.000", currency: "JOD" },
+    { tiers: [{ minQuantity: 10, unitPrice: "1.800" }], minOrder: 5, stock: 40, barcode: "6250000000028", sku: "S-1", unit: "كيس" },
+    [],
+  ]);
+  const { asksForTemplate } = await import("../src/ai/sheet-template-turn");
+  const { normalizeControlText } = await import("../src/ai/product-control-turn");
+  const asks = (message: string) => asksForTemplate(normalizeControlText(message));
+  for (const yes of ["أعطني قالب Excel", "بدي ملف اكسل جاهز للأسعار", "نموذج للمنتجات لو سمحت", "ابي قالب اضافة المنتجات", "ممكن ملف إكسل فاضي؟"]) assert.ok(asks(yes), yes);
+  for (const no of ["ابحث عن قالب كيك", "بدي ملف", "بيع قالب سيليكون", "أرسلت ملف اكسل"]) assert.ok(!asks(no), no);
+});
+
+await test("SH-08 a file of codes and prices updates the supplier's own products after one tap, and nobody else's", async () => {
+  process.env.DINAR_SHEET_UPDATE = "true";
+  const mine = (await db.select().from(offers).where(eq(offers.sellerId, merchant.id))).find((row) => (row.data.catalogImport as any)?.barcode === "6250000000011")!;
+  const now = async () => (await db.select().from(offers).where(eq(offers.id, mine.id)))[0]!;
+  const other = await register("مورد آخر");
+  const strangers = await upload(other, "codes.csv", undefined, Buffer.from("باركود,السعر (د.أ)\n6250000000011,1\n"));
+  assert.deepEqual([strangers.status, strangers.data.code], [422, "CATALOG_SHEET_UNKNOWN_CODES"], strangers.raw);
+
+  const sent = await upload(merchant, "prices.csv", conversationId, Buffer.from("باركود,السعر (د.أ),المخزون\n6250000000011,3.300,150\n9990000000017,1,1\n"));
+  assert.equal(sent.status, 201, sent.raw);
+  let update = CatalogImportView.parse(sent.data);
+  assert.equal(update.items.length, 1);
+  assert.deepEqual(update.items[0]!.update, { title: "مياه تجريبية 12×1.5 لتر", price: { from: "3.100", to: "3.300" }, stock: { from: 200, to: 150 } });
+  assert.deepEqual(update.items[0]!.blockers, []);
+  assert.deepEqual(update.notes, [{ code: "ROWS_UNKNOWN", count: 1 }]);
+  assert.equal((await now()).unitPriceMinor, 3_100, "nothing changes before the tap");
+  const published = await send(merchant, update, { type: "APPROVE", itemIds: [update.items[0]!.id], sharePhone: true });
+  assert.equal(published.data.report.published.length + published.data.report.saved.length, 0, "an update is never a second listing");
+  const applied = await send(merchant, published.data.view, { type: "APPLY_UPDATES", itemIds: "ALL" });
+  assert.equal(applied.data.report.updated.length, 1, applied.raw);
+  assert.equal(applied.data.view.status, "SAVED");
+  const after = await now();
+  assert.deepEqual([after.status, after.unitPriceMinor, after.availableQuantity], ["PUBLISHED", 3_300, 150]);
+  assert.deepEqual([(after.data.wholesaleTiers as any[]).length, after.data.minOrderQuantity], [2, 5], "what the file does not mention stays");
+
+  const same = await upload(merchant, "same.csv", conversationId, Buffer.from("باركود,السعر\n6250000000011,3.3\n"));
+  assert.equal(same.data.code, "CATALOG_SHEET_NOTHING_NEW", same.raw);
+
+  const jump = CatalogImportView.parse((await upload(merchant, "jump.csv", conversationId, Buffer.from("باركود,السعر (د.أ)\n6250000000011,33\n"))).data);
+  assert.equal(jump.items[0]!.update!.large, true);
+  const held = await send(merchant, jump, { type: "APPLY_UPDATES", itemIds: "ALL" });
+  assert.deepEqual(held.data.report.skipped[0].reasons, ["LARGE_CHANGE"]);
+  assert.equal((await now()).unitPriceMinor, 3_300);
+  const chosen = await send(merchant, held.data.view, { type: "APPLY_UPDATES", itemIds: [jump.items[0]!.id] });
+  assert.equal(chosen.data.report.updated.length, 1);
+  assert.equal((await now()).unitPriceMinor, 33_000);
+  update = CatalogImportView.parse((await upload(merchant, "back.csv", conversationId, Buffer.from("باركود,السعر (د.أ)\n6250000000011,3.300\n"))).data);
+  await send(merchant, update, { type: "APPLY_UPDATES", itemIds: [update.items[0]!.id] });
+});
+
+await test("SH-09 stock 0 stops the product and new stock brings it back, but never one the supplier stopped by hand", async () => {
+  const mine = (await db.select().from(offers).where(eq(offers.sellerId, merchant.id))).find((row) => (row.data.catalogImport as any)?.barcode === "6250000000011")!;
+  const now = async () => (await db.select().from(offers).where(eq(offers.id, mine.id)))[0]!;
+  const file = async (name: string, stock: number) => {
+    const sent = CatalogImportView.parse((await upload(merchant, name, conversationId, Buffer.from(`باركود,المخزون\n6250000000011,${stock}\n`))).data);
+    return (await send(merchant, sent, { type: "APPLY_UPDATES", itemIds: "ALL" })).data.report;
+  };
+  assert.equal((await file("out.csv", 0)).updated.length, 1);
+  assert.equal((await now()).status, "PAUSED");
+  assert.equal((await file("in.csv", 80)).updated.length, 1);
+  assert.deepEqual([(await now()).status, (await now()).availableQuantity], ["PUBLISHED", 80]);
+  assert.equal((await request(`/listings/${mine.id}/status`, "PATCH", { action: "PAUSE" }, merchant.cookie)).status, 200);
+  assert.equal((await file("more.csv", 90)).updated.length, 1);
+  assert.deepEqual([(await now()).status, (await now()).availableQuantity], ["PAUSED", 90]);
+  delete process.env.DINAR_SHEET_UPDATE;
+  delete process.env.DINAR_SHEET_TEMPLATE;
+  const before = await upload(merchant, "off.csv", conversationId, Buffer.from("باركود,المخزون\n6250000000011,5\n"));
+  assert.equal(before.data.code, "CATALOG_SHEET_NO_HEADINGS", "off: as before");
+});
+
 await closeUploads();
 server.close();
 await pool.end();

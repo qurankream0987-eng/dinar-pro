@@ -45,6 +45,9 @@ import { extractProducts, looksLikeInvoice, type ExtractedItem } from "./extract
 import { readSheet, type SheetReadFailure } from "./sheet-reader";
 import { sheetProducts } from "./sheet-products";
 import { wholesaleTermsProblem } from "../offer-metadata";
+import { sheetUpdateEnabled } from "./flag";
+import { applyListingChange, changeOf, isLarge, knownListing, listingFinder, updateView, type KnownListing } from "./updates";
+import type { marketFor } from "../markets";
 import { catalogPhotoSnapshotPath, publishIntentPath, resolvePublishIntents } from "./retention";
 import { logger } from "../logger";
 
@@ -53,7 +56,7 @@ type Row = typeof catalogImports.$inferSelect;
 export type StoredItem = {
   id: string;
   /** SAVED = a draft from the earlier version of this feature; PUBLISHED = live listing. */
-  state: "PENDING" | "REMOVED" | "SAVED" | "PUBLISHED";
+  state: "PENDING" | "REMOVED" | "SAVED" | "PUBLISHED" | "UPDATED";
   name: string;
   description?: string;
   section?: string;
@@ -72,12 +75,14 @@ export type StoredItem = {
   edited: boolean;
   duplicate?: { kind: "EXISTING"; listingId: string; title: string } | { kind: "IN_FILE"; itemId: string };
   listingId?: string;
+  /** The merchant's own product this row updates, as it was when the file was read. */
+  current?: KnownListing;
 };
 
 const failure = (status: number, code: string, message: string) => Object.assign(new Error(message), { status, code, expose: true });
 
 /** Merchant-facing explanation of each reading failure (honest about what was not done). */
-const READ_FAILURES: Record<PdfReadFailure | SheetReadFailure | "SHEET_NO_HEADINGS" | "SHEET_TWO_PRICES" | "NOT_PDF" | "TOO_LARGE" | "NO_TEXT" | "NO_PRODUCTS" | "INVOICE", [number, string]> = {
+const READ_FAILURES: Record<PdfReadFailure | SheetReadFailure | "SHEET_NO_HEADINGS" | "SHEET_TWO_PRICES" | "SHEET_NOTHING_NEW" | "SHEET_UNKNOWN_CODES" | "NOT_PDF" | "TOO_LARGE" | "NO_TEXT" | "NO_PRODUCTS" | "INVOICE", [number, string]> = {
   NOT_PDF: [415, "الملف ليس PDF. أرسل ملف PDF لقائمة منتجاتك."],
   TOO_LARGE: [413, "حجم الملف أكبر من 10 ميغابايت. قسّمه إلى ملفات أصغر وأرسلها واحدًا واحدًا."],
   PDF_ENCRYPTED: [422, "الملف محمي بكلمة مرور، فلا أستطيع قراءته. أرسل نسخة غير محمية منه. لا ترسل كلمة المرور في المحادثة."],
@@ -92,6 +97,8 @@ const READ_FAILURES: Record<PdfReadFailure | SheetReadFailure | "SHEET_NO_HEADIN
   SHEET_MALFORMED: [422, "تعذرت قراءة الملف: يبدو تالفًا أو ليس Excel أو CSV سليمًا. احفظه من جديد بصيغة xlsx وأرسله."],
   SHEET_TOO_LARGE: [422, "الملف أكبر من أن أقرأه دفعة واحدة. قسّمه إلى ملفات أصغر وأرسلها واحدًا واحدًا."],
   SHEET_NO_HEADINGS: [422, "لم أجد صف العناوين. اجعل أول صف في الجدول أسماء الأعمدة، وفيها «اسم الصنف» و«السعر» على الأقل."],
+  SHEET_NOTHING_NEW: [422, "الأسعار والكميات في الملف مطابقة لمنتجاتك، فلا شيء لتحديثه."],
+  SHEET_UNKNOWN_CODES: [422, "لم أجد بين منتجاتك ما يطابق رموز هذا الملف. لإضافة منتجات جديدة أرسل ملفًا فيه «اسم الصنف» و«السعر»."],
   SHEET_TWO_PRICES: [422, "في الملف أكثر من عمود سعر، ولا أختار عنك. أبقِ عمودًا واحدًا باسم «السعر»، وسمِّ أسعار الكميات مثل «سعر 10+»."],
   NO_PRODUCTS: [422, "قرأتُ الملف لكن لم أجد فيه منتجات بأسعار أو أسماء واضحة، ولم أختلق شيئًا. أرسل قائمة فيها اسم كل منتج وسعره."],
 };
@@ -225,8 +232,8 @@ export function catalogImportView(row: Row, market: Market): CatalogImportView {
     ...(item.fulfilmentType ? { fulfilmentType: item.fulfilmentType } : {}),
     source: item.source,
     edited: item.edited,
-    blockers: item.state === "PENDING" ? blockersOf(item, market) : [],
-    ...(item.duplicate ? { duplicate: item.duplicate } : {}),
+    blockers: item.state === "PENDING" && !item.current ? blockersOf(item, market) : [],
+    ...(item.current ? { update: updateView(item, item.current, market.currencyCode) } : item.duplicate ? { duplicate: item.duplicate } : {}),
     ...(item.listingId ? { listingId: item.listingId } : {}),
   }));
   return {
@@ -299,12 +306,46 @@ function itemsFrom(extracted: (ExtractedItem & { trade?: CatalogImportTrade })[]
   });
 }
 
+/**
+ * Rows that name a product the merchant already has become updates of it (updates.ts). A row that already
+ * agrees with its product, or that gives only a code no product has, is counted in the notes and not shown.
+ */
+function sortUpdates(items: StoredItem[], known: KnownListing[], market: Market) {
+  const counts = { ROWS_UNCHANGED: 0, ROWS_UNKNOWN: 0, ROWS_REPEATED: 0 };
+  const find = listingFinder(known, normalizeTitle);
+  const taken = new Set<string>();
+  const kept = items.filter((item) => {
+    const match = find({ name: item.name, barcode: item.trade?.barcode, sku: item.trade?.sku });
+    if (!match) {
+      // A new product needs at least a name and something about its price.
+      if (item.name && (item.price || item.issues.length)) return true;
+      counts.ROWS_UNKNOWN++;
+      return false;
+    }
+    if (taken.has(match.listingId)) {
+      counts.ROWS_REPEATED++;
+      return false;
+    }
+    taken.add(match.listingId);
+    const { change, problem } = changeOf(item, match, market.currencyCode);
+    if (!problem && !Object.keys(change).length) {
+      counts.ROWS_UNCHANGED++;
+      return false;
+    }
+    item.current = match;
+    item.name ||= match.title.slice(0, 120);
+    delete item.duplicate;
+    return true;
+  });
+  return { items: kept, counts };
+}
+
 type ReadProducts = { extraction: { items: (ExtractedItem & { trade?: CatalogImportTrade })[]; notes: { code: string; page?: number; text?: string; count?: number }[] }; images: (ref: { page: number; index: number }) => Buffer | undefined; pageCount: number };
 
 function readSheetProducts(bytes: Buffer, kind: "XLSX" | "CSV"): ReadProducts {
   const read = readSheet(bytes, kind);
   if (!read.ok) throw readFailure(read.code);
-  const found = sheetProducts(read.sheets);
+  const found = sheetProducts(read.sheets, { codes: sheetUpdateEnabled() });
   if (!found.ok) throw readFailure(found.code);
   return { extraction: { items: found.items.map((item) => ({ ...item, options: [] })), notes: found.notes }, images: () => undefined, pageCount: read.sheets.length };
 }
@@ -366,14 +407,20 @@ export async function createCatalogImport(input: { ownerId: string; market: Mark
   const { extraction, images, pageCount } = kind === "PDF" ? await readPdfProducts(bytes, input.ocrPort) : readSheetProducts(bytes, kind);
 
   const existing = await db
-    .select({ id: offers.id, data: offers.data })
+    .select({ id: offers.id, data: offers.data, status: offers.status, unitPriceMinor: offers.unitPriceMinor, inventoryMode: offers.inventoryMode, availableQuantity: offers.availableQuantity })
     .from(offers)
     .where(and(eq(offers.sellerId, ownerId), eq(offers.marketId, market.id), ne(offers.status, "ARCHIVED")))
     .limit(2000);
-  const items = itemsFrom(
+  let items = itemsFrom(
     extraction.items.slice(0, 500),
     existing.map((row) => ({ id: row.id, title: String(row.data?.title ?? ""), barcode: (row.data as { catalogImport?: { barcode?: string } })?.catalogImport?.barcode })).filter((row) => row.title),
   );
+  if (kind !== "PDF" && sheetUpdateEnabled()) {
+    const sorted = sortUpdates(items, existing.filter((row) => ["DRAFT", "PUBLISHED", "PAUSED"].includes(row.status)).map(knownListing), market);
+    items = sorted.items;
+    for (const [code, count] of Object.entries(sorted.counts)) if (count) extraction.notes.push({ code, count });
+    if (!items.length) throw readFailure(sorted.counts.ROWS_UNCHANGED ? "SHEET_NOTHING_NEW" : "SHEET_UNKNOWN_CODES");
+  }
   const id = randomUUID();
   const storage = new ObjectStorageService();
   const written: string[] = [];
@@ -435,7 +482,19 @@ async function removeObjects(paths: string[]) {
 }
 
 export function summaryText(view: CatalogImportView) {
-  const pending = view.items.filter((item) => item.state === "PENDING");
+  const updates = view.items.filter((item) => item.update);
+  const pending = view.items.filter((item) => item.state === "PENDING" && !item.update);
+  if (updates.length) {
+    const prices = updates.filter((item) => item.update!.price).length;
+    const out = updates.filter((item) => item.update!.stock?.to === 0).length;
+    const same = view.notes.find((note) => note.code === "ROWS_UNCHANGED")?.count ?? 0;
+    const said = [prices && `${prices} يتغير سعره`, out && `${out} نفد`, same && `${same} بلا تغيير`].filter(Boolean).join("، ");
+    return [
+      `قرأتُ «${view.fileName}»: فيه ${updates.length} من منتجاتك يحتاج تحديثًا${said ? ` (${said})` : ""}.`,
+      "راجع الأرقام قبل وبعد ثم اضغط «حدّث الكل». لن يتغير شيء قبل ذلك.",
+      pending.length ? `وفيه ${pending.length} ليس عندك، تجده تحتها كمنتجات جديدة للمراجعة.` : "",
+    ].filter(Boolean).join(" ");
+  }
   const ready = pending.filter((item) => !item.blockers.length).length;
   const unclear = pending.length - ready;
   const duplicates = pending.filter((item) => item.duplicate).length;
@@ -508,6 +567,7 @@ export async function applyCatalogImportEvent(input: { id: string; ownerId: stri
       const item = items.find((candidate) => candidate.id === itemId);
       if (!item) throw failure(404, "CATALOG_ITEM_NOT_FOUND", "المنتج غير موجود في هذا الملف");
       if (item.state === "SAVED") throw failure(409, "CATALOG_ITEM_SAVED", "حُفظ هذا المنتج مسودة؛ عدّله من منتجاتك");
+      if (item.state === "UPDATED") throw failure(409, "CATALOG_ITEM_UPDATED", "حُدّث هذا المنتج؛ عدّله من منتجاتك");
       if (item.state === "PUBLISHED") throw failure(409, "CATALOG_ITEM_PUBLISHED", "نُشر هذا المنتج؛ عدّله من منتجاتك");
       return item;
     };
@@ -552,7 +612,7 @@ export async function applyCatalogImportEvent(input: { id: string; ownerId: stri
         const { defaults } = event;
         const chosen = defaults.categoryId ? await category(defaults.categoryId) : undefined;
         for (const item of items) {
-          if (item.state !== "PENDING") continue;
+          if (item.state !== "PENDING" || item.current) continue;
           if (chosen) item.category = chosen;
           if (defaults.area) item.area = defaults.area;
           if (defaults.fulfilmentType) item.fulfilmentType = defaults.fulfilmentType;
@@ -586,6 +646,11 @@ export async function applyCatalogImportEvent(input: { id: string; ownerId: stri
         if (!items.some((item) => item.state === "SAVED" || item.state === "PUBLISHED")) removeAfter.push(row.sourceObjectPath);
         for (const item of items) if (item.imagePath && item.state !== "SAVED" && item.state !== "PUBLISHED") removeAfter.push(item.imagePath);
         break;
+      case "APPLY_UPDATES": {
+        report = await applyUpdates(tx, { items, market, ownerId, itemIds: event.itemIds });
+        if (items.every((item) => item.state !== "PENDING")) status = "SAVED";
+        break;
+      }
       case "APPROVE": {
         report = await approve(tx, { row, items, market, ownerId, itemIds: event.itemIds, sharePhone: event.sharePhone === true, intents });
         if (items.every((item) => item.state !== "PENDING")) status = "SAVED";
@@ -611,10 +676,36 @@ export async function applyCatalogImportEvent(input: { id: string; ownerId: stri
   return result;
 }
 
+/** The one tap on a price-update file: each product in its own savepoint, through the ordinary listing edit. */
+async function applyUpdates(tx: any, input: { items: StoredItem[]; market: Market; ownerId: string; itemIds: "ALL" | string[] }): Promise<CatalogImportReport> {
+  const report: CatalogImportReport = { published: [], saved: [], updated: [], skipped: [] };
+  const all = input.itemIds === "ALL";
+  for (const item of input.items) {
+    if (!item.current || item.state !== "PENDING" || (!all && !input.itemIds.includes(item.id))) continue;
+    const { change, problem } = changeOf(item, item.current, input.market.currencyCode);
+    if (problem || (all && isLarge(item.current.priceMinor, change.priceMinor))) {
+      report.skipped.push({ itemId: item.id, name: item.name, reasons: [problem ?? "LARGE_CHANGE"] });
+      continue;
+    }
+    try {
+      await tx.transaction((one: any) => applyListingChange(one, { listingId: item.current!.listingId, ownerId: input.ownerId, market: input.market as Awaited<ReturnType<typeof marketFor>>, change }));
+    } catch (error) {
+      const refusal = error as { status?: number; message?: string };
+      const message = refusal?.status && refusal.status < 500 && refusal.message ? refusal.message.slice(0, 300) : undefined;
+      report.skipped.push({ itemId: item.id, name: item.name, reasons: [message ? "UPDATE_REFUSED" : "UPDATE_FAILED"], ...(message ? { message } : {}) });
+      continue;
+    }
+    item.state = "UPDATED";
+    item.listingId = item.current.listingId;
+    report.updated!.push({ itemId: item.id, listingId: item.listingId, title: item.current.title });
+  }
+  return report;
+}
+
 async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: Market; ownerId: string; itemIds: "ALL_VALID" | string[]; sharePhone: boolean; intents: string[] }): Promise<CatalogImportReport> {
   const { items, market, ownerId, row } = input;
   const all = input.itemIds === "ALL_VALID";
-  const requested = all ? items.filter((item) => item.state === "PENDING").map((item) => item.id) : [...new Set(input.itemIds)];
+  const requested = all ? items.filter((item) => item.state === "PENDING" && !item.current).map((item) => item.id) : [...new Set(input.itemIds)];
   const report: CatalogImportReport = { published: [], saved: [], skipped: [] };
   currencyScale(market.currencyCode);
   // The listing authority takes the account row itself (as the seller form and the conversation do).
@@ -626,8 +717,8 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: 
       report.skipped.push({ itemId, name: "", reasons: ["NOT_FOUND"] });
       continue;
     }
-    if (item.state !== "PENDING") {
-      report.skipped.push({ itemId, name: item.name, reasons: [item.state === "PUBLISHED" ? "ALREADY_PUBLISHED" : item.state === "SAVED" ? "ALREADY_SAVED" : "REMOVED"] });
+    if (item.state !== "PENDING" || item.current) {
+      report.skipped.push({ itemId, name: item.name, reasons: [item.state === "UPDATED" || item.current ? "POSSIBLE_DUPLICATE" : item.state === "PUBLISHED" ? "ALREADY_PUBLISHED" : item.state === "SAVED" ? "ALREADY_SAVED" : "REMOVED"] });
       continue;
     }
     const blockers = blockersOf(item, market);
