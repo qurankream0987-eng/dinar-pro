@@ -10,6 +10,7 @@ import { deliveryIntentOf } from "../ai/delivery-control-turn";
 import { orderStepRequest } from "../ai/order-control-turn";
 import { normalizeControlText } from "../ai/product-control-turn";
 import { accountSettingAsk } from "../ai/settings-control-turn";
+import { shopWordsOf, shopWordsOn } from "../ai/shop-words-turn";
 import { supplyListOf } from "../ai/supply-order-turn";
 import { bulkCompareOn } from "./bulk-compare";
 import { businessPlans } from "./business";
@@ -62,7 +63,8 @@ export function guestAccountAsk(message: string): boolean {
 
 /** «قارن أسعار الجملة لـ 20 كرتونة ماء», «طلبية للمحل: …»: real suppliers' own prices. A model asked instead made an estimate up. */
 export function guestWholesaleAsk(message: string): boolean {
-  return (bulkCompareOn() && bulkIntentOf(message) !== null) || (combinedOrderOn() && supplyListOf(message) !== null);
+  return (bulkCompareOn() && bulkIntentOf(message) !== null) || (combinedOrderOn() && supplyListOf(message) !== null) ||
+    (shopWordsOn() && ["ONE", "LIST_WITHOUT_COUNTS", "USUAL", "LAST_WEEK"].includes(shopWordsOf(message)?.kind ?? ""));
 }
 
 /** The free plan and each plan open in this market, with the market's own approved price. */

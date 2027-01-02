@@ -29,6 +29,7 @@ import {
   isListingPhotoTitleCorrection,
   listingDraft,
 } from "./listing-draft";
+import { shopCommand } from "./shop-words-turn";
 import { spokenCommand } from "./spoken-commands";
 import { namesListingTitle } from "../lib/listing-title";
 import { orderContext } from "./order-context";
@@ -843,7 +844,7 @@ export async function executeAiConversationTurn(
   if (addressed !== context.message) context = { ...context, message: addressed };
   // «وين الطلبات اللي عندي؟», «متجري على شوبيفاي»: the everyday wording of a command Jassim has.
   if (!options.planStep && !context.imageObjectPaths?.length && context.location === undefined) {
-    const spoken = spokenCommand(context.message);
+    const spoken = spokenCommand(shopCommand(context.message));
     if (spoken !== context.message) context = { ...context, message: spoken };
     // A listing's own title, typed or tapped as it is written, is a search for it: no model has to guess.
     else if (context.actorId && (await namesListingTitle(context.message, context.market.id)) && !(await hasActiveListingDraft(context.conversationId)))

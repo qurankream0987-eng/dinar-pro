@@ -17,7 +17,7 @@ const WANT = /^(?:احتاج|بدي|ابي|اريد|ابغي|لازمني|اطل
 const PAIR: Record<string, string> = { كرتونتين: "كرتونه", صندوقين: "صندوق", كيسين: "كيس", شوالين: "شوال", ربطتين: "ربطه", علبتين: "علبه", حبتين: "حبه", قطعتين: "قطعه" };
 const UNIT_FIRST = new RegExp(`^${UNIT_WORDS}(?:\\s+(?:من\\s+)?|$)`, "u");
 
-function itemOf(segment: string): (SupplyItem & { unit: boolean }) | null {
+export function itemOf(segment: string): (SupplyItem & { unit: boolean }) | null {
   const text = segment.replace(/^و\s*(?=\d)/u, "").trim();
   const [head = "", ...rest] = text.split(/\s+/);
   const pair = PAIR[head.replace(/^و/u, "")];
@@ -55,18 +55,24 @@ export async function executeSupplyOrderTurn(input: { conversationId: string; me
   if (!list) return null;
   const unclear = list.unclear.length ? [`لم أفهم كمية: ${list.unclear.slice(0, 5).map((part) => `«${part.slice(0, 30)}»`).join("، ")}. اكتبها مثل «10 كراتين شاي».`] : [];
   const extra = list.items.length > MAX_SUPPLY_ITEMS ? [`قرأت أول ${MAX_SUPPLY_ITEMS} منتجًا؛ أرسل الباقي في طلبية ثانية.`] : [];
-  const reply = (title: string, lines: string[], supplyOrder?: string) => {
-    const control = ProductControlPayload.parse({ view: "CONTROL_NOTICE", tone: supplyOrder ? "INFO" : "UNAVAILABLE", title, lines: lines.slice(0, 6).map((line) => line.slice(0, 240)), ...(supplyOrder ? { supplyOrder } : {}) });
-    return { tool: "productControl", version: 1, result: { kind: "SURFACE", surface: "CONTROL_NOTICE", resultSetId: randomUUID(), prompt: [title, ...lines].join(" "), query: {}, listings: [], control } as ToolResult };
-  };
-  if (!list.items.length) return reply("ما الذي تحتاجه لمحلك؟", [...unclear, "اكتب المنتجات بكمياتها في رسالة واحدة، مثل: طلبية: 20 كرتونة ماء، 10 كراتين عصير، 5 شاي."]);
+  if (!list.items.length) return supplyReply("ما الذي تحتاجه لمحلك؟", [...unclear, "اكتب المنتجات بكمياتها في رسالة واحدة، مثل: طلبية: 20 كرتونة ماء، 10 كراتين عصير، 5 شاي."]);
   const plan = await planSupply({ actorId: input.actorId, market: input.market, conversationId: input.conversationId, items: list.items });
+  return plannedReply(plan, [...unclear, ...extra]);
+}
+
+export function supplyReply(title: string, lines: string[], supplyOrder?: string) {
+  const control = ProductControlPayload.parse({ view: "CONTROL_NOTICE", tone: supplyOrder ? "INFO" : "UNAVAILABLE", title, lines: lines.slice(0, 6).map((line) => line.slice(0, 240)), ...(supplyOrder ? { supplyOrder } : {}) });
+  return { tool: "productControl", version: 1, result: { kind: "SURFACE", surface: "CONTROL_NOTICE", resultSetId: randomUUID(), prompt: [title, ...lines].join(" "), query: {}, listings: [], control } as ToolResult };
+}
+
+/** The card for a plan just stored, with what nobody can supply said plainly. */
+export function plannedReply(plan: Awaited<ReturnType<typeof planSupply>>, more: string[] = [], changed?: string) {
   const missing = plan.planned.filter((item) => !item.listingIds.length).map((item) => `${item.quantity} ${item.name}`);
   const notes = [
     ...(missing.length ? [`لا مورد يستطيع توفيره الآن بهذه الكمية: ${missing.join("، ")}.`] : []),
-    ...unclear, ...extra,
+    ...more,
     ...(plan.tradersOnly ? [TRADERS_ONLY_LINE] : []),
   ];
-  if (!plan.id) return reply("لم أجد موردًا لهذه الطلبية", notes);
-  return reply("طلبيتك جاهزة للمراجعة", ["راجع المورد والكمية لكل منتج، ثم أرسل. تدفع لكل مورد مباشرة بعد قبوله.", ...notes], plan.id);
+  if (!plan.id) return supplyReply("لم أجد موردًا لهذه الطلبية", notes);
+  return supplyReply("طلبيتك جاهزة للمراجعة", [...(changed ? [changed] : []), "راجع المورد والكمية لكل منتج، ثم أرسل. تدفع لكل مورد مباشرة بعد قبوله.", ...notes], plan.id);
 }

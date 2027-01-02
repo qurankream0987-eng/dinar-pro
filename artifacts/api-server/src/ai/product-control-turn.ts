@@ -14,6 +14,7 @@
  */
 import { decideRideStep } from "./ride-turn";
 import { executeSupplyOrderTurn } from "./supply-order-turn";
+import { executeShopWordsTurn } from "./shop-words-turn";
 import { executeSheetTemplateTurn } from "./sheet-template-turn";
 import { executeBulkCompareTurn } from "./bulk-compare-turn";
 import { randomUUID } from "node:crypto";
@@ -449,6 +450,9 @@ export async function executeProductControlTurn(input: Input): Promise<Turn | nu
   // A shop's list from several suppliers in one card (DINAR_COMBINED_ORDER).
   const supply = await executeSupplyOrderTurn({ conversationId: actor.conversationId, message: actor.message, market: actor.market, actorId: actor.actorId });
   if (supply) return supply;
+  // «ضيفلي 10 كراتين», «زيدلي كمان 5», «طلبي المعتاد» about that list (DINAR_SHOP_WORDS).
+  const shop = await executeShopWordsTurn({ conversationId: actor.conversationId, message: actor.message, market: actor.market, actorId: actor.actorId });
+  if (shop) return shop;
 
   // Delivery steps by typing or voice, before the older courier fare words (DINAR_DELIVERY_CHAT).
   const deliveryStep = await executeDeliveryControlTurn(actor, text);
