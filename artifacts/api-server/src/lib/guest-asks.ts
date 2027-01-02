@@ -4,14 +4,18 @@
  * line, never «لا يوجد … معروض». The plans and their prices are public, so a visitor reads them first.
  * No model call.
  */
+import { bulkIntentOf } from "../ai/bulk-compare-turn";
 import { connectStatusAsk } from "../ai/connect-status-turn";
 import { deliveryIntentOf } from "../ai/delivery-control-turn";
 import { orderStepRequest } from "../ai/order-control-turn";
 import { normalizeControlText } from "../ai/product-control-turn";
 import { accountSettingAsk } from "../ai/settings-control-turn";
+import { supplyListOf } from "../ai/supply-order-turn";
+import { bulkCompareOn } from "./bulk-compare";
 import { businessPlans } from "./business";
 import { getCommercialPolicy } from "./commercial-policy";
 import { formatReferencePrice, PLAN_CODES } from "./subscription-plans";
+import { combinedOrderOn } from "./supply-order";
 
 type Market = Parameters<typeof businessPlans>[0];
 
@@ -56,6 +60,11 @@ export function guestAccountAsk(message: string): boolean {
   return Boolean(orderStepRequest(text)) || DELIVERY_STEPS.has(deliveryIntentOf(text)?.kind ?? "") || accountSettingAsk(text) || connectStatusAsk(text);
 }
 
+/** «قارن أسعار الجملة لـ 20 كرتونة ماء», «طلبية للمحل: …»: real suppliers' own prices. A model asked instead made an estimate up. */
+export function guestWholesaleAsk(message: string): boolean {
+  return (bulkCompareOn() && bulkIntentOf(message) !== null) || (combinedOrderOn() && supplyListOf(message) !== null);
+}
+
 /** The free plan and each plan open in this market, with the market's own approved price. */
 export async function guestPlansText(market: Market): Promise<string> {
   const [commercial, catalog] = await Promise.all([
@@ -81,3 +90,4 @@ export const GUEST_DELIVERY_NOTE = "التوصيل يُطلب باسمك ويص�
 export const GUEST_JOB_NOTE = "البحث عن وظيفة أو عن موظفين يُحفظ في حسابك، لذلك يحتاج حسابًا. أنشئ حسابك المجاني من البطاقة أدناه، ثم اكتب طلبك مرة أخرى وأعرض لك المطابق.";
 export const GUEST_SELL_NOTE = "البيع في جاسم يحتاج حسابًا، حتى يُحفظ إعلانك باسمك ويصلك المشترون. أنشئ حسابك المجاني من البطاقة أدناه، وبعد الدخول أكمل معك الإعلان نفسه من حيث توقفنا.";
 export const GUEST_ACCOUNT_NOTE = "هذا يخص حسابك: طلباتك أو إعداداتك أو متجرك، لذلك يحتاج تسجيل الدخول. أنشئ حسابك المجاني أو سجّل دخولك من البطاقة أدناه، ثم اكتب طلبك مرة أخرى. لم يتغير شيء.";
+export const GUEST_WHOLESALE_NOTE = "أسعار الجملة وطلبيات المحلات تأتي من الموردين أنفسهم، لذلك تحتاج حسابًا. أنشئ حسابك المجاني من البطاقة أدناه، ثم أرسل قائمتك مرة أخرى. لا أعطيك أسعارًا تقديرية.";
