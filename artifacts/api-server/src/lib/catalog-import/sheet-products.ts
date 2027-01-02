@@ -102,7 +102,7 @@ const whole = (cell: string) => {
  * stock (DINAR_SHEET_UPDATE). The caller matches those rows to products that exist; a row without a name
  * is never a new product.
  */
-export function sheetProducts(sheets: Sheet[], { codes = false, photos = false }: { codes?: boolean; photos?: boolean } = {}): SheetProducts {
+export function sheetProducts(sheets: Sheet[], { codes = false, photos = false, max = SHEET_MAX_PRODUCTS }: { codes?: boolean; photos?: boolean; max?: number } = {}): SheetProducts {
   const items: SheetProduct[] = [];
   const notes: SheetNote[] = [];
   let over = 0;
@@ -150,7 +150,7 @@ export function sheetProducts(sheets: Sheet[], { codes = false, photos = false }
         section = name; // a title across the table, such as «مشروبات»
         continue;
       }
-      if (items.length >= SHEET_MAX_PRODUCTS) {
+      if (items.length >= max) {
         over++;
         continue;
       }

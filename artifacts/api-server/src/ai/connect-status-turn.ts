@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import { ProductControlPayload } from "@workspace/api-zod/conversation-runtime";
 import { connectDiagnostics } from "../connect/diagnostics";
 import { listConnectPartners } from "../connect/partners";
+import { lastSupplierPrices, supplierSyncEnabled } from "../connect/supplier-sync";
 import type { marketFor } from "../lib/markets";
 import { fullControlEnabled } from "./settings-control-turn";
 import type { ToolResult } from "./tool-registry";
@@ -53,10 +54,11 @@ export async function executeConnectStatusTurn(input: { actorId: string; market:
   if (!partners.length)
     return notice("لا يوجد نشاط مربوط بجاسم Connect", ["لم تربط متجرًا أو شركة في هذا السوق بعد."], "UNAVAILABLE", [{ label: "اربط متجري", message: "اربط متجري" }]);
   if (!diagnose) {
-    const lines = partners.slice(0, 5).map((partner) => {
-      const p = partner as { displayName: string; status: string; participation?: { canSell?: boolean; reasons?: string[] } };
-      return `«${p.displayName}»: ${label(PARTNER_STATUS, p.status)}.`;
-    });
+    const lines = await Promise.all(partners.slice(0, 5).map(async (partner) => {
+      const p = partner as { id: string; displayName: string; status: string; participation?: { canSell?: boolean; reasons?: string[] } };
+      const prices = supplierSyncEnabled(env) ? await lastSupplierPrices(p.id) : undefined;
+      return `«${p.displayName}»: ${label(PARTNER_STATUS, p.status)}.${prices ? ` آخر قراءة لأسعار نظامك ${day(prices.at.toISOString())}: عُدّل ${prices.updated}، وينتظر مراجعتك ${prices.held}.` : ""}`;
+    }));
     return notice("حالة ربطك بجاسم Connect", [...lines, "للتفاصيل: «شخّص ربط متجري»."], "INFO", [{ label: "شخّص الربط", message: "شخّص ربط متجري" }]);
   }
   const lines: string[] = [];
