@@ -13,6 +13,7 @@ export const AUTH_RATE_LIMIT_SCOPE = {
   ip: "auth-ip",
   loginPhone: "login-phone",
   registrationPhone: "registration-phone",
+  signupAddressDay: "signup-address-day",
   phoneVerificationPhone: "phone-verification-phone",
   phoneVerificationChallenge: "phone-verification-challenge",
   passwordUser: "password-user",
@@ -63,6 +64,17 @@ export function normalizeClientIp(value: string): string {
     .slice(1, -1)
     .toLowerCase();
   return `ipv6:${canonical}`;
+}
+
+/** One household or phone holds a whole IPv6 /64, so it counts as one address. */
+export function signupAddress(value: string): string {
+  const ip = normalizeClientIp(value);
+  if (!ip.startsWith("ipv6:")) return ip;
+  const [head = "", tail] = ip.slice(5).split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const groups = tail === undefined ? left : [...left, ...Array<string>(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right];
+  return `ipv6:${groups.slice(0, 4).join(":")}::/64`;
 }
 
 export function authRateLimitKeyHash(scope: string, value: string): string {
