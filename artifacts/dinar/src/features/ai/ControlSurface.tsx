@@ -190,6 +190,11 @@ function Notice({ control, active, onSend }: { control: Extract<ControlPayload, 
         <span>{control.title}</span>
       </h3>
       {control.lines.map((line) => <p key={line} className="leading-6 text-muted-foreground">{line}</p>)}
+      {control.download && (
+        <a href={control.download.href} download className="inline-flex min-h-11 items-center rounded-xl border px-4 font-semibold text-primary" data-testid="control-download">
+          {control.download.label}
+        </a>
+      )}
       {control.supplyOrder && <SupplyOrderCard planId={control.supplyOrder} />}
       {control.options && active && onSend && (
         <div className="flex flex-wrap gap-2 pt-1">

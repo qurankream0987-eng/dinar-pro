@@ -14,7 +14,8 @@ import {
   createCatalogImport,
   getCatalogImport,
 } from "../lib/catalog-import/service";
-import { catalogImportEnabled, sheetImportEnabled } from "../lib/catalog-import/flag";
+import { sheetTemplate } from "../lib/catalog-import/sheet-template";
+import { catalogImportEnabled, sheetImportEnabled, sheetTemplateEnabled } from "../lib/catalog-import/flag";
 
 const router: IRouter = Router();
 /** The kind a request's body is declared as; a price-list file only while DINAR_SHEET_IMPORT is on. */
@@ -56,6 +57,16 @@ router.post(
     res.status(created ? 201 : 200).json(view);
   },
 );
+
+/** The ready price-list file, with the reader's own market currency in its heading (DINAR_SHEET_TEMPLATE). */
+router.get("/catalog-imports/template", requireAuth, async (req, res) => {
+  if (!sheetTemplateEnabled()) { res.status(404).json({ error: "Not found" }); return; }
+  const market = await marketFor(req);
+  res.setHeader("Content-Type", SHEET_IMPORT_TYPES[0]);
+  res.setHeader("Content-Disposition", "attachment; filename=\"jassim-products.xlsx\"");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.send(sheetTemplate(market.currencyCode));
+});
 
 router.get("/catalog-imports/:id", requireAuth, async (req, res) => {
   const market = await marketFor(req);

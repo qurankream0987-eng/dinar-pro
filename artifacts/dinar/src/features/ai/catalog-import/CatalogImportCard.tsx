@@ -35,6 +35,10 @@ import {
   savableSelection,
   publishConfirmText,
   tradeText,
+  UPDATE_PROBLEM,
+  safeUpdate,
+  updateItems,
+  updateText,
 } from "./catalog-import-model";
 
 type Props = { importId: string; active?: boolean };
@@ -132,7 +136,8 @@ export function CatalogImportCard({ importId, active = true }: Props) {
   const withoutPhoto = (ids: string[]) => view.items.filter((item) => ids.includes(item.id) && !item.hasImage).length;
   const published = view.items.filter((item) => item.state === "PUBLISHED").length;
   const open = view.status === "REVIEW" && active;
-  const unclearCurrency = pending.some((item) => item.blockers.includes("CURRENCY_UNCLEAR"));
+  const updates = updateItems(view);
+  const unclearCurrency = pending.some((item) => item.blockers.includes("CURRENCY_UNCLEAR")) || updates.some((item) => item.update!.problem === "CURRENCY_UNCLEAR");
   const needsSettings = pending.some((item) => item.blockers.some((blocker) => blocker === "CATEGORY_MISSING" || blocker === "AREA_MISSING" || blocker === "FULFILMENT_MISSING"));
 
   return (
@@ -148,7 +153,7 @@ export function CatalogImportCard({ importId, active = true }: Props) {
         <div className="min-w-0 flex-1">
           <h3 className="truncate font-bold" title={view.fileName}>{view.fileName}</h3>
           <p className="text-xs text-muted-foreground">
-            {view.pageCount} {/\.(?:xlsx|csv)$/i.test(view.fileName) ? "ورقة" : view.pageCount === 1 ? "صفحة" : "صفحات"} · {pending.length} بانتظار المراجعة · {ready.length} جاهز للنشر · {published} منشور · عملة سوقك {view.marketCurrency}
+            {view.pageCount} {/\.(?:xlsx|csv)$/i.test(view.fileName) ? "ورقة" : view.pageCount === 1 ? "صفحة" : "صفحات"} · {updates.length > 0 && <>{updates.length} تحديث · </>}{pending.length} بانتظار المراجعة · {ready.length} جاهز للنشر · {published} منشور · عملة سوقك {view.marketCurrency}
           </p>
         </div>
         {view.status !== "REVIEW" && (
@@ -175,6 +180,10 @@ export function CatalogImportCard({ importId, active = true }: Props) {
         </div>
       )}
 
+      {updates.length > 0 && (
+        <UpdateList items={updates} currency={view.marketCurrency} open={open} busy={busy} onApply={(itemIds) => void send({ type: "APPLY_UPDATES", itemIds })} />
+      )}
+
       {open && pending.length > 0 && (
         <PublicationSettings
           key={view.id}
@@ -186,8 +195,8 @@ export function CatalogImportCard({ importId, active = true }: Props) {
         />
       )}
 
-      <ol className="grid grid-cols-1 gap-3 p-3 sm:grid-cols-2" aria-label="المنتجات من الملف">
-        {view.items.map((item) => (
+      {view.items.length > updates.length && <ol className="grid grid-cols-1 gap-3 p-3 sm:grid-cols-2" aria-label="المنتجات من الملف">
+        {view.items.filter((item) => !item.update).map((item) => (
           <li
             key={item.id}
             className={cn("min-w-0 rounded-2xl border p-2", item.state === "REMOVED" && "opacity-60", editing === item.id && "sm:col-span-2")}
@@ -231,7 +240,7 @@ export function CatalogImportCard({ importId, active = true }: Props) {
             )}
           </li>
         ))}
-      </ol>
+      </ol>}
 
       {error && (
         <p role="alert" className="border-t p-3 text-sm text-destructive">
@@ -267,7 +276,7 @@ export function CatalogImportCard({ importId, active = true }: Props) {
                 تراجع
               </Button>
             </span>
-          ) : (
+          ) : pending.length > 0 && (
             <>
               <Button size="sm" disabled={busy || chosen.length === 0} onClick={() => setConfirmPublish({ itemIds: chosen, count: chosen.length, drafts: withoutPhoto(chosen) })} data-testid="catalog-import-publish-selected">
                 انشر المختار ({chosen.length})
@@ -294,10 +303,50 @@ export function CatalogImportCard({ importId, active = true }: Props) {
                 ألغِ الاستيراد
               </Button>
             ))}
-          <p className="w-full text-xs text-muted-foreground">
+          {pending.length > 0 && <p className="w-full text-xs text-muted-foreground">
             لا يُنشر أي منتج قبل موافقتك. ما تنشره يظهر في متجرك وفي البحث والشراء مثل أي منتج لديك، وتعدّله لاحقًا من «عروضي». «انشر كل الجاهز» لا يشمل ما يشبه منتجًا لديك؛ اختره بنفسك إن كان منتجًا آخر.
-          </p>
+          </p>}
         </footer>
+      )}
+    </section>
+  );
+}
+
+/** Existing products this file changes: before and after on one line each, then one tap for all of them. */
+function UpdateList(props: { items: CatalogImportItemView[]; currency: string; open: boolean; busy: boolean; onApply: (itemIds: "ALL" | string[]) => void }) {
+  const [more, setMore] = useState(false);
+  const ready = props.items.filter(safeUpdate);
+  // What needs a look comes first; the rest folds after the first few.
+  const sorted = [...props.items].sort((a, b) => Number(safeUpdate(a)) - Number(safeUpdate(b)));
+  const shown = more ? sorted : sorted.slice(0, 8);
+  return (
+    <section className="space-y-2 border-b p-3" aria-label="تحديث منتجاتك" data-testid="catalog-import-updates">
+      <h4 className="text-sm font-bold">تحديث منتجاتك</h4>
+      <ul className="divide-y text-sm">
+        {shown.map((item) => {
+          const update = item.update!;
+          const done = item.state === "UPDATED";
+          return (
+            <li key={item.id} className="flex flex-wrap items-center gap-2 py-2" data-testid="catalog-import-update" data-state={item.state}>
+              <span className="min-w-0 flex-1">
+                <b className="block break-words">{update.title}</b>
+                <span className="block break-words text-xs text-muted-foreground">{updateText(update, props.currency)}</span>
+                {!done && (update.problem || update.large) && (
+                  <span className="block text-xs text-amber-800 dark:text-amber-200">{update.problem ? UPDATE_PROBLEM[update.problem] : "السعر يتغير بأكثر من النصف. هل هو صحيح؟"}</span>
+                )}
+              </span>
+              {done ? (
+                <span className="flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-300"><Check className="h-3 w-3" aria-hidden />حُدّث</span>
+              ) : props.open && update.large && !update.problem ? (
+                <Button size="sm" variant="secondary" disabled={props.busy} onClick={() => props.onApply([item.id])} data-testid="catalog-import-update-one">نعم، حدّثه</Button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      {!more && sorted.length > shown.length && <Button size="sm" variant="ghost" onClick={() => setMore(true)}>اعرض الباقي ({sorted.length - shown.length})</Button>}
+      {props.open && ready.length > 0 && (
+        <Button size="sm" disabled={props.busy} onClick={() => props.onApply("ALL")} data-testid="catalog-import-update-all">حدّث الكل ({ready.length})</Button>
       )}
     </section>
   );

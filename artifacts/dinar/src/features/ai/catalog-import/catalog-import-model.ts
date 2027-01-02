@@ -37,6 +37,9 @@ const SKIP_TEXT: Record<string, string> = {
   POSSIBLE_DUPLICATE: "قد يكون مكررًا: اختره بنفسك إن كان منتجًا آخر",
   SAVE_FAILED: "تعذر حفظه؛ لم يتغير شيء فيه، حاول مرة أخرى",
   PUBLISH_REFUSED: "رُفض النشر",
+  LARGE_CHANGE: "السعر يتغير بأكثر من النصف: حدّده بنفسك إن كان صحيحًا",
+  UPDATE_REFUSED: "لم يُحدّث",
+  UPDATE_FAILED: "تعذر تحديثه الآن؛ لم يتغير فيه شيء، حاول مرة أخرى",
   PUBLISH_FAILED: "تعذر نشره الآن؛ لم يُنشر شيء منه، حاول مرة أخرى",
 };
 export const skipReasonText = (reason: string) => SKIP_TEXT[reason] ?? reason;
@@ -51,6 +54,9 @@ export const NOTE_TEXT: Record<string, (note: { page?: number; text?: string; co
   COLUMNS_IGNORED: (note) => `أعمدة لم أعرفها فلم أستخدمها: ${note.text ?? ""}.`,
   ROWS_SKIPPED: (note) => `قرأت أول 500 منتج، وبقي ${note.count ?? ""} لم أقرأه. أرسل الباقي في ملف آخر.`,
   WHOLESALE_NO_QUANTITY: (note) => `${note.count ?? ""} سعر جملة بلا كمية واضحة، فلم أستخدمه. سمِّ العمود بالكمية مثل «سعر 10+».`,
+  ROWS_UNCHANGED: (note) => `${note.count ?? ""} مطابق لما عندك، فلا يحتاج تحديثًا.`,
+  ROWS_UNKNOWN: (note) => `${note.count ?? ""} صف لا يطابق أي منتج عندك وليس فيه ما يكفي لمنتج جديد، فلم أستخدمه.`,
+  ROWS_REPEATED: (note) => `${note.count ?? ""} صف مكرر لمنتج ورد قبله في الملف؛ أخذت الأول.`,
   OCR_PAGES: (note) => `قرأت ${note.count ?? ""} صفحة ممسوحة ضوئيًا (${note.text ?? ""}) بالتعرّف على النص؛ راجع أسماءها وأسعارها قبل النشر.`,
 };
 
@@ -66,7 +72,25 @@ export function tradeText(trade: CatalogImportItemView["trade"]) {
   ].filter(Boolean).join(" · ");
 }
 
-export const pendingItems = (view: CatalogImportView) => view.items.filter((item) => item.state === "PENDING");
+export const pendingItems = (view: CatalogImportView) => view.items.filter((item) => item.state === "PENDING" && !item.update);
+/** Rows that change a product the merchant already has; one tap applies those with no problem and no large jump. */
+export const updateItems = (view: CatalogImportView) => view.items.filter((item) => item.update);
+export const safeUpdate = (item: CatalogImportItemView) => item.state === "PENDING" && Boolean(item.update) && !item.update!.problem && !item.update!.large;
+
+/** «السعر 3.100 ← 2.900 · المخزون 200 ← 0 (نفد)»: what one row changes. */
+export function updateText(update: NonNullable<CatalogImportItemView["update"]>, currency: string) {
+  return [
+    update.price ? `السعر من ${update.price.from ?? "بلا سعر"} إلى ${update.price.to} ${currency}` : "",
+    update.stock ? (update.stock.to === 0 ? "نفد: سيتوقف عرضه" : `المخزون من ${update.stock.from ?? "غير محدد"} إلى ${update.stock.to}`) : "",
+    update.terms ? "أسعار الكميات أو أقل طلب" : "",
+  ].filter(Boolean).join(" · ");
+}
+export const UPDATE_PROBLEM: Record<string, string> = {
+  PRICE_UNREADABLE: "رقم السعر في الملف غير واضح",
+  CURRENCY_UNCLEAR: "العملة غير محددة في الملف",
+  CURRENCY_MISMATCH: "عملة الملف تختلف عن عملة سوقك (لا أحوّل الأسعار)",
+  WHOLESALE_INVALID: "أسعار الكميات لا تتفق مع السعر",
+};
 export const readyItems = (view: CatalogImportView) => pendingItems(view).filter((item) => item.blockers.length === 0);
 
 /** Selected ids that can actually be published now (selection survives refreshes; stale ids drop). */
@@ -94,11 +118,15 @@ export function reportText(report: ReportLike) {
   const saved = report.saved?.length ?? 0;
   if (published) lines.push(`نُشر ${published} ${published === 1 ? "منتج" : "منتجات"} في متجرك ويظهر للمشترين الآن.`);
   if (saved) lines.push(`حُفظ ${saved} ${saved === 1 ? "منتج مسودةً" : "منتجات مسودات"} غير منشورة لأنها بلا صورة؛ أضف صورة من «منتجاتي» ثم انشرها.`);
-  if (!published && !saved) lines.push("لم يُنشر أي منتج.");
+  const updated = report.updated?.length ?? 0;
+  if (updated) lines.push(`حُدّث ${updated} ${updated === 1 ? "منتج" : "منتجات"} في متجرك الآن.`);
+  const applied = Array.isArray(report.updated);
+  if (applied && !updated) lines.push("لم يُحدّث أي منتج.");
+  if (!applied && !published && !saved) lines.push("لم يُنشر أي منتج.");
   const skipped = report.skipped.filter((entry) => !entry.reasons.includes("IMAGE_NOT_KEPT"));
   if (skipped.length)
     lines.push(
-      `لم يُنشر ${skipped.length}: ${skipped
+      `${applied ? "بقي دون تحديث" : "لم يُنشر"} ${skipped.length}: ${skipped
         .map((entry) => `«${entry.name || entry.itemId}» (${[...entry.reasons.map(skipReasonText), ...(entry.message ? [entry.message] : [])].join("، ")})`)
         .join("؛ ")}.`,
     );

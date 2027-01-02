@@ -12,3 +12,8 @@ export function catalogImportEnabled() {
 export function sheetImportEnabled() {
   return catalogImportEnabled() && process.env.DINAR_SHEET_IMPORT === "true";
 }
+
+/** A file of prices or quantities updates the products the supplier already has, after one tap; off by default. */
+export const sheetUpdateEnabled = () => sheetImportEnabled() && process.env.DINAR_SHEET_UPDATE === "true";
+/** The ready Excel file to fill in; off by default. */
+export const sheetTemplateEnabled = () => sheetImportEnabled() && process.env.DINAR_SHEET_TEMPLATE === "true";

@@ -80,9 +80,23 @@ export const CatalogImportTrade = z.object({
 });
 export type CatalogImportTrade = z.infer<typeof CatalogImportTrade>;
 
+/** One existing product against one row of a price-update file. Prices are decimals in the market currency. */
+export const CatalogImportUpdate = z.object({
+  title: z.string(),
+  price: z.object({ from: z.string().nullable(), to: z.string() }).optional(),
+  /** null = the listing states no stock. */
+  stock: z.object({ from: z.number().int().nullable(), to: z.number().int() }).optional(),
+  /** The file's quantity prices or minimum differ from the listing's. */
+  terms: z.boolean().optional(),
+  /** The price moves by more than half: applied only when the merchant picks this row. */
+  large: z.boolean().optional(),
+  problem: z.enum(["PRICE_UNREADABLE", "CURRENCY_UNCLEAR", "CURRENCY_MISMATCH", "WHOLESALE_INVALID"]).optional(),
+});
+export type CatalogImportUpdate = z.infer<typeof CatalogImportUpdate>;
+
 export const CatalogImportItemView = z.object({
   id: z.string(),
-  state: z.enum(["PENDING", "REMOVED", "SAVED", "PUBLISHED"]),
+  state: z.enum(["PENDING", "REMOVED", "SAVED", "PUBLISHED", "UPDATED"]),
   name: z.string(),
   description: z.string().optional(),
   section: z.string().optional(),
@@ -103,6 +117,8 @@ export const CatalogImportItemView = z.object({
     ])
     .optional(),
   listingId: z.string().optional(),
+  /** What this row changes on a product the merchant already has; such a row is never a new listing. */
+  update: CatalogImportUpdate.optional(),
 });
 export type CatalogImportItemView = z.infer<typeof CatalogImportItemView>;
 
@@ -112,6 +128,8 @@ export const CatalogImportReport = z.object({
   /** Drafts saved by the earlier version of this feature (read-only history). */
   saved: z.array(z.object({ itemId: z.string(), listingId: z.string(), title: z.string() })).default([]),
   /** `message` is the listing authority's own refusal when publication was refused (nothing was kept). */
+  /** Existing products whose price, stock or terms this file changed. */
+  updated: z.array(z.object({ itemId: z.string(), listingId: z.string(), title: z.string() })).optional(),
   skipped: z.array(z.object({ itemId: z.string(), name: z.string(), reasons: z.array(z.string()), message: z.string().optional() })),
 });
 export type CatalogImportReport = z.infer<typeof CatalogImportReport>;
@@ -165,6 +183,8 @@ export const CatalogImportEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("SET_DEFAULTS"), revision: z.number().int().min(0), defaults: CatalogImportDefaults }).strict(),
   /** The merchant's explicit approval: the chosen items are published. */
   z.object({ type: z.literal("APPROVE"), revision: z.number().int().min(0), itemIds: z.union([z.literal("ALL_VALID"), z.array(z.string().max(40)).min(1).max(500)]), /** The merchant's explicit consent to show their phone on these products (contact-first publication). */ sharePhone: z.literal(true).optional() }).strict(),
+  /** The merchant's one tap on a price-update file; "ALL" leaves out the large changes. */
+  z.object({ type: z.literal("APPLY_UPDATES"), revision: z.number().int().min(0), itemIds: z.union([z.literal("ALL"), z.array(z.string().max(40)).min(1).max(500)]) }).strict(),
   z.object({ type: z.literal("DISCARD"), revision: z.number().int().min(0) }).strict(),
 ]);
 export type CatalogImportEvent = z.infer<typeof CatalogImportEvent>;
