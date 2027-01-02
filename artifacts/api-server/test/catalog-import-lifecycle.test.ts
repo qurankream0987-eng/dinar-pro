@@ -344,6 +344,22 @@ await test("LC-05 the retention schedule names PDF imports, deleted with the acc
   assert.equal(record?.handling, "DELETED_ON_DELETION");
 });
 
+await test("LC-06 a file still under review answers in every conversation it is sent from, once", async () => {
+  const a = await register("تاجر يعيد الإرسال");
+  const conversation = async () => (await request("/ai/conversations", "POST", {}, a.cookie)).data.id as string;
+  const cards = async (id: string) =>
+    (await request(`/ai/conversations/${id}`, "GET", undefined, a.cookie)).data.messages.filter((message: any) => message.actor === "ASSISTANT").length;
+  const [first, second] = [await conversation(), await conversation()];
+  const bytes = textPdf("LC06 Lamp 3.000 JOD");
+  const sent = await upload(a, "lc06.pdf", bytes, { conversationId: first });
+  assert.equal(sent.status, 201, sent.raw);
+  for (let press = 0; press < 2; press++) {
+    const again = await upload(a, "lc06.pdf", bytes, { conversationId: second });
+    assert.equal(again.data.id, sent.data.id, "the same review, not a second copy");
+  }
+  assert.deepEqual([await cards(first), await cards(second)], [1, 1]);
+});
+
 server.close();
 await closeUploads();
 await pool.end();

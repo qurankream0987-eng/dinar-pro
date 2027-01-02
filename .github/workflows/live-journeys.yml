@@ -1,0 +1,61 @@
+name: live-journeys
+
+# A visitor's and a test account's journeys on the published site (artifacts/dinar/e2e), on a phone and a computer.
+# After each acceptance release (a merge that was deployed), and by hand for either site.
+# Nothing is paid: the journeys stop at the payment page. Secrets, added by the owner in GitHub:
+#   E2E_ACCEPTANCE_PHONE, E2E_ACCEPTANCE_PASSWORD, E2E_PRODUCTION_PHONE, E2E_PRODUCTION_PASSWORD
+# The repository is public, so a run keeps only failure pictures (phone numbers covered) and a table of numbers.
+
+on:
+  deployment_status:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Which site
+        type: choice
+        options: [acceptance, production]
+        default: acceptance
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-journeys-${{ inputs.target || github.event.deployment.environment }}
+  cancel-in-progress: false
+
+jobs:
+  journeys:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.deployment_status.state == 'success' && endsWith(github.event.deployment.environment, '/ acceptance'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: artifacts/dinar
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.deployment.sha || 'claude/jassim-ads-phase1-integration' }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @workspace/dinar
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm run test:live
+        env:
+          E2E_TARGET: ${{ inputs.target || 'acceptance' }}
+          E2E_PHONE: ${{ inputs.target == 'production' && secrets.E2E_PRODUCTION_PHONE || inputs.target != 'production' && secrets.E2E_ACCEPTANCE_PHONE || '' }}
+          E2E_PASSWORD: ${{ inputs.target == 'production' && secrets.E2E_PRODUCTION_PASSWORD || inputs.target != 'production' && secrets.E2E_ACCEPTANCE_PASSWORD || '' }}
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-pictures
+          path: artifacts/dinar/e2e/pictures/*.png
+          if-no-files-found: ignore
+          retention-days: 7
