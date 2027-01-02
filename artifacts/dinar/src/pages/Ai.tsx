@@ -2726,9 +2726,22 @@ export default function AiPage() {
     };
   }, []);
 
+  // «إرسال» pressed before the page knows the account and the market used to be lost without a word.
+  // It now waits for them, and sends only what was written when it was pressed.
+  const pageReady = !accountLoading && !identityVerifying && Boolean(market);
+  const [sendWhenReady, setSendWhenReady] = useState<string | null>(null);
   const handleComposerSubmit = useStableCallback(() => {
-    void submit();
+    if (pageReady) void submit();
+    else setSendWhenReady(draft);
   });
+  useEffect(() => {
+    if (sendWhenReady === null) return;
+    if (sendWhenReady !== draft) setSendWhenReady(null);
+    else if (pageReady) {
+      setSendWhenReady(null);
+      handleComposerSubmit();
+    }
+  }, [sendWhenReady, draft, pageReady, handleComposerSubmit]);
   const handleComposerStop = useStableCallback(() => {
     // G-06: only an explicit Stop cancels the server turn; leaving the page or a network drop does not.
     const turn = activeStream.current?.dispatched ? activeStream.current.turn : undefined;

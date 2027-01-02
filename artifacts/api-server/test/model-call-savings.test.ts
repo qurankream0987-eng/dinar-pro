@@ -6,7 +6,7 @@ import { interpretWithModel, MODEL_TOOL, modelMessagesFor } from "../src/ai/mode
 import { isSmallTalk } from "../src/ai/small-talk";
 import { needsModelReading } from "../src/ai/personal-context-service";
 import { cachedGuestAnswer, clearGuestAnswerCache, guestAnswerKey, keepGuestAnswer } from "../src/ai/guest-answer-cache";
-import { callLedgerFields, startCallLedger } from "../src/ai/call-ledger";
+import { callLedgerFields, startCallLedger, turnCost } from "../src/ai/call-ledger";
 
 const FLAGS = ["DINAR_STABLE_PREFIX", "DINAR_SHORT_SMALL_TALK", "DINAR_LEAN_PROMPT", "DINAR_GUEST_ANSWER_CACHE"];
 afterEach(() => { for (const flag of FLAGS) delete process.env[flag]; clearGuestAnswerCache(); });
@@ -79,4 +79,13 @@ test("A: a turn knows how many calls it made and for what", async () => {
   const gateway = { async proposeToolCall() { return { id: "1", name: "dinarConversationTurn", arguments: JSON.stringify({ responseKind: "CONVERSATIONAL_RESPONSE", confidence: 1, conversationalReply: "نعم" }) }; } } as any;
   await interpretWithModel(gateway, "ما هو الكسوف؟", {});
   assert.deepEqual(callLedgerFields(), { modelCalls: 1, modelCallKinds: ["dinarConversationTurn"] });
+});
+
+test("A: what a turn used is told only where the live journeys are switched on", async () => {
+  startCallLedger();
+  const usage = { inputTokens: 900, cachedInputTokens: 600, outputTokens: 40 };
+  const gateway = { async proposeToolCall() { return { id: "1", name: "dinarConversationTurn", usage, arguments: JSON.stringify({ responseKind: "CONVERSATIONAL_RESPONSE", confidence: 1, conversationalReply: "نعم" }) }; } } as any;
+  await interpretWithModel(gateway, "ما هو الكسوف؟", {});
+  assert.equal(turnCost({}), undefined);
+  assert.deepEqual(turnCost({ DINAR_COST_REPORT: "on" }), { calls: 1, input: 900, cached: 600, output: 40 });
 });

@@ -14,7 +14,7 @@
  *           candidate stays in review and the report carries the authority's own message.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { and, desc, eq, ne } from "drizzle-orm";
+import { and, desc, eq, ne, sql } from "drizzle-orm";
 import { db, catalogImports, conversations, messages, aiUiBlocks, offers, users } from "@workspace/db";
 import { decimalToMinor, currencyScale, minorToDecimal } from "@workspace/global";
 import {
@@ -440,7 +440,22 @@ export async function createCatalogImport(input: { ownerId: string; market: Mark
     .select()
     .from(catalogImports)
     .where(and(eq(catalogImports.ownerUserId, ownerId), eq(catalogImports.sourceSha256, sha256), eq(catalogImports.status, "REVIEW")));
-  if (open && open.marketId === market.id) return { view: catalogImportView(open, market), created: false };
+  if (open && open.marketId === market.id) {
+    const view = catalogImportView(open, market);
+    // Sent from another conversation, its card belongs there too: without it the file vanished unanswered.
+    // The stored conversation moves with it, so a repeated upload of the same press adds nothing.
+    const here = input.conversationId;
+    if (here && open.conversationId !== here)
+      await db.transaction(async (tx) => {
+        const moved = await tx
+          .update(catalogImports)
+          .set({ conversationId: here })
+          .where(and(eq(catalogImports.id, open.id), sql`${catalogImports.conversationId} IS DISTINCT FROM ${here}`))
+          .returning({ id: catalogImports.id });
+        if (moved.length) await writeConversation(tx, here, view, fileName);
+      });
+    return { view, created: false };
+  }
   // The open-import index is per owner and file (not per market): the same file under review in
   // another market is named instead of failing on the unique index (review finding).
   if (open) throw failure(409, "CATALOG_IMPORT_OTHER_MARKET", "هذا الملف قيد المراجعة في سوق آخر لديك. أكمل تلك المراجعة أو ألغها أولًا.");

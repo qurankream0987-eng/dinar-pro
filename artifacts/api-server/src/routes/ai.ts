@@ -185,7 +185,7 @@ import { executeAiConversationTurn } from "../ai/conversation-runtime";
 import { claimsCompletedAction, claimsUsersCompletedAction, enforceModelAuthority, MODEL_CLAIM_WITHHELD, receiptIdsOf, receiptsForTurn, receiptViews, receiptViewsByIds } from "../ai/action-receipts";
 import { runInTurn } from "../ai/turn-context";
 import { logger } from "../lib/logger";
-import { callLedgerFields, startCallLedger } from "../ai/call-ledger";
+import { callLedgerFields, startCallLedger, turnCost } from "../ai/call-ledger";
 import { cachedGuestAnswer, guestAnswerKey, keepGuestAnswer } from "../ai/guest-answer-cache";
 import { noteOpsSignal } from "../lib/ops-watch";
 import { withTurnReadMemo } from "../lib/turn-read-memo";
@@ -498,7 +498,11 @@ function requestData<T extends z.ZodTypeAny>(
   return parsed.data;
 }
 
+const LAST_EVENTS = new Set(["complete", "result", "error"]);
 function send(res: any, value: unknown) {
+  // The page ignores an event it does not know; only the live journeys read this one.
+  const cost = LAST_EVENTS.has((value as { type?: string }).type ?? "") ? turnCost() : undefined;
+  if (cost) res.write(`data: ${JSON.stringify({ type: "cost", ...cost })}\n\n`);
   res.write(`data: ${JSON.stringify(value)}\n\n`);
 }
 
@@ -1004,6 +1008,8 @@ function sendGuestPreview(res: any, value: unknown) {
     event: "dinar_ai_turn", audience: "GUEST", status: "completed", replyKind: block?.payload?.surface ?? block?.type ?? "TEXT", resultCount: block?.payload?.listings?.length ?? 0,
     ...(reply.requiresAuth ? { requiresAuth: true } : {}), ...(res.locals?.guestAnswerReused ? { answerReused: true } : {}), ...callLedgerFields(),
   }, "JassimAI visitor turn completed");
+  const cost = res.headersSent ? undefined : turnCost();
+  if (cost) res.setHeader("X-Jassim-Cost", JSON.stringify(cost));
   return res.json(GuestAiPreviewResponse.parse(value));
 }
 
