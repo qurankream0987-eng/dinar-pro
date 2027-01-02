@@ -6,6 +6,7 @@ import { Bell, Check, CircleAlert, Download, Globe2, MessageSquarePlus, Mic, Moo
 import { acknowledgeAiControlAction } from "@workspace/api-client-react";
 import { ProductControlPayload } from "@workspace/api-zod/conversation-runtime";
 import { Button } from "@/ui/Button";
+import { SupplyOrderCard } from "@/features/ai/SupplyOrderCard";
 import { api, useAccount } from "@/account/Account";
 import { Input } from "@/ui/Field";
 import { friendlyError } from "@/lib/errors";
@@ -189,6 +190,7 @@ function Notice({ control, active, onSend }: { control: Extract<ControlPayload, 
         <span>{control.title}</span>
       </h3>
       {control.lines.map((line) => <p key={line} className="leading-6 text-muted-foreground">{line}</p>)}
+      {control.supplyOrder && <SupplyOrderCard planId={control.supplyOrder} />}
       {control.options && active && onSend && (
         <div className="flex flex-wrap gap-2 pt-1">
           {control.options.map((option) => (

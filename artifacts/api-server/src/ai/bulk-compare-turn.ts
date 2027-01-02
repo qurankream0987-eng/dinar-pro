@@ -11,7 +11,7 @@ import type { ToolResult } from "./tool-registry";
 type Market = Awaited<ReturnType<typeof marketFor>>;
 type Turn = { tool: string; version: number; result: ToolResult };
 
-const fold = (raw: string) => raw.trim().replace(/[أإآ]/gu, "ا").replace(/ة/gu, "ه").replace(/ى/gu, "ي").replace(/[\u064B-\u0652\u0640]/gu, "").replace(/[٠-٩]/gu, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit))).replace(/^(?:جاسم|يا\s+جاسم)\s+/u, "").replace(/[؟?.!]+$/u, "");
+export const fold = (raw: string) => raw.trim().replace(/[أإآ]/gu, "ا").replace(/ة/gu, "ه").replace(/ى/gu, "ي").replace(/[\u064B-\u0652\u0640]/gu, "").replace(/[٠-٩]/gu, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit))).replace(/^(?:جاسم|يا\s+جاسم)\s+/u, "").replace(/[؟?.!]+$/u, "");
 const PATTERNS = [
   /^(?:قارن(?:\s*لي)?\s+)?(?:اسعار|سعر)\s+(?:ال)?جمله\s+(?:ل|لـ|لل|عن|على)?\s*(\d{1,6})\s+(.+)$/u,
   /^(?:ارخص|افضل)\s+(?:مورد|موردين|تاجر\s+جمله)\s+(?:ل|لـ|لل)?\s*(\d{1,6})\s+(.+)$/u,

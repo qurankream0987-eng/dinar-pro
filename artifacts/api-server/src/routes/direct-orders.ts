@@ -1,6 +1,7 @@
 /** The one-card direct order (lib/direct-orders.ts). Every route needs an account and the switch. */
 import { openDirectOrder } from "../lib/open-direct-order";
 import { offersAwaiting } from "../lib/offer-notices";
+import { combinedOrderOn, supplyOrderView } from "../lib/supply-order";
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import { requireAuth } from "../lib/auth";
@@ -81,6 +82,12 @@ router.put("/direct-orders/auto-accept", open, requireAuth, async (req, res) => 
   const { on } = z.object({ on: z.boolean() }).strict().parse(req.body);
   await setAutoAccept(req.actor!.id, on);
   res.json({ on });
+});
+
+/** A shop's list across suppliers (DINAR_COMBINED_ORDER); each line is then sent as its own direct order. */
+router.get("/supply-orders/:id", open, requireAuth, async (req, res) => {
+  if (!combinedOrderOn()) throw fail(404, "غير متاح", "COMBINED_ORDER_OFF");
+  res.json(await supplyOrderView({ actorId: req.actor!.id, planId: z.string().uuid().parse(req.params.id), market: await marketFor(req) }));
 });
 
 router.post("/direct-orders", open, requireAuth, async (req, res) => {
