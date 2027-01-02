@@ -79,6 +79,7 @@ import { listingLimitsEnabled, paidExtrasEnabled, lastUnpaidExtra } from "../lib
 import { jassimPayEnabled } from "../lib/saved-card";
 import { resumeConversationDraftById } from "./draft-actions";
 import type { ToolResult } from "./tool-registry";
+import { businessPaperwork } from "./journey-words";
 import { businessIntent, isPossibleBusinessMessage, normalizeBusinessText, type BusinessIntent } from "./business-intent";
 import { subscriptionPlansOverview } from "../lib/subscription-overview";
 import {
@@ -1765,7 +1766,7 @@ export async function executeBusinessOnboardingTurn(input: CommerceTurnInput): P
   const market = input.market;
   const sets = await conversationSets(input.conversationId, market.id);
   const latest = parseState(sets[0], actorId);
-  const inContext = latest?.view === "BUSINESS_PROFILE";
+  const inContext = latest?.view === "BUSINESS_PROFILE" || businessPaperwork(input.message);
   const intent: BusinessIntent | undefined = businessIntent(input.message, inContext);
   if (!intent) return null;
   const blank = (prompt: string) => turnFor({ kind: "COMMERCE", ownerId: actorId, view: "BUSINESS_PROFILE", notice: prompt }, [], prompt, actorId, market);

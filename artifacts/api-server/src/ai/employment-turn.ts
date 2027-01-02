@@ -66,6 +66,7 @@ import {
   withdrawOwnApplication,
   type JobStatusAction,
 } from "../lib/employment";
+import { asksToPublishJob, journeyWordsOn } from "./journey-words";
 import { backIntent } from "./intent";
 import { findOrdinalMention, parseResultReference } from "./arabic-normalization";
 import {
@@ -651,12 +652,18 @@ function draftView(draft: JobDraft, market: Market) {
   };
 }
 
+/** Half of «ما نوع الدوام ومكان العمل؟» was answered: only the other half is asked. */
+const restOfWorkQuestion = (draft: JobDraft) =>
+  !journeyWordsOn() ? undefined
+    : draft.employmentType && !draft.workplaceMode ? "وأين يكون العمل؟ في المكتب، أو عن بعد، أو هجين."
+      : draft.workplaceMode && !draft.employmentType ? "وما نوع الدوام؟ كامل أو جزئي." : undefined;
+
 function renderDraft(actorId: string, draft: JobDraft, market: Market, lead = ""): Rendered {
   const field = nextJobDraftField(draft);
   if (field)
     return {
       surface: "JOB_DRAFT",
-      prompt: `${lead}${JOB_FIELD_PROMPTS[field]}`.trim(),
+      prompt: `${lead}${(field === "employment" && restOfWorkQuestion(draft)) || JOB_FIELD_PROMPTS[field]}`.trim(),
       query: { kind: "EMPLOYMENT", ownerId: actorId, view: "JOB_DRAFT", draft },
       resourceIds: [],
       employment: { draft: draftView(draft, market), missingField: field },
@@ -1114,7 +1121,8 @@ async function employmentTurn(input: EmploymentTurnInput): Promise<Turn | null> 
     if (/^(?:الغاء|الغ|الغي|تراجع)$|^(?:الغ|الغاء)\s+(?:الوظيفة|الاعلان|المسودة)/u.test(text))
       return notice(actorId, "أُلغي إعلان الوظيفة قبل النشر. لم يُنشر شيء.");
     const strongOther = intent.myJobs || intent.cvCreate || intent.cvShow || intent.myApplications || (intent.jobSearch && !intent.jobCreate && /^(?:اريد|ابحث|بدي)/u.test(text));
-    if (!strongOther) {
+    if (asksToPublishJob(message)) return turn(renderDraft(actorId, draft, market, "ننشرها بعد هذا السؤال. "));
+    if (!strongOther && !(journeyWordsOn() && intent.applicants)) {
       const corrected = correctDraft(draft, message);
       const answered = corrected ? undefined : answerDraftField(draft, message);
       const facts = corrected || answered ? {} : parseDraftFacts(message);
