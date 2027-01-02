@@ -91,6 +91,8 @@ export function shopWordsOf(message: string): ShopWords | null {
 export function shopCommand(message: string): string {
   if (!shopWordsOn()) return message;
   const text = clean(message);
+  // «عندي بقالة وبدي أشتري بضاعة جملة»: what the shop needs is asked for; it is no registration.
+  if (new RegExp(`^(?:(?:انا\\s+)?(?:عندي|صاحب|لدي)\\s+${SHOP}\\s+و?\\s*)?(?:${WANT}|كيف)\\s+(?:اشتري|اطلب|اجيب)\\s+(?:(?:بضاعه|اغراض|منتجات)(?:\\s+(?:ب|بال)?جمله)?(?:\\s+ل\\s*${SHOP})?|(?:ب|بال)جمله)$`, "u").test(text)) return "طلبية:";
   const cheapest = /^(?:(?:شوف|دور|قول|احكي|جيب)(?:\s*لي)?\s+)?(?:مين|منو|من)\s+(?:هو\s+)?(?:ارخص\s+(?:واحد|حدا|تاجر|بائع|محل|مورد)\s+)?(?:ب|ي|بي)بيع\s+(?:ارخص\s+)?(.{2,60})$/u.exec(text);
   if (cheapest && /ارخص/u.test(text)) return `أرخص ${cheapest[1]}`;
   const parcel = new RegExp(`^(?:${WANT}\\s+)?(?:ابعت|ابعث|ارسل|اشحن|اودي)\\s+(طرد|كرتونه|غرض|شنطه|ظرف)\\s+من\\s+(.{2,40}?)\\s+(?:(?:الي|على|علي|لعند)\\s+|ل(ل?))(.{2,40})$`, "u").exec(text);

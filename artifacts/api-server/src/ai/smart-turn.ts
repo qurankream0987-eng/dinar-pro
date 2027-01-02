@@ -83,6 +83,8 @@ import { myPlaceEnabled, savedPlace } from "../lib/my-place";
 import { ASKS_ADVICE } from "./marketplace-intent";
 import { needCoverage, needTokens } from "../lib/demand-normalization";
 import { asksForPlace, FIND_PLACES_TOOL, findPlaces, type FoundPlace, placesEnabled, placesFeedback, withPlaces } from "./places";
+import { nothingToCancelTurn } from "./order-control-turn";
+import { normalizeControlText } from "./product-control-turn";
 import { promisesWebSearch, webSearchQuery } from "./web-request";
 import { researchFeedback, researchSourcesLine, runWebResearch, SEARCH_WEB_TOOL, webSearchEnabled } from "./web-research";
 import { linkedUrl, readWebPage, webReadEnabled, WEB_READ_FAILURE_TEXT, type WebPage } from "./web-reader";
@@ -2322,6 +2324,8 @@ export async function executeModelFallback(
   // Option A: the free-model restriction applies only once the versioned policy is active. Before
   // that, a FREE account keeps the existing route, which still passes the usage reservation, the
   // model price check and the spend hold below; no new paid path is opened.
+  const nothingToCancel = input.actorId && !input.sellerEmployeeMode ? await nothingToCancelTurn({ actorId: input.actorId, market: input.market }, normalizeControlText(input.message)) : null;
+  if (nothingToCancel) return nothingToCancel;
   // Owner policy 2026-11-13: when the market's routing policy is enabled, the bounded catalog route
   // decides (FREE → ECONOMY → CORE, or CORE/ADVANCED directly). The premium trial keeps its own path.
   const routingPolicy = await aiUsagePolicyFor(input.market);

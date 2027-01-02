@@ -122,6 +122,8 @@ await test("SW-01 the whole sentence is understood, or it is left alone", () => 
   assert.equal(shopCommand("شوفلي مين أرخص واحد ببيع مونتك"), "أرخص مونتك");
   assert.equal(shopCommand("بدي أبعت طرد من عمّان للزرقاء"), "ابي توصيل طرد من عمان الى الزرقاء");
   assert.equal(shopCommand("مين ببيع سيارات"), "مين ببيع سيارات");
+  for (const said of ["بدي أشتري بضاعة جملة", "عندي بقالة وبدي أشتري بضاعة جملة", "بدي أشتري بالجملة", "بدي أطلب بضاعة لمحلي"]) assert.equal(shopCommand(said), "طلبية:", said);
+  for (const said of ["عندي بقالة وبدي أسجلها", "بدي أشتري طاولة", "بدي أبيع بضاعة جملة"]) assert.equal(shopCommand(said), said, said);
 });
 
 await test("SW-02 a list grows, changes and is shown by talking; nothing is ordered", async () => {
