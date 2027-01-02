@@ -1,3 +1,6 @@
+import { Sheet } from "@/ui/Sheet";
+import { DirectOrderForm } from "@/features/ai/DirectOrderCard";
+import { requestListing } from "@/lib/listing-request";
 import { isVoiceSettings, type VoiceSettings, VoiceSettingsCard } from "./VoiceSettingsCard";
 import type { PolicyReview } from "./PolicyReviewPanel";
 import { normalizeMemory } from "./memory-types";
@@ -21,7 +24,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { ArrowUpDown, CalendarDays, Check, ChevronLeft, ChevronRight, Copy, Image as ImageIcon, LayoutGrid, MapPin, Pencil, Search, Phone, ShoppingCart, SlidersHorizontal, Tag, Scale } from "lucide-react";
+import { ArrowUpDown, CalendarDays, Check, ChevronLeft, ChevronRight, Copy, Image as ImageIcon, LayoutGrid, MapPin, Pencil, Search, ShoppingBag, ShoppingCart, SlidersHorizontal, Tag, Scale } from "lucide-react";
 import { neonLook } from "@/lib/look";
 import {
   useGetMarketplaceCategories,
@@ -30,6 +33,7 @@ import {
   type Listing,
 } from "@workspace/api-client-react";
 import { isMarketAvailable, useAccount } from "@/account/Account";
+import { BirdReplyButton } from "./JassimBird";
 import { cn } from "@/lib/utils";
 import { friendlyError } from "@/lib/errors";
 import { Button, buttonClass } from "@/ui/Button";
@@ -42,8 +46,9 @@ import { animateListingToBasket } from "./cart-basket-animation";
 import { cartMode, checkoutMode } from "@/lib/commerce-mode";
 import { CardEnvelopeProvider, ComposedSurfaceView } from "./surface/ComposedSurface";
 import { CardContinuitySlot, resolveCardContinuityKey } from "./surface/card-continuity";
+import { isQuotaOffer, type QuotaOffer, QuotaOfferCard } from "./PaidExtras";
 import { DraftCardEditor } from "./DraftCardEditor";
-import { DraftReviewPanel, type DraftPresentation, draftPhotos, isDraftReview, isSellerInsight, SellerInsightPanel } from "./SellerDraftInsight";
+import { awaitsPhoto, DraftReviewPanel, type DraftPresentation, draftPhotos, isDraftReview, isSellerInsight, SellerInsightPanel } from "./SellerDraftInsight";
 import { adaptListingToUniversalCard } from "./universal-engine/entity-adapters";
 import { BusinessSummaryPanel, isBusinessInsight } from "./BusinessSummaryPanel";
 import { RichText } from "./RichText";
@@ -52,8 +57,10 @@ import { ComparisonPanel, isComparison, isPurchaseReview, PurchaseReviewPanel } 
 import type { DealCard } from "./DealCardPanel";
 import { isDriverPayload } from "./driver-types";
 import { isProviderPayload } from "./provider-types";
+import { OfferAmountForm, isOfferAmount } from "./OfferAmountForm";
 import { AdvicePanel, ClarificationOptions, NegotiationPanel, adviceChipLabel, isAdvice, isNegotiation } from "./SmartSurfaces";
 import { PlanRecommendationCard, isPlanRecommendation } from "./PlanRecommendationCard";
+import { connectStoreSection } from "./connect-store-section";
 import { StoreLinkCard, isStoreLink } from "./StoreLinkCard";
 import { PublicCatalogReviewCard, isPublicCatalogReview } from "./PublicCatalogReviewCard";
 import { ConnectDealPaymentPanel, isConnectDealCard } from "./smart-store/ConnectDealPaymentPanel";
@@ -69,10 +76,14 @@ function isDealCard(value: unknown): value is DealCard {
   return Boolean(card && card.kind === "DEAL_CARD" && typeof card.orderId === "string" && Array.isArray(card.acceptedMethods) && Array.isArray(card.actions));
 }
 
+import { isMissingBuiltFile, reloadForNewBuild } from "@/lib/stale-build";
 const GuestSmartStoreCard = lazy(() => import("./smart-store/GuestSmartStoreCard").then((m) => ({ default: m.GuestSmartStoreCard })));
 const AuthPage = lazy(() => import("@/pages/Auth").then((m) => ({ default: m.AuthPage })));
 const WorkflowCard = lazy(() => import("./smart-store/WorkflowCard").then((m) => ({ default: m.WorkflowCard })));
 import { workflowCardVisible } from "./connect-visibility";
+const SalesAgentCard = lazy(() => import("./SalesAgentCard").then((m) => ({ default: m.SalesAgentCard })));
+const ConnectServicesCard = lazy(() => import("./ConnectServicesCard").then((m) => ({ default: m.ConnectServicesCard })));
+const ConnectKeyCard = lazy(() => import("./ConnectKeyCard").then((m) => ({ default: m.ConnectKeyCard })));
 const ConnectActionCard = lazy(() => import("./smart-store/ConnectActionCard").then((m) => ({ default: m.ConnectActionCard })));
 const MessageSmartStoreCard = lazy(() => import("./smart-store/MessageSmartStoreCard").then((m) => ({ default: m.MessageSmartStoreCard })));
 const UniversalCards = lazy(() => import("./UniversalCards").then((m) => ({ default: m.UniversalCards })));
@@ -82,24 +93,28 @@ const ListingManagementPreviewCard = lazy(() => import("./ListingManagementPrevi
 const ListingTable = lazy(() => import("./surface/ListingTable").then((m) => ({ default: m.ListingTable })));
 const SellerDraftHelper = lazy(() => import("./SellerDraftHelper").then((m) => ({ default: m.SellerDraftHelper })));
 const DealCardPanel = lazy(() => import("./DealCardPanel").then((m) => ({ default: m.DealCardPanel })));
+const ConnectStoreCard = lazy(() => import("./ConnectStoreCard").then((m) => ({ default: m.ConnectStoreCard })));
 const CatalogImportCard = lazy(() => import("./catalog-import/CatalogImportCard").then((m) => ({ default: m.CatalogImportCard })));
 
 class BlockBoundary extends Component<
   { children: ReactNode },
-  { failed: boolean }
+  { failed: boolean; missing: boolean }
 > {
-  state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
+  state = { failed: false, missing: false };
+  static getDerivedStateFromError(error: unknown) {
+    return { failed: true, missing: isMissingBuiltFile(error) };
   }
   componentDidCatch(error: Error) {
     console.error("DINAR conversation surface unavailable");
+    // A page opened before a release asks for a card file that is gone: one reload brings the new one.
+    reloadForNewBuild(error);
   }
   render() {
     return this.state.failed ? (
-      <p role="alert" className="my-3 rounded-xl bg-muted p-4 text-sm">
-        تعذر عرض هذه البطاقة. يمكنك متابعة المحادثة أو إعادة تحميلها.
-      </p>
+      <div role="alert" className="my-3 rounded-xl bg-muted p-4 text-sm">
+        {this.state.missing ? "صدر تحديث لجاسم. حدّث الصفحة لعرض هذه البطاقة." : "تعذر عرض هذه البطاقة. يمكنك متابعة المحادثة أو إعادة تحميلها."}
+        {this.state.missing && <button type="button" onClick={() => window.location.reload()} className="mt-3 block min-h-11 rounded-xl bg-primary px-4 font-semibold text-primary-foreground">حدّث الصفحة</button>}
+      </div>
     ) : (
       this.props.children
     );
@@ -139,6 +154,7 @@ import { useCart } from "@/cart/CartContext";
 import { offerDirectPurchase, offerRepresentation, placeOf, stockOf } from "@/lib/marketplace";
 import { MarketChip } from "@/features/MarketSelector";
 import { ActionReceiptList } from "./ActionReceipts";
+import { PaidResultSeen, reportPaidResultOpened } from "./ad-seen";
 
 const CheckoutSurface = lazy(() => import("@/pages/Checkout"));
 const PoliciesSurface = lazy(() =>
@@ -289,10 +305,12 @@ function Workflow({
   selectedListingId,
   draftStep,
   authMode,
+  resultSetId,
   onSend,
   onBack,
 }: {
   surface: string;
+  resultSetId?: string;
   authMode?: "LOGIN" | "REGISTER";
   resourceIds?: string[];
   resourceId?: string;
@@ -324,6 +342,13 @@ function Workflow({
   useEffect(() => {
     if (surface === "CART" && user) void refreshFromServer();
   }, [surface, user?.id, refreshFromServer]);
+  // «شراء» on one listing: the direct-order card (DINAR_DIRECT_ORDERS), tied to this message.
+  if (surface === "CHECKOUT" && resourceId && resultSetId && user)
+    return (
+      <div className="ai-workflow mt-3 rounded-xl border border-border bg-background" data-card-frame="order">
+        <DirectOrderForm listingId={resourceId} cardRef={resultSetId} />
+      </div>
+    );
   if (surface === "ORDER_TRACKING" && resourceId)
     return (
       <Suspense fallback={<SurfaceLoading />}>
@@ -619,6 +644,8 @@ function ResultCarousel({ resultSetId, children }: { resultSetId: string; childr
       >
         {children}
       </div>
+      {/* Below the cards, never over them: an arrow on top hid the main button's name. */}
+      {(edges.back || edges.forward) && <div className="ai-carousel-controls">
       {edges.back && (
         <button type="button" className="ai-carousel-arrow is-back" aria-label="النتائج السابقة" onClick={() => step(-1)}>
           <ChevronRight size={20} aria-hidden />
@@ -629,6 +656,7 @@ function ResultCarousel({ resultSetId, children }: { resultSetId: string; childr
           <ChevronLeft size={20} aria-hidden />
         </button>
       )}
+      </div>}
     </div>
   );
 }
@@ -1016,9 +1044,11 @@ function ResultBlock({
       ? (block.payload.listings?.[0] as Listing | undefined)?.id
       : undefined,
   );
+  const [allResults, setAllResults] = useState(false);
   const [marketSelectionBusy, setMarketSelectionBusy] = useState(false);
   const [marketSelectionError, setMarketSelectionError] = useState("");
-  const { market, markets } = useAccount();
+  const { user, market, markets, directOrders } = useAccount();
+  const [ordering, setOrdering] = useState<{ id: string; ref: string }>();
   const selectMarket = async (marketId: string, resumeMessageId: string) => {
     if (!onSelectMarket || marketSelectionBusy) return;
     setMarketSelectionBusy(true);
@@ -1042,7 +1072,7 @@ function ResultBlock({
         data-testid="card-market-selector"
       >
         <p className="font-semibold text-foreground">
-          سوق {market?.countryNameAr ?? "السوق الحالي"} غير متاح حاليًا.
+          {market && isMarketAvailable(market) ? "في أي دولة تتسوق؟" : `سوق ${market?.countryNameAr ?? "السوق الحالي"} غير متاح حاليًا.`}
         </p>
         <p className="text-sm text-muted-foreground">
           اختر سوقًا متاحًا للمتابعة. لا تحتاج إلى تسجيل الدخول لاختيار السوق أو تصفح العروض العامة.
@@ -1132,7 +1162,10 @@ function ResultBlock({
   if (block.type === "SURFACE" && block.payload.universalCards)
     return (
       <Suspense fallback={<SurfaceLoading />}>
-        <UniversalCards payload={block.payload.universalCards} resultSetId={block.payload.resultSetId} publicBasket={(block.payload as { publicBasket?: unknown }).publicBasket === true} pick={(block.payload as { connectPick?: unknown }).connectPick === true} active={activeResults !== false} onSend={onSend ? (text) => onSend(text) : undefined} />
+        {/* Store card (DINAR_CONNECT_STORE_CARD): the store's own card replaces the result grid it was built from. */}
+        {(block.payload as { connectStoreView?: unknown }).connectStoreView === true && block.payload.displaySurface !== undefined
+          ? <ComposedSurfaceView surface={block.payload.displaySurface} active={activeResults !== false} onSend={onSend} />
+          : <UniversalCards payload={block.payload.universalCards} resultSetId={block.payload.resultSetId} publicBasket={(block.payload as { publicBasket?: unknown }).publicBasket === true} pick={(block.payload as { connectPick?: unknown }).connectPick === true} storeCard={(block.payload as { connectStoreCard?: unknown }).connectStoreCard === true} active={activeResults !== false} onSend={onSend ? (text) => onSend(text) : undefined} />}
       </Suspense>
     );
   if (block.type === "SURFACE" && block.payload.delivery)
@@ -1145,11 +1178,13 @@ function ResultBlock({
         />
       </Suspense>
     );
-  if (block.type === "SURFACE" && block.payload.promotion)
+  if (block.type === "SURFACE" && (block.payload.promotion || block.payload.adsCampaign || block.payload.adsCard))
     return (
       <Suspense fallback={<SurfaceLoading />}>
         <PromotionSurface
           promotion={block.payload.promotion}
+          adsCampaign={block.payload.adsCampaign}
+          adsCard={block.payload.adsCard}
           active={Boolean(activeWorkflow)}
           onSend={onSend}
         />
@@ -1184,7 +1219,7 @@ function ResultBlock({
       </Suspense>
     );
   if (block.type === "SURFACE" && block.payload.commerce)
-    return <Suspense fallback={<SurfaceLoading />}><CommercialSurface commerce={block.payload.commerce} active={Boolean(activeWorkflow)} onSend={onSend} /></Suspense>;
+    return <Suspense fallback={<SurfaceLoading />}><CommercialSurface commerce={block.payload.commerce} cardId={block.payload.resultSetId} active={Boolean(activeWorkflow)} onSend={onSend} /></Suspense>;
   if (block.type === "SURFACE" && block.payload.memory) {
     const memory = normalizeMemory(block.payload.memory);
     return memory ? <Suspense fallback={<SurfaceLoading />}><MemorySummary memory={memory} active={Boolean(activeWorkflow)} onSend={onSend} /></Suspense> : null;
@@ -1195,6 +1230,10 @@ function ResultBlock({
         <PolicyReviewPanel review={block.payload.policyReview} active={Boolean(activeWorkflow)} onSend={onSend} />
       </Suspense>
     );
+  // «قدّم عرض سعر»: a question about the open listing, answered in its field.
+  const offerAmount = (block.payload.advice as { offerAmount?: unknown } | undefined)?.offerAmount;
+  if (block.type === "SURFACE" && isOfferAmount(offerAmount)) return activeWorkflow && onSend ? <OfferAmountForm ask={offerAmount} onSend={onSend} /> : null;
+  const storeSection = connectStoreSection((block.payload.advice as { connectStore?: unknown } | undefined)?.connectStore);
   if (block.type === "SURFACE" && block.payload.surface === "ADVICE")
     return (
       <>
@@ -1212,15 +1251,30 @@ function ResultBlock({
             ))}
           </div>
         )}
+        {storeSection && (activeWorkflow
+          ? <Suspense fallback={<SurfaceLoading />}><ConnectStoreCard section={storeSection[0]} /></Suspense>
+          : <p className="mt-2 text-xs text-muted-foreground">لفتح البطاقة من جديد اكتب «{storeSection[2]}».</p>)}
         {isVoiceSettings((block.payload.advice as { voiceSettings?: unknown } | undefined)?.voiceSettings) && (
           <VoiceSettingsCard card={(block.payload.advice as { voiceSettings: VoiceSettings }).voiceSettings} />
         )}
         {isStoreLink((block.payload.advice as { storeLink?: unknown } | undefined)?.storeLink) && (
           <StoreLinkCard card={(block.payload.advice as { storeLink: Parameters<typeof StoreLinkCard>[0]["card"] }).storeLink} />
         )}
+        {(block.payload.advice as { connectServices?: unknown } | undefined)?.connectServices === true && (activeWorkflow
+          ? <Suspense fallback={<SurfaceLoading />}><ConnectServicesCard onSend={onSend} /></Suspense>
+          : <p className="mt-2 text-xs text-muted-foreground">لفتح البطاقة من جديد اكتب «خدمات شركتي».</p>)}
+        {(block.payload.advice as { connectKey?: unknown } | undefined)?.connectKey === true && (activeWorkflow
+          ? <Suspense fallback={<SurfaceLoading />}><ConnectKeyCard onSend={onSend} /></Suspense>
+          : <p className="mt-2 text-xs text-muted-foreground">لفتح البطاقة من جديد اكتب «اربط متجري بمفتاح».</p>)}
+        {(block.payload.advice as { salesAgent?: unknown } | undefined)?.salesAgent === true && (activeWorkflow
+          ? <Suspense fallback={<SurfaceLoading />}><SalesAgentCard onSend={onSend} /></Suspense>
+          : <p className="mt-2 text-xs text-muted-foreground">لفتح البطاقة من جديد اكتب «البائع والمسوّق».</p>)}
         {isAdvice(block.payload.advice) && <AdvicePanel advice={block.payload.advice} active={Boolean(activeWorkflow)} onSend={onSend} />}
         {isPlanRecommendation((block.payload.advice as { planRecommendation?: unknown } | undefined)?.planRecommendation) && (
           <PlanRecommendationCard card={(block.payload.advice as { planRecommendation: Parameters<typeof PlanRecommendationCard>[0]["card"] }).planRecommendation} active={Boolean(activeWorkflow)} onSend={onSend} />
+        )}
+        {isQuotaOffer((block.payload.advice as { quotaOffer?: unknown } | undefined)?.quotaOffer) && (
+          <QuotaOfferCard offer={(block.payload.advice as { quotaOffer: QuotaOffer }).quotaOffer} cardId={block.payload.resultSetId} active={Boolean(activeWorkflow)} onSend={onSend} />
         )}
         {block.payload.displaySurface !== undefined && (
           // An example the user asked for («مثال توضيحي»), validated again by ComposedSurfaceView. A Connect
@@ -1284,6 +1338,7 @@ function ResultBlock({
           <Suspense fallback={<SurfaceLoading />}>
             <ListingManagementPreviewCard
               preview={block.payload.managementPreview}
+              onSend={activeWorkflow ? onSend : undefined}
             />
           </Suspense>
         )}
@@ -1294,10 +1349,11 @@ function ResultBlock({
             onSend={onSend}
           />
         )}
+        {isQuotaOffer(block.payload.quotaOffer) && <QuotaOfferCard offer={block.payload.quotaOffer} cardId={block.payload.resultSetId} active={Boolean(activeWorkflow)} onSend={onSend} />}
         {block.payload.surface === "SELL" && isDraftReview(block.payload.draftReview) && (
-          <DraftReviewPanel review={block.payload.draftReview} step={block.payload.draftStep} active={Boolean(activeWorkflow)} onSend={onSend} photos={draftPhotos(block.payload.draft)} presentation={block.payload.cardPresentation as DraftPresentation | undefined} />
+          <DraftReviewPanel review={block.payload.draftReview} step={block.payload.draftStep} active={Boolean(activeWorkflow)} onSend={onSend} photos={draftPhotos(block.payload.draft)} presentation={block.payload.cardPresentation as DraftPresentation | undefined} contactPreference={(block.payload.draft as { contactPreference?: string } | undefined)?.contactPreference} />
         )}
-        {block.payload.surface === "SELL" && (
+        {block.payload.surface === "SELL" && !awaitsPhoto(block.payload) && (
           <DraftCardEditor card={block.payload.card as Parameters<typeof DraftCardEditor>[0]["card"]} draftStep={block.payload.draftStep as string | undefined} active={Boolean(activeWorkflow)} />
         )}
         {isAdvice(block.payload.advice) && block.payload.advice.options && (
@@ -1315,7 +1371,7 @@ function ResultBlock({
         )}
         {/* A business answer is complete in its card; the full listings workflow would repeat it.
             So is a business directory answer (entity cards): there is no workflow behind it. */}
-        {!isBusinessInsight(block.payload.sellerInsight) && block.payload.surface !== "BUSINESS_DIRECTORY" && (
+        {!isBusinessInsight(block.payload.sellerInsight) && block.payload.surface !== "BUSINESS_DIRECTORY" && !awaitsPhoto(block.payload) && (
           <Workflow
             surface={block.payload.surface ?? "UNSUPPORTED"}
             resourceIds={block.payload.resourceIds}
@@ -1323,6 +1379,7 @@ function ResultBlock({
             selectedListingId={block.payload.resourceId}
             draftStep={block.payload.draftStep}
             authMode={block.payload.authMode}
+            resultSetId={block.payload.resultSetId}
             onSend={onSend}
           />
         )}
@@ -1332,8 +1389,14 @@ function ResultBlock({
   if (block.type !== "LISTING_RESULTS" || block.version !== 1)
     return null;
   const resourceIds = block.payload.resourceIds ?? listings.map((listing) => listing.id);
+  const selectedPosition = selected ? (resourceIds as string[]).indexOf(selected) + 1 : 0;
   const organicListings = listings.filter((listing) => !listing.isSponsored);
   const adListings = listings.filter((listing) => listing.isSponsored);
+  // The nearest few first; the rest wait behind one button, in the same order and with the same numbers.
+  const highlighted = organicListings.findIndex((listing) => listing.id === block.payload.composition?.highlightId);
+  const firstResults = !allResults && organicListings.length > FIRST_RESULTS + 1 && highlighted < FIRST_RESULTS && !block.payload.composition?.layout
+    ? organicListings.slice(0, FIRST_RESULTS)
+    : organicListings;
   const renderResult = (listing: Listing, index: number) => {
           const storedIndex = resourceIds.indexOf(listing.id);
           const resultIndex = storedIndex >= 0 ? storedIndex : index;
@@ -1349,6 +1412,10 @@ function ResultBlock({
             listing.fulfilmentType === "SERVICE"
               ? "تفاصيل الخدمة"
               : "عرض التفاصيل";
+          // The purchase is agreed with the seller directly; Jassim takes no payment for it.
+          // A priced product in stock is ordered in the conversation; anything else contacts the seller.
+          const ordersHere = directOrders && offerDirectPurchase(listing) && stock.tone !== "out" && ["PICKUP", "DELIVERY", "SERVICE", "DIGITAL"].includes(listing.fulfilmentType);
+          const buyLabel = !offerDirectPurchase(listing) || stock.tone === "out" ? "تواصل" : listing.fulfilmentType === "SERVICE" ? "احجز" : "شراء";
           const addLabel =
             listing.fulfilmentType === "SERVICE"
               ? "أضف الخدمة إلى السلة"
@@ -1373,6 +1440,7 @@ function ResultBlock({
                   : `ai-result-item relative w-[76vw] min-w-[220px] max-w-[290px] shrink-0 snap-start sm:w-[252px]${listing.id === block.payload.composition?.highlightId ? " ring-2 ring-primary rounded-2xl" : ""}`
               }
             >
+              {listing.isSponsored && listing.sponsoredToken ? <PaidResultSeen id={listing.id} token={listing.sponsoredToken} /> : null}
               {listing.id === block.payload.composition?.highlightId && (
                 // A model suggestion over DINAR's own verified facts, labelled as such; never sponsored.
                 <span className="absolute end-2.5 top-2.5 z-10 rounded-full bg-primary px-2 py-0.5 text-[11px] font-semibold text-primary-foreground" data-testid={`result-highlight-${listing.id}`}>
@@ -1389,8 +1457,8 @@ function ResultBlock({
               <OfferCard
                 conversational
                 offer={listing}
-                eager={activeResults && index < 2}
-                onOpen={() => setSelected(listing.id)}
+                eager={Boolean(activeResults) && index < 6}
+                onOpen={() => { reportPaidResultOpened(listing); setSelected(listing.id); }}
               />
               {showSellerOfferBadge && universalCard.pricing && (
                 <div
@@ -1405,15 +1473,20 @@ function ResultBlock({
                         : "سعر جملة حسب البائع"
                       : "عرض حزمة حسب البائع"}
                   </span>
+                  {(listing as { offerSummary?: { tradersOnly?: boolean } }).offerSummary?.tradersOnly && (
+                    <span className="text-muted-foreground">سعر الكميات لأصحاب ملف نشاط تجاري</span>
+                  )}
                 </div>
               )}
               <div className="ai-result-actions">
                 <Button
                   className="min-w-0"
                   variant="secondary"
-                  onClick={() =>
-                    setSelected(selected === listing.id ? undefined : listing.id)
-                  }
+                  onClick={() => {
+                    if (selected !== listing.id) reportPaidResultOpened(listing);
+                    setSelected(selected === listing.id ? undefined : listing.id);
+                  }}
+                  data-opens-details
                   data-testid={`button-open-result-${listing.id}`}
                 >
                   {detailLabel}
@@ -1443,14 +1516,28 @@ function ResultBlock({
                     buyers see the consented number); nothing is added to a cart or paid. */}
                 {!checkoutMode && activeResults && onSend && (
                   <Button
-                    className="ai-result-cart"
+                    className="min-w-0"
                     variant="gold"
-                    onClick={() => onSend(`تواصل مع بائع العرض ${resultIndex + 1}`)}
+                    onClick={() => { reportPaidResultOpened(listing); onSend(`${ordersHere ? "أشتري العرض" : "تواصل مع بائع العرض"} ${resultIndex + 1}`); }}
                     data-testid={`button-contact-seller-${listing.id}`}
-                    aria-label={`تواصل مع بائع ${listing.title}`}
-                    title="تواصل مع البائع"
+                    aria-label={ordersHere ? `شراء ${listing.title}` : `${buyLabel}: ${listing.title}، تواصل مع البائع`}
+                    title={ordersHere ? "اطلبه من البائع" : "الشراء مباشرة من البائع"}
                   >
-                    <Phone size={18} aria-hidden />
+                    <ShoppingBag size={18} aria-hidden />
+                    {buyLabel}
+                  </Button>
+                )}
+                {/* An earlier card keeps its action. Its number now counts in newer results, so it acts on the listing itself. */}
+                {!checkoutMode && !activeResults && (
+                  <Button
+                    className="min-w-0"
+                    variant="gold"
+                    onClick={() => { reportPaidResultOpened(listing); return !ordersHere ? setSelected(listing.id) : user ? setOrdering({ id: listing.id, ref: crypto.randomUUID() }) : requestListing({ action: "BUY", listingId: listing.id, title: listing.title }); }}
+                    data-testid={`button-contact-seller-${listing.id}`}
+                    aria-label={ordersHere ? `شراء ${listing.title}` : `${buyLabel}: ${listing.title}، تواصل مع البائع`}
+                  >
+                    <ShoppingBag size={18} aria-hidden />
+                    {buyLabel}
                   </Button>
                 )}
                 {/* Dormant checkout module (VITE_BDINAR_COMMERCE_MODE=CHECKOUT): the cart action. */}
@@ -1526,7 +1613,7 @@ function ResultBlock({
                 : "وجدت لك هذه الخيارات"}
         </p>
         <span className="num text-xs text-muted-foreground">
-          {organicListings.length} {organicListings.length === 1 ? "نتيجة" : "نتائج"}
+          {organicListings.length} {organicListings.length === 1 || organicListings.length > 10 ? "نتيجة" : "نتائج"}
           {listings.length > 1 && block.payload.presentation !== "DETAILS" && <span data-testid="ai-results-more"> · اسحب للمزيد</span>}
         </span>
       </div>
@@ -1549,8 +1636,13 @@ function ResultBlock({
       )}
       {/* P2: organic results and the paid ad unit are two separate, labelled groups. */}
       <ResultLayout resultSetId={block.payload.resultSetId} layout={block.payload.composition?.layout === "TABLE" ? undefined : block.payload.composition?.layout}>
-        {organicListings.map((listing, index) => renderResult(listing, index))}
+        {firstResults.map((listing, index) => renderResult(listing, index))}
       </ResultLayout>
+      {firstResults.length < organicListings.length && (
+        <Button className="mt-3" variant="secondary" onClick={() => setAllResults(true)} data-testid="button-all-results">
+          عرض بقية النتائج ({organicListings.length - firstResults.length})
+        </Button>
+      )}
       {neonLook && activeResults && onSend && block.payload.presentation !== "DETAILS" && organicListings.length >= 2 && organicListings.length <= 4 && adListings.length === 0 && (
         <Button className="mt-3" variant="secondary" onClick={() => onSend("قارن بينهم")} data-testid="button-compare-results">
           <Scale size={18} aria-hidden /> مقارنة النتائج
@@ -1566,8 +1658,11 @@ function ResultBlock({
       )}
       </>
       )}
+      <Sheet open={Boolean(ordering)} onOpenChange={(open) => { if (!open) setOrdering(undefined); }} title="طلب الشراء">
+        {ordering && <DirectOrderForm listingId={ordering.id} cardRef={ordering.ref} />}
+      </Sheet>
       {selected && (
-        <div>
+        <div data-shown-details>
           <button
             type="button"
             className={buttonClass("ghost", "sm", false, "mt-2")}
@@ -1580,14 +1675,16 @@ function ResultBlock({
             surface="LISTING"
             resourceId={selected}
             onBack={() => setSelected(undefined)}
-            // Conversation commands only for the listing the server put in focus («العرض الذي اخترته»);
-            // a card opened locally is not the conversation's focus.
+            // The listing the server put in focus takes the commands as they are; a card opened locally
+            // is not the conversation's focus, so its commands name its number in these results.
             onSend={
               activeResults &&
               block.payload.presentation === "DETAILS" &&
               selected === (block.payload.listings?.[0] as Listing | undefined)?.id
                 ? onSend
-                : undefined
+                : activeResults && onSend && selectedPosition > 0
+                  ? (message) => onSend(aboutResult(message, selectedPosition))
+                  : undefined
             }
           />
         </div>
@@ -1595,6 +1692,16 @@ function ResultBlock({
     </section>
   );
 }
+
+/** A command from a card opened in the results, said about that result's number. */
+function aboutResult(message: string, position: number): string {
+  if (message === "أشتري هذا") return `أشتري العرض ${position}`;
+  if (message === "قدّم عرض سعر") return `قدّم عرض سعر على الإعلان رقم ${position}`;
+  if (message === "اطلب تسعيرة" || message === "اطلب آخر سعر") return conversationActionMessage("REQUEST_BEST_PRICE", { position });
+  return `تواصل مع بائع العرض ${position}`;
+}
+
+const FIRST_RESULTS = 5;
 
 const MessageTurn = memo(function MessageTurn({
   message,
@@ -1608,7 +1715,10 @@ const MessageTurn = memo(function MessageTurn({
   activeResults,
   busy,
   newest,
+  wordsOnly,
 }: {
+  /** Its card gave its place to a newer one. */
+  wordsOnly?: boolean;
   busy?: boolean;
   /** The conversation's last message: the reply that is read aloud after a spoken message. */
   newest?: boolean;
@@ -1620,9 +1730,11 @@ const MessageTurn = memo(function MessageTurn({
   message: AiMessage;
   onEdit?: (messageId: string, body: string) => Promise<void>;
   onAdd?: (listing: Listing, resultSetId: string) => Promise<boolean> | boolean;
-  onSend?: (text: string, location?: LocationSubmission) => void;
+  onSend?: (text: string, location?: LocationSubmission, fromCard?: string) => void;
   onSelectMarket?: (marketId: string, resumeMessageId: string) => Promise<void>;
 }) {
+  // A card's button says which card it was pressed in, so the answer takes that card's place.
+  const sendFromCard = onSend && ((text: string, location?: LocationSubmission) => onSend(text, location, message.id));
   const assistant = message.role === "ASSISTANT";
   // Guest-first (G3): a guest's results carry the store their card shows; an account's card is
   // fetched by message as before.
@@ -1667,6 +1779,33 @@ const MessageTurn = memo(function MessageTurn({
         ? "interrupted"
         : "streaming"
       : "complete";
+  // Offers with a written-out advice lead it, as they did while it was being written: the card stays put
+  // and the words grow under it. A short line («هذه العروض…») keeps introducing its cards.
+  const cardsFirst = assistant && (message.id.startsWith("local-assistant") || message.body.length > 280) &&
+    message.blocks?.some((block) => block.type === "LISTING_RESULTS" && block.payload.presentation === "RESULTS" && (block.payload.listings as unknown[] | undefined)?.length);
+  const words = message.body &&
+      !(assistant && controlOnly(message.blocks)) &&
+      (assistant ? (
+        <div className="ai-assistant-text">
+          <AssistantBody body={message.body} withoutRows={hasDetailCard(message.blocks)} />
+        </div>
+      ) : (
+        <div className="ai-user-bubble">
+          {editing ? (
+            <textarea
+              value={editText}
+              onChange={(event) => setEditText(event.target.value)}
+              disabled={editPending}
+              maxLength={4000}
+              aria-label="تعديل رسالتك"
+              data-testid={`textarea-edit-message-${message.id}`}
+              className="w-full min-h-24 resize-y rounded-xl border border-border bg-background p-3 text-foreground"
+            />
+          ) : (
+            <MessageBody body={message.body} />
+          )}
+        </div>
+      ));
   return (
     <article
       dir="rtl"
@@ -1687,32 +1826,10 @@ const MessageTurn = memo(function MessageTurn({
         )}
       >
         {assistant && <span className="sr-only">JassimAI</span>}
-        {message.body &&
-          !(assistant && controlOnly(message.blocks)) &&
-          (assistant ? (
-            <div className="ai-assistant-text">
-              <AssistantBody body={message.body} withoutRows={hasDetailCard(message.blocks)} />
-            </div>
-          ) : (
-            <div className="ai-user-bubble">
-              {editing ? (
-                <textarea
-                  value={editText}
-                  onChange={(event) => setEditText(event.target.value)}
-                  disabled={editPending}
-                  maxLength={4000}
-                  aria-label="تعديل رسالتك"
-                  data-testid={`textarea-edit-message-${message.id}`}
-                  className="w-full min-h-24 resize-y rounded-xl border border-border bg-background p-3 text-foreground"
-                />
-              ) : (
-                <MessageBody body={message.body} />
-              )}
-            </div>
-          ))}
+        {!cardsFirst && words}
         {assistant &&
           message.blocks?.map((block, index) => {
-            if (index === chipIndex) return null;
+            if (index === chipIndex || wordsOnly) return null;
             const envelopeCard = block.payload?.card as { surfaceId?: string; status?: { lifecycle?: string } } | undefined;
             const displaySurface = block.payload?.displaySurface as { label?: string } | undefined;
             const continuityKey = resolveCardContinuityKey({
@@ -1753,7 +1870,7 @@ const MessageTurn = memo(function MessageTurn({
                 <BlockBoundary>
                   <CardEnvelopeProvider value={block.payload.card}>
                     <CardContinuitySlot
-                      cardKey={continuityKey}
+                      cardKey={block.type === "SURFACE" && awaitsPhoto(block.payload) ? null : continuityKey}
                       label={continuityLabel}
                       statusLabel={continuityStatus}
                       tone={continuityTone}
@@ -1765,7 +1882,7 @@ const MessageTurn = memo(function MessageTurn({
                         activeResults={activeResults}
                         onAdd={onAdd}
                         addingListingId={addingListingId}
-                        onSend={onSend}
+                        onSend={sendFromCard}
                         onSelectMarket={onSelectMarket}
                         key={`${block.type}-${block.payload?.resultSetId}`}
                       />
@@ -1775,14 +1892,22 @@ const MessageTurn = memo(function MessageTurn({
               </fieldset>
             );
           })}
+        {cardsFirst && words}
+        {assistant && !message.id.startsWith("local-") && message.body && (
+          <BirdReplyButton
+            body={message.body}
+            cards={(message.blocks ?? []).map((block) => (block.payload as { promotion?: { jassimBird?: { kind?: string } } } | undefined)?.promotion?.jassimBird?.kind)}
+            onSend={onSend && !busy ? (text) => onSend(text) : undefined}
+          />
+        )}
         {assistant && !message.id.startsWith("local-") && message.blocks?.some((block) => block.type === "LISTING_RESULTS" && (block.payload.resourceIds?.length ?? 0) > 0) && (
           <BlockBoundary>
             <Suspense fallback={<SurfaceLoading />}>
-              {guestCardSource ? <GuestSmartStoreCard source={guestCardSource} /> : <MessageSmartStoreCard messageId={message.id} />}
+              {guestCardSource ? <GuestSmartStoreCard source={guestCardSource} /> : signedIn ? <MessageSmartStoreCard messageId={message.id} /> : null}
             </Suspense>
           </BlockBoundary>
         )}
-        {assistant && message.receipts?.length ? <ActionReceiptList receipts={message.receipts} /> : null}
+        {assistant && message.receipts?.length ? <ActionReceiptList receipts={message.receipts} onSend={onSend ? (text) => onSend(text) : undefined} /> : null}
         {assistant &&
           (message.body || chip) &&
           !message.id.startsWith("local-assistant") && (
@@ -1879,3 +2004,21 @@ const MessageTurn = memo(function MessageTurn({
 });
 
 export const MessageBubble = memo(MessageTurn);
+
+/**
+ * The product of an ad tapped in the sidebar, opened inside the conversation: the listing's own card with
+ * its buttons, labelled as the ad was. Nothing is sent and Jassim answers nothing; closing it leaves no trace.
+ */
+export function SponsoredProduct({ listingId, label, onClose }: { listingId: string; label: string; onClose: () => void }) {
+  const place = useRef<HTMLElement>(null);
+  useEffect(() => { void place.current?.scrollIntoView({ block: "start" }); }, []);
+  return (
+    <section ref={place} className="ai-ad-product w-full rounded-2xl border border-amber-300/60 bg-card p-3" aria-label="المنتج المعلن عنه" data-testid="sponsored-product" data-listing-id={listingId}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">{label}</span>
+        <button type="button" className={buttonClass("ghost", "sm")} onClick={onClose} data-testid="button-close-sponsored-product">إغلاق</button>
+      </div>
+      <Workflow surface="LISTING" resourceId={listingId} onBack={onClose} />
+    </section>
+  );
+}

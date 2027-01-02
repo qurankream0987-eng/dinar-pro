@@ -15,8 +15,8 @@
  */
 import { assertPremiumAdProductAllowed, subscriberPromotionPrice } from "./premium-ads-gate";
 import { paidAdsExclusion } from "./publication-requirements";
-import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gt, gte, inArray, lte, sql } from "drizzle-orm";
+import { createHash, randomUUID } from "node:crypto";
+import { and, asc, desc, eq, gt, gte, inArray, lte, notInArray, sql } from "drizzle-orm";
 import {
   commercialAccounts,
   commercialEntitlements,
@@ -44,6 +44,7 @@ import {
 import { getCommercialPolicy, scaleOfCurrency, type CommercialPolicy } from "./commercial-policy";
 import { needCoverage } from "./demand-normalization";
 import { logger } from "./logger";
+import { TEST_AD_NOTE, TEST_PROVIDER_KEY } from "./test-payments";
 import { resolveMarket, type marketFor } from "./markets";
 import {
   categoryIsRestricted,
@@ -63,7 +64,7 @@ import { DEFAULT_COMMERCIAL_POLICY } from "./commercial-policy";
 import { refundUnusedDays, soldRefundPolicy, UNUSED_DAYS_LABEL, UNUSED_DAYS_TO_CREDIT } from "./ads/unused-days-refund";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
-type PromotionRow = typeof listingPromotions.$inferSelect;
+export type PromotionRow = typeof listingPromotions.$inferSelect;
 type OfferRowData = typeof offers.$inferSelect;
 type ProductRow = typeof promotionProducts.$inferSelect;
 
@@ -190,23 +191,51 @@ export function sponsoredScore(input: {
   return relevance * priority * bid * quality;
 }
 
-/** Orders eligible candidates by score, then a stable id tie-break; caps to `slots`. */
-export function rankSponsored<T extends { id: string; score: number }>(candidates: T[], slots: number): T[] {
-  return [...candidates].sort((a, b) => b.score - a.score || a.id.localeCompare(b.id)).slice(0, Math.max(0, slots));
+/**
+ * What was sold comes before the score (owner, 2026-12-26): a VIP ad is ahead of every featured or
+ * other ad that passed the same gates. On its own surface (HERO, SIDEBAR) the ad that bought that
+ * surface is ahead of VIP, which only visits it (owner, 2026-12-26).
+ */
+export function placementTier(placement: string, surface?: string): number {
+  if (surface && placement === surface) return 2;
+  return placement === "VIP" || placement === "HERO" || placement === "SIDEBAR" ? 1 : 0;
 }
 
-/** For one listing, the serving campaign that represents it (highest priority, newest). */
-export function representativeCampaign(campaigns: PromotionRow[], listingId: string): PromotionRow | undefined {
+/** Equal ads trade places this often; within it a reload or the next page shows the same order. */
+const ROTATION_MS = 10 * 60_000;
+/** DINAR_AD_FAIR_ROTATION (off by default): off, the same ad always wins a tie by its id. */
+/** The turn now, for a database order that has to pick among equals the same way for a while. */
+export const rotationTurn = (now: Date) => Math.floor(now.getTime() / ROTATION_MS);
+const rotationOf = (id: string, now: Date) => createHash("sha256").update(`${rotationTurn(now)}:${id}`).digest("hex");
+
+/**
+ * Orders eligible candidates by tier, then score; caps to `slots`. Ads equal in both take turns, so two
+ * sellers who paid for the same thing are both seen (2026-12-26). A better match or a higher tier is
+ * never moved by the turn.
+ *
+ * `sold` is what the campaign paid for (its priority and bid) and `fit` how well the ad suits the viewer:
+ * fit decides only between ads sold the same, so it never moves one ahead of a stronger campaign.
+ */
+export function rankSponsored<T extends { id: string; score: number; tier?: number; sold?: number; fit?: number }>(candidates: T[], slots: number, now = new Date()): T[] {
+  const rotate = process.env.DINAR_AD_FAIR_ROTATION?.trim().toLowerCase() === "true";
+  const turn = new Map(rotate ? candidates.map((item) => [item.id, rotationOf(item.id, now)]) : []);
+  return [...candidates]
+    .sort((a, b) => (b.tier ?? 0) - (a.tier ?? 0) || (b.sold ?? 0) - (a.sold ?? 0) || (b.fit ?? 0) - (a.fit ?? 0) || b.score - a.score || (turn.get(a.id) ?? "").localeCompare(turn.get(b.id) ?? "") || a.id.localeCompare(b.id))
+    .slice(0, Math.max(0, slots));
+}
+
+/** For one listing, the serving campaign that represents it (VIP first, then highest priority, newest). */
+export function representativeCampaign(campaigns: PromotionRow[], listingId: string, surface?: string): PromotionRow | undefined {
   return campaigns
     .filter((campaign) => campaign.listingId === listingId)
-    .sort((a, b) => b.priorityWeightSnapshot - a.priorityWeightSnapshot || b.startsAt.getTime() - a.startsAt.getTime() || a.id.localeCompare(b.id))[0];
+    .sort((a, b) => placementTier(b.placementSnapshot, surface) - placementTier(a.placementSnapshot, surface) || b.priorityWeightSnapshot - a.priorityWeightSnapshot || b.startsAt.getTime() - a.startsAt.getTime() || a.id.localeCompare(b.id))[0];
 }
 
 // ─── Eligibility ─────────────────────────────────────────────────────────────
 
 export type PromotionEligibility =
   | { ok: true; categoryId: string }
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; fix?: string };
 
 /** Same public-visibility gates as organic search: payment never bypasses any of them. */
 export async function listingPromotionEligibility(
@@ -215,17 +244,19 @@ export async function listingPromotionEligibility(
   market: Market,
   tx: any = db,
 ): Promise<PromotionEligibility> {
-  if (offer.marketId !== market.id) return { ok: false, reason: "العرض ليس في سوقك الحالي" };
+  if (offer.marketId !== market.id) return { ok: false, reason: "العرض ليس في سوقك الحالي", fix: "بدّل السوق إلى سوقه ثم اطلب الترويج" };
   if (sellerStatus !== "ACTIVE") return { ok: false, reason: "حساب البائع غير نشط حاليًا" };
   if (offer.status !== "PUBLISHED")
-    return { ok: false, reason: "يجب أن يكون العرض منشورًا للترويج له" };
+    return { ok: false, reason: "يجب أن يكون العرض منشورًا للترويج له", fix: "انشره من «إعلاناتي» ثم اطلب ترويجه" };
   const adsExclusion = paidAdsExclusion(offer.data, offer);
   if (adsExclusion) return { ok: false, reason: adsExclusion };
   if (
     offer.inventoryMode === "LIMITED" &&
     (offer.availableQuantity ?? 0) - offer.reservedQuantity <= 0
   )
-    return { ok: false, reason: "العرض غير متوفر حاليًا" };
+    return offer.reservedQuantity > 0 && (offer.availableQuantity ?? 0) > 0
+      ? { ok: false, reason: "الكمية المعروضة كلها محجوزة في طلبات قائمة", fix: "زد الكمية من «إعلاناتي»، أو انتظر حتى يُلغى طلب منها" }
+      : { ok: false, reason: "العرض غير متوفر حاليًا", fix: "زد الكمية من «إعلاناتي» ثم اطلب ترويجه" };
   const category = await resolveMarketplaceCategory(
     typeof offer.data.categoryId === "string" ? offer.data.categoryId : undefined,
     typeof offer.data.category === "string" ? offer.data.category : undefined,
@@ -238,7 +269,7 @@ export async function listingPromotionEligibility(
     listMarketplaceCategories(true),
   ]);
   if (offerPolicyViolation(rules, offer, new Map(categories.map((row) => [row.id, row]))))
-    return { ok: false, reason: "العرض لا يطابق سياسات السوق الحالية" };
+    return { ok: false, reason: "العرض لا يطابق سياسات السوق الحالية", fix: "عدّل نص الإعلان أو صوره من «إعلاناتي» ثم اطلب ترويجه" };
   return { ok: true, categoryId: category.id };
 }
 
@@ -424,6 +455,8 @@ export async function promotionViews(rows: PromotionRow[], market: Market, now =
         ? serving
           ? "يظهر الآن مع شارة «إعلان ممول» عندما يطابق بحث المشتري"
           : `لا يظهر حاليًا: ${listingOk && !listingOk.ok ? listingOk.reason : "العرض غير متاح"}`
+        : effectiveStatus === "CANCELLED" && row.paymentProviderKey === TEST_PROVIDER_KEY && row.paymentStatus === "PROVIDER_PAID"
+          ? TEST_AD_NOTE
         : row.paymentMode === "PROVIDER_LIVE" && effectiveStatus === "CANCELLED" && row.paymentStatus === "PROVIDER_PAID"
           ? "وصل دفعك، لكن الإعلان لم يعد متاحًا فلم يبدأ الترويج. سُجّل الطلب لمراجعة الاسترداد."
         : row.paymentMode === "PROVIDER_LIVE" && effectiveStatus === "CANCELLED" && row.paymentStatus === "PROVIDER_REFUNDED"
@@ -499,6 +532,18 @@ export async function promotableListings(actorId: string, market: Market) {
     });
   }
   return result;
+}
+
+/**
+ * The one answer of every promotion path (campaign, VIP, featured, Bird) for a seller's own listing
+ * that may not be promoted now: why, and what to do about it. Null when it may be promoted.
+ */
+export async function promotionRefusalLine(actorId: string, market: Market, listingId: string): Promise<string | null> {
+  const { offer, sellerStatus } = await ownedOffer(actorId, market, listingId);
+  const eligible = await listingPromotionEligibility(offer, sellerStatus, market);
+  if (eligible.ok) return null;
+  const title = typeof offer.data.title === "string" ? offer.data.title : "إعلانك";
+  return `لا يمكن ترويج «${title}» الآن: ${eligible.reason}.${eligible.fix ? ` ${eligible.fix}.` : ""}`;
 }
 
 export async function promotionPlansForListing(actorId: string, market: Market, listingId: string) {
@@ -918,7 +963,7 @@ export const PRODUCT_TYPE_LABELS: Record<string, string> = {
   SPONSORED_RECOMMENDATION: "إعلان داخل المحادثة",
   DEMAND_CAPTURE: "جاسم روح بيع لي",
   PROMOTION_BUNDLE: "باقة إعلانات",
-  DINAR_BUSINESS: "جاسم بزنس",
+  DINAR_BUSINESS: "اشتراك في جاسم",
   HERO_BANNER: "الشريط الإعلاني الرئيسي",
   SIDEBAR_AD: "مساحة الشريط الجانبي",
 };
@@ -1075,7 +1120,9 @@ export async function refreshLimitBreach(listingId: string, policy: CommercialPo
   const recent: PromotionRow[] = await tx
     .select()
     .from(listingPromotions)
-    .where(and(eq(listingPromotions.listingId, listingId), eq(listingPromotions.placementSnapshot, "REFRESH"), inArray(listingPromotions.status, ["ACTIVE", "PAUSED", "EXPIRED", "CANCELLED"])))
+    .where(and(eq(listingPromotions.listingId, listingId), eq(listingPromotions.placementSnapshot, "REFRESH"), inArray(listingPromotions.status, ["ACTIVE", "PAUSED", "EXPIRED", "CANCELLED"]),
+      // A payment page opened and left, or a payment that failed, refreshed nothing.
+      notInArray(listingPromotions.paymentStatus, ["PROVIDER_PENDING", "SIMULATION_PENDING", "SIMULATION_FAILED"])))
     .orderBy(desc(listingPromotions.startsAt))
     .limit(20);
   if (recent.filter((row) => row.startsAt.getTime() >= since.getTime()).length >= policy.refreshMaxPerDay)
@@ -1162,6 +1209,12 @@ async function preparePurchase(input: PurchaseInput, tx: any = db, lock = false)
   return { product, listing, listingCategoryId, budgetMinor, entitlement, paymentSource, amountMinor };
 }
 
+/** «سعر المشترك: خصم 20% من 1.500 JOD», when this product was priced for a Go/Pro subscriber. */
+export const subscriberDiscountNote = (product: { basePriceMinor?: number; subscriberDiscountBps?: number }, market: Market) =>
+  product.basePriceMinor !== undefined && product.subscriberDiscountBps
+    ? `سعر المشترك: خصم ${product.subscriberDiscountBps / 100}% من ${formatMinor(product.basePriceMinor, market.minorUnitScale)} ${market.currencyCode}`
+    : undefined;
+
 /** What the seller is about to accept, from server state only. Changes nothing. */
 export async function reviewCommercialPurchase(input: PurchaseInput): Promise<CommercialPurchaseReview> {
   assertPromotionsAvailable();
@@ -1172,7 +1225,9 @@ export async function reviewCommercialPurchase(input: PurchaseInput): Promise<Co
   let failureCode: string | undefined;
   if (listing) {
     const live = await liveCampaignAt(listing.offer.id, product.placement);
-    if (live && effectivePromotionStatus(live, new Date()) !== "EXPIRED") {
+    // A payment page abandoned for an hour no longer holds the place (startPromotionCheckout releases it).
+    const abandoned = live?.status === "PENDING_PAYMENT" && live.paymentSource === "PROVIDER_DIRECT" && live.createdAt.getTime() <= Date.now() - 60 * 60_000;
+    if (live && !abandoned && effectivePromotionStatus(live, new Date()) !== "EXPIRED") {
       failure = "لدى الإعلان حملة قائمة من النوع نفسه";
       failureCode = "ALREADY_LIVE";
     }
@@ -1215,9 +1270,7 @@ export async function reviewCommercialPurchase(input: PurchaseInput): Promise<Co
         ? product.entitlementExpiryDays ? `تنتهي الوحدات غير المستخدمة بعد ${product.entitlementExpiryDays} يومًا` : "لا تاريخ انتهاء للوحدات"
         : `ينتهي بعد ${durationDays} ${durationDays === 1 ? "يوم" : "أيام"} دون تجديد تلقائي`,
     ...(product.productType === "DEMAND_CAPTURE" ? { privacyNote: DEMAND_PRIVACY_NOTE, pitch: DEMAND_CAPTURE_PITCH } : {}),
-    ...("basePriceMinor" in product && product.basePriceMinor !== undefined && product.subscriberDiscountBps
-      ? { subscriberDiscountNote: `سعر المشترك: خصم ${product.subscriberDiscountBps / 100}% من ${f(product.basePriceMinor)}` }
-      : {}),
+    ...(subscriberDiscountNote(product, input.market) ? { subscriberDiscountNote: subscriberDiscountNote(product, input.market) } : {}),
     paymentMode: "TEST_NO_TRANSFER",
     autoRenew: false,
   };

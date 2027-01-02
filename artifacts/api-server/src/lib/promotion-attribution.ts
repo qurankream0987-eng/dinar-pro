@@ -19,9 +19,12 @@ import {
   db,
   demandSignals,
   listingPromotions,
+  offers,
   orderItems,
   orders,
   promotionAttributions,
+  storePromotionEvents,
+  storePromotions,
 } from "@workspace/db";
 import {
   actorKey,
@@ -192,6 +195,13 @@ export async function recordTokenEvent(input: {
 }): Promise<AttributionOutcome> {
   const value = verifyAttributionToken(input.token, { viewerUserId: input.viewerUserId, marketId: input.market.id });
   if (!value) throw Object.assign(new Error("رمز الإسناد غير صالح أو منتهي"), { status: 400, code: "ATTRIBUTION_INVALID" });
+  // The page reports a paid result once it is seen; an old conversation still shows results of campaigns
+  // that have ended, and the seller sees their own: neither is a view of the campaign.
+  if (input.event === "IMPRESSION") {
+    const [campaign] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, value.p));
+    if (campaign && (campaign.sellerId === input.viewerUserId || !isServingCampaign(campaign, new Date())))
+      return { recorded: false, duplicate: false, chargeStatus: "NOT_BILLABLE", chargeMinor: 0 };
+  }
   // A click is judged before it can be charged: the invalid-traffic rule runs first, and a click it
   // rejects is stored with its reasons and never billed.
   let invalidTraffic = false;
@@ -223,7 +233,8 @@ export async function recordTokenEvent(input: {
     invalidTraffic,
     promotionId: value.p,
     listingId: value.l,
-    placement: value.pl,
+    placement: value.pl === "WELCOME" ? "SPONSORED_RECOMMENDATION" : value.pl,
+    ...(value.pl === "WELCOME" ? { recordedPlacement: "WELCOME" } : {}),
     resultSetId: value.r,
     market: input.market,
     viewerUserId: input.viewerUserId,
@@ -287,9 +298,10 @@ export async function attributeOrderConversions(input: { buyerId: string; market
   const policy = await getCommercialPolicy(input.marketId);
   const viewerKey = actorKey(input.buyerId);
   const items = await db
-    .select({ orderId: orderItems.orderId, listingId: orderItems.offerId })
+    .select({ orderId: orderItems.orderId, listingId: orderItems.offerId, businessId: offers.businessProfileId })
     .from(orderItems)
     .innerJoin(orders, eq(orders.id, orderItems.orderId))
+    .innerJoin(offers, eq(offers.id, orderItems.offerId))
     .where(and(inArray(orderItems.orderId, input.orderIds), eq(orders.buyerId, input.buyerId)));
   const since = new Date(Date.now() - policy.conversionWindowDays * 24 * 60 * 60 * 1000);
   let recorded = 0;
@@ -309,6 +321,33 @@ export async function attributeOrderConversions(input: { buyerId: string; market
       .orderBy(desc(promotionAttributions.createdAt))
       .limit(1);
     const source = engaged[0];
+    // The product's store may have been the ad. One order belongs to one ad: the last one opened.
+    const [store] = item.businessId
+      ? await db
+          .select({ promotionId: storePromotions.id, placement: storePromotionEvents.placement, at: storePromotionEvents.createdAt })
+          .from(storePromotionEvents)
+          .innerJoin(storePromotions, eq(storePromotions.id, storePromotionEvents.storePromotionId))
+          .where(
+            and(
+              eq(storePromotions.businessId, item.businessId),
+              eq(storePromotions.marketId, input.marketId),
+              eq(storePromotionEvents.viewerKey, viewerKey),
+              inArray(storePromotionEvents.eventType, ["ENGAGEMENT", "IDENTIFIED"]),
+              gte(storePromotionEvents.createdAt, since),
+            ),
+          )
+          .orderBy(desc(storePromotionEvents.createdAt))
+          .limit(1)
+      : [];
+    if (store && (!source || store.at > source.createdAt)) {
+      const [row] = await db
+        .insert(storePromotionEvents)
+        .values({ id: randomUUID(), storePromotionId: store.promotionId, placement: store.placement, viewerKey, eventType: "CONVERSION", orderId: item.orderId, dedupKey: `conv:${store.promotionId}:${item.orderId}`, trafficClass: trafficClass() })
+        .onConflictDoNothing()
+        .returning();
+      if (row) recorded++;
+      continue;
+    }
     if (!source) continue;
     const [row] = await db
       .insert(promotionAttributions)

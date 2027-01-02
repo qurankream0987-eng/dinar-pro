@@ -118,7 +118,7 @@ test("X1 one conversation: research → real cards → table → cart (buyer)", 
     const conv = (await request("/ai/conversations", "POST", {}, buyer.cookie)).data.id as string;
     const research = await step(buyer, conv, "research", "جاسم ابحث في الإنترنت عن أهم مواصفات الهواتف هذا العام");
     assert.match(research.body, /\[1\] أهم مواصفات الهواتف 2026 — https:\/\/specs\.example\.org/u, "general research: server-cited source");
-    assert.equal(trace.at(-1)!.modelCalls, 2, "the model searched, then answered from the evidence");
+    assert.equal(trace.at(-1)!.modelCalls, 1, "the server searched, as asked, and the model answered from the evidence");
 
     const search = await step(buyer, conv, "search", `جاسم ابحث لي عن هاتف ${run}`);
     assert.equal(search.surface, "LISTING_RESULTS", search.body);

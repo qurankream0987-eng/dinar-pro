@@ -18,7 +18,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export function renewalReminderText(input: { planName: string; periodEnd: Date; renews: boolean }) {
   const date = input.periodEnd.toISOString().slice(0, 10);
   return input.renews
-    ? `تذكير: يتجدد اشتراكك «${input.planName}» تلقائيًا عبر Whop في ${date}. إن لم ترغب في التجديد قل «ألغِ الاشتراك» قبل هذا التاريخ.`
+    ? `تذكير: يتجدد اشتراكك «${input.planName}» تلقائيًا في ${date}. إن لم ترغب في التجديد قل «ألغِ الاشتراك» قبل هذا التاريخ.`
     : `تذكير: ينتهي اشتراكك «${input.planName}» في ${date} ولن يتجدد. يمكنك الاشتراك من جديد في أي وقت.`;
 }
 

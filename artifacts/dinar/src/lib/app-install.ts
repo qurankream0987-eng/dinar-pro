@@ -16,9 +16,30 @@ const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((listener) => listener());
 
 export type InstallState = "HIDDEN" | "READY" | "IOS_STEPS";
+/** Remembered on this device once Jassim is installed (or the iPhone steps were done), so no install button comes back. */
+const INSTALLED_KEY = "jassim-app-installed";
+const rememberedInstalled = () => {
+  try {
+    return window.localStorage.getItem(INSTALLED_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+/** Hides every install button on this device for good: after the install, or «أضفته» on an iPhone. */
+export function markInstalled(): void {
+  try {
+    window.localStorage.setItem(INSTALLED_KEY, "1");
+  } catch {
+    // Private mode: the buttons still hide while this page is open.
+  }
+  installedNow = true;
+  waiting = null;
+  changed();
+}
+let installedNow = false;
 /** iPhone and iPad have no install prompt: the person adds the app from the share menu. */
-export function installState(input: { app: boolean; standalone: boolean; prompt: boolean; userAgent: string; touchPoints: number }): InstallState {
-  if (!input.app || input.standalone) return "HIDDEN";
+export function installState(input: { app: boolean; standalone: boolean; prompt: boolean; userAgent: string; touchPoints: number; installed?: boolean }): InstallState {
+  if (!input.app || input.standalone || input.installed) return "HIDDEN";
   if (input.prompt) return "READY";
   const apple = /iPhone|iPad|iPod/.test(input.userAgent) || (/Macintosh/.test(input.userAgent) && input.touchPoints > 1);
   return apple ? "IOS_STEPS" : "HIDDEN";
@@ -32,6 +53,7 @@ export const currentInstallState = (): InstallState =>
         prompt: waiting !== null,
         userAgent: navigator.userAgent,
         touchPoints: navigator.maxTouchPoints,
+        installed: installedNow || rememberedInstalled(),
       });
 export function onInstallChange(listener: () => void) {
   listeners.add(listener);
@@ -43,8 +65,9 @@ export async function installApp(): Promise<void> {
   if (!prompt) return;
   waiting = null;
   await prompt.prompt();
-  await prompt.userChoice;
-  changed();
+  const choice = await prompt.userChoice;
+  if (choice.outcome === "accepted") markInstalled();
+  else changed();
 }
 
 /** Run once at start, before the browser may offer the install. */
@@ -64,10 +87,9 @@ export function startInstallableApp(): void {
     waiting = event as InstallPrompt;
     changed();
   });
-  window.addEventListener("appinstalled", () => {
-    waiting = null;
-    changed();
-  });
+  window.addEventListener("appinstalled", () => markInstalled());
+  // Opened from the home-screen icon: installed, so the browser on this device stops offering it too.
+  if (window.matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true) markInstalled();
   // Registered after the page is ready, so it never competes with the first load.
   const register = () => void workers?.register(APP_WORKER, { scope: "/" }).catch(() => undefined);
   if (document.readyState === "complete") register();

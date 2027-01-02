@@ -24,11 +24,12 @@ export function SmartImage({
   eager?: boolean;
   testId?: string;
 }) {
-  const [state, setState] = useState<"loading" | "ok" | "error">(
-    src ? "loading" : "error",
-  );
+  // Kept with its own src: a picture already in the browser's cache can load before an effect runs, and
+  // an effect that then said "loading" again would leave it invisible for good.
+  const [settled, setSettled] = useState<{ src?: string | null; state: "ok" | "error" }>();
+  const state = !src ? "error" : settled?.src === src ? settled.state : "loading";
+  const setState = (next: "ok" | "error") => setSettled({ src, state: next });
   const url = src ? resolveAssetUrl(src) : "";
-  useEffect(() => setState(src ? "loading" : "error"), [src]);
   return (
     <div
       className={cn(

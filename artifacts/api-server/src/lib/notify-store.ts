@@ -3,8 +3,8 @@
  * privacy-safe notification log, and the in-chat "عندك N تحديثات" updates card (PR N-3).
  */
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-import { db, notificationLog, notificationSettings } from "@workspace/db";
+import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { db, notificationLog, notificationSettings, orders } from "@workspace/db";
 import {
   renderNotification,
   type NotifyCategory,
@@ -185,6 +185,11 @@ export async function recordNotificationLogDb(entry: NotifyLogEntry): Promise<vo
   });
 }
 
+const ENDED_ORDER = new Set(["COMPLETED", "CANCELLED", "RESOLVED", "BUYER_CONFIRMED"]);
+const ENDING_EVENTS = new Set(["order.rejected", "order.cancelled", "order.refunded", "order.disputed", "delivery.delivered", "delivery.failed", "delivery.returned"]);
+/** News of the way there, over once the order arrived: the seller's next step is asked for above the conversation. */
+const ON_THE_WAY_EVENTS = new Set(["delivery.requested", "delivery.assigned", "delivery.picked_up", "delivery.delayed", "delivery.arriving"]);
+const ARRIVED = new Set(["SELLER_MARKED_DELIVERED", "DISPUTED"]);
 const UPDATES_OUTCOMES = ["sent", "muted", "deferred", "throttled", "no_devices"] as const;
 
 /** Reads unread updates for the single in-chat "عندك N تحديثات" card. Strictly owner-scoped. */
@@ -199,17 +204,32 @@ export async function getUnreadUpdates(
     inArray(notificationLog.outcome, [...UPDATES_OUTCOMES]),
   );
 
-  const [countRow] = await db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(notificationLog)
-    .where(whereClause);
-
-  const rows = await db
+  const unread = await db
     .select()
     .from(notificationLog)
     .where(whereClause)
     .orderBy(desc(notificationLog.createdAt))
-    .limit(safeLimit);
+    .limit(100);
+  const orderIds = [...new Set(unread.flatMap((row) => (row.category === "orders" && row.entityId && !row.event.startsWith("connect.") ? [row.entityId] : [])))];
+  const about = new Map(
+    (orderIds.length
+      ? await db.select({ id: orders.id, status: orders.status, sellerId: orders.sellerId, title: sql<string | null>`${orders.data} ->> 'listingTitle'` }).from(orders).where(inArray(orders.id, orderIds))
+      : []
+    ).map((order) => [order.id, order]),
+  );
+  // One line per order, its latest news: «طلب جديد» is over once it was answered, and an order that
+  // ended keeps only how it ended.
+  const told = new Set<string>();
+  const current = unread.filter((row) => {
+    const order = row.entityId ? about.get(row.entityId) : undefined;
+    if (!order) return true;
+    if (told.has(order.id)) return false;
+    told.add(order.id);
+    if (row.event === "order.created") return order.status === "CREATED";
+    if (ARRIVED.has(order.status) && ON_THE_WAY_EVENTS.has(row.event)) return false;
+    return !ENDED_ORDER.has(order.status) || ENDING_EVENTS.has(row.event);
+  });
+  const rows = current.slice(0, safeLimit);
 
   const items: UnreadUpdateItem[] = [];
   for (const row of rows) {
@@ -221,7 +241,7 @@ export async function getUnreadUpdates(
           : row.category === "orders" && row.entityId
             ? row.event.startsWith("connect.")
               ? { integrationId: row.entityId }
-              : { orderId: row.entityId }
+              : { orderId: row.entityId, recipientRole: about.get(row.entityId)?.sellerId === userId ? ("seller" as const) : ("buyer" as const) }
             : row.category === "ads" && row.entityId
               ? { adId: row.entityId }
               : {};
@@ -231,7 +251,7 @@ export async function getUnreadUpdates(
         event: eventKey,
         category: row.category as NotifyCategory,
         outcome: row.outcome,
-        title: rendered.title,
+        title: [rendered.title, row.entityId ? about.get(row.entityId)?.title?.replace(/\s*×\s*\d+$/u, "") : null].filter(Boolean).join(": "),
         body: rendered.body,
         link: rendered.link,
         createdAt: row.createdAt.toISOString(),
@@ -241,12 +261,21 @@ export async function getUnreadUpdates(
     }
   }
 
-  return { count: countRow?.count ?? 0, items };
+  return { count: current.length, items };
+}
+
+/** The driver answered the delivery, so its request is no longer news. */
+export async function readDeliveryRequest(userId: string, orderId: string): Promise<void> {
+  await db.update(notificationLog).set({ readAt: sql`now()` }).where(and(eq(notificationLog.userId, userId), eq(notificationLog.event, "delivery.requested"), eq(notificationLog.entityId, orderId), isNull(notificationLog.readAt)));
 }
 
 export async function markUpdatesRead(userId: string, ids?: string[]): Promise<{ updated: number }> {
   const base = and(eq(notificationLog.userId, userId), isNull(notificationLog.readAt));
-  const whereClause = ids?.length ? and(base, inArray(notificationLog.id, ids)) : base;
+  // An order's line stands for everything told about it, so reading it reads them all.
+  const sameEntity = ids?.length
+    ? db.select({ id: notificationLog.entityId }).from(notificationLog).where(and(eq(notificationLog.userId, userId), eq(notificationLog.category, "orders"), inArray(notificationLog.id, ids)))
+    : undefined;
+  const whereClause = ids?.length ? and(base, or(inArray(notificationLog.id, ids), and(eq(notificationLog.category, "orders"), inArray(notificationLog.entityId, sameEntity!)))) : base;
   const rows = await db
     .update(notificationLog)
     .set({ readAt: sql`now()` })

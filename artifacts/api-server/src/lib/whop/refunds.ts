@@ -151,7 +151,7 @@ export async function refundWhopPayment(input: {
         updatedAt: new Date(),
       })
       .where(eq(whopRefunds.id, row.id));
-    throw whopRefusal(502, "تعذر تنفيذ الاسترداد لدى Whop", "WHOP_REFUND_FAILED");
+    throw whopRefusal(502, "تعذر تنفيذ الاسترداد لدى مزوّد الدفع", "WHOP_REFUND_FAILED");
   }
 }
 

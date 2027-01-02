@@ -21,6 +21,8 @@ import { connectAccess, connectEnabled } from "./access-gate";
 import { webhookSigningSecret } from "./credential-vault";
 import { verifyConnectWebhook } from "./inventory-webhook";
 import { consumeRateLimit } from "../lib/auth-rate-limiter";
+import { logger } from "../lib/logger";
+import { applyDeliveryWebhook, deliveryWebhookStatusOn } from "../lib/order-delivery";
 
 export const CONNECT_WEBHOOK_PATH = /^\/api\/connect\/integrations\/[A-Za-z0-9-]{1,80}\/webhooks$/u;
 export const WEBHOOK_EVENT_ACTION = "CONNECT_WEBHOOK_EVENT";
@@ -59,7 +61,13 @@ export async function receiveConnectWebhook(integrationId: string, raw: Buffer, 
     .values({ id, partnerId: row.partnerId, actorId: null, actorKind: "PROVIDER", action: WEBHOOK_EVENT_ACTION, details: { integrationId: row.id, event, payloadDigest }, requestDigest: payloadDigest })
     .onConflictDoNothing({ target: connectAuditEvents.id })
     .returning({ id: connectAuditEvents.id });
-  if (inserted.length) return { status: 200, body: { received: true, duplicate: false } };
+  if (inserted.length) {
+    // A delivery company's word moves its delivery forward (delivery standard, behind its own flag). The
+    // answer to the company never depends on it: the event is already recorded.
+    if (deliveryWebhookStatusOn() && (event.type === "DELIVERY_STATUS_CHANGED" || event.type === "ORDER_STATUS_CHANGED"))
+      await applyDeliveryWebhook(row.id, event, nowMs).catch((error: unknown) => logger.warn({ event: "delivery_webhook_not_applied", integrationId: row.id, code: (error as { code?: string }).code }, "a delivery company's status was recorded but not applied"));
+    return { status: 200, body: { received: true, duplicate: false } };
+  }
   const [existing] = await db.select({ requestDigest: connectAuditEvents.requestDigest }).from(connectAuditEvents).where(eq(connectAuditEvents.id, id));
   if (existing?.requestDigest !== payloadDigest) return { status: 409, body: { error: "معرّف الحدث مستعمل بمحتوى مختلف", code: "EVENT_ID_REUSED" } };
   return { status: 200, body: { received: true, duplicate: true } };

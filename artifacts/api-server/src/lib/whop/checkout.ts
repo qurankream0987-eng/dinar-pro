@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db, orders, users, whopCheckouts } from "@workspace/db";
 import { commissionRateForOrder } from "../commission-policy";
 import { whopConfig } from "./config";
+import { assertPayerBelongs } from "../test-payments";
 import { whopClient } from "./client";
 import { jodMinorToUsdMinor, selectFeePercent, usdMinorToAmount } from "./commission";
 import { assertCountryAllowed } from "./countries";
@@ -31,7 +32,7 @@ function orderTotalMinor(order: typeof orders.$inferSelect) {
   if (order.currencyCode !== "JOD" || order.minorUnitScale !== 3)
     throw whopRefusal(
       409,
-      "الدفع عبر Whop متاح للأسعار بالدينار فقط",
+      "الدفع بالبطاقة متاح للأسعار بالدينار فقط",
       "WHOP_CURRENCY_UNSUPPORTED",
     );
   if (!Number.isSafeInteger(order.subtotalMinor) || order.subtotalMinor <= 0)
@@ -69,9 +70,9 @@ async function assertMarkupMatches(
   if (!effective || Math.abs(percent - expectedPercent) > 1e-9 || fixed !== 0)
     throw whopRefusal(
       409,
-      `عمولة هذه الطلبية ${expectedPercent}%، لكن نسبة Whop المهيأة للحساب ${
+      `عمولة هذه الطلبية ${expectedPercent}%، لكن نسبة مزوّد الدفع المهيأة للحساب ${
         effective ? `${percent}%${fixed ? ` + $${fixed}` : ""}` : "غير مهيأة"
-      }. عدّل نسبة الـ markup في Whop ثم أعد المحاولة.`,
+      }. عدّل نسبة الـ markup لدى مزوّد الدفع ثم أعد المحاولة.`,
       "WHOP_COMMISSION_NOT_CONFIGURED",
     );
 }
@@ -89,6 +90,7 @@ export async function createWhopCheckout(input: {
   // A stranger sees the same 404 a missing order returns.
   if (!order || order.buyerId !== input.buyerUserId)
     throw whopRefusal(404, "الطلب غير موجود", "ORDER_NOT_FOUND");
+  await assertPayerBelongs(order.buyerId, "whop");
 
   const [buyer] = await db.select().from(users).where(eq(users.id, order.buyerId));
 
@@ -134,7 +136,7 @@ export async function createWhopCheckout(input: {
   if (orderBasisPoints !== Math.round(expectedPercent * 100))
     throw whopRefusal(
       409,
-      `هذا الطلب محفوظ بعمولة ${orderBasisPoints / 100}% بينما شريحة Whop تتطلب ${expectedPercent}%. الدفع المباشر لا يستطيع تغيير العمولة حسب قيمة الطلب، فلم يُنشأ دفع.`,
+      `هذا الطلب محفوظ بعمولة ${orderBasisPoints / 100}% بينما شريحة مزوّد الدفع تتطلب ${expectedPercent}%. الدفع المباشر لا يستطيع تغيير العمولة حسب قيمة الطلب، فلم يُنشأ دفع.`,
       "WHOP_COMMISSION_TIER_UNAVAILABLE",
     );
 

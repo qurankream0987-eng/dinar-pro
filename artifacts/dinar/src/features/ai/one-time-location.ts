@@ -10,7 +10,7 @@ export type OneTimeLocation =
   | { kind: "OK"; latitude: number; longitude: number; accuracyMeters: number }
   | { kind: "DENIED" | "UNAVAILABLE" | "TIMEOUT" };
 
-export function readDeviceLocationOnce(): Promise<OneTimeLocation> {
+export function readDeviceLocationOnce(options: PositionOptions = { enableHighAccuracy: true, timeout: 15_000, maximumAge: 0 }): Promise<OneTimeLocation> {
   if (typeof navigator === "undefined" || !("geolocation" in navigator))
     return Promise.resolve({ kind: "UNAVAILABLE" });
   return new Promise((resolve) => {
@@ -31,8 +31,8 @@ export function readDeviceLocationOnce(): Promise<OneTimeLocation> {
                 ? "TIMEOUT"
                 : "UNAVAILABLE",
         }),
-      // A fresh reading only; nothing cached from an earlier session is reused.
-      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 0 },
+      // By default a fresh reading only; nothing cached from an earlier session is reused.
+      options,
     );
   });
 }

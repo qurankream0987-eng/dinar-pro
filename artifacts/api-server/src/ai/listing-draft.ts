@@ -1,3 +1,4 @@
+import { areaIn } from "./places";
 import { isDeepStrictEqual } from "node:util";
 import { isGreetingOrThanks } from "./model-routing";
 import { PROHIBITED_ITEM_REFUSAL, publishedProhibitedItem } from "../lib/publication-policy";
@@ -8,7 +9,7 @@ import {
   type ListingPricingMode,
 } from "@workspace/api-zod/marketplace-schemas";
 import { and, desc, eq } from "drizzle-orm";
-import { aiUiBlocks, conversations, db } from "@workspace/db";
+import { aiUiBlocks, conversations, db, markets } from "@workspace/db";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import type { ToolResult } from "./tool-registry";
@@ -23,6 +24,9 @@ import {
 } from "../lib/marketplace-categories";
 import { extractListingContactPhone } from "../lib/listing-contact";
 import { commerceMode } from "../lib/commerce-mode";
+import { resolveMarket } from "../lib/markets";
+import { myPlaceEnabled, savedPlace } from "../lib/my-place";
+import { placeSaved } from "./my-place-instruction";
 import { users } from "@workspace/db";
 import { publicPhoneOf } from "../lib/publication-requirements";
 import {
@@ -37,10 +41,12 @@ import {
   type ListingPhotoSuggestionProvider,
   type ListingPhotoUncertainty,
 } from "./listing-photo-intelligence";
+import type { AiCallRecord } from "../lib/ai-spend";
+import { ASK_FOR_PHOTO, ASK_GUEST_FOR_PHOTO, onlyPointsAtPhoto, quickSellEnabled } from "./quick-sell";
 import { priceProposal } from "./price-proposal";
 import { priceEdit } from "./context-intent";
 
-import { titleCorrection as correctedDraftTitle, applyDraftFieldEdit, draftFieldEdit, statedQuantity } from "./draft-field-edit";
+import { titleCorrection as correctedDraftTitle, applyDelivery, applyDraftFieldEdit, draftFieldEdit, statedQuantity, takeDelivery } from "./draft-field-edit";
 import { applyWholesaleEdit, describeWholesale, wholesaleEdit } from "./draft-wholesale";
 
 export const ConversationDraft = z.object({
@@ -85,6 +91,8 @@ export const ConversationDraft = z.object({
   contactPhoneConfirmed: z.boolean().optional(),
   attributes: z.record(z.string(), z.union([z.string().max(160), z.number().finite()])).optional(),
   fulfilmentType: z.enum(["PICKUP", "DELIVERY", "SERVICE", "DIGITAL"]).optional(),
+  /** The seller's own words on where they deliver and for how much («داخل عمان بـ 3 دنانير»). */
+  deliveryNote: z.string().max(160).optional(),
   /** G2: the seller accepts price offers («قابل للمساومة»). */
   negotiable: z.boolean().optional(),
   /** Seller-stated quantity tiers and minimum order (draft-wholesale.ts). */
@@ -100,7 +108,7 @@ const prompts: Record<string, string> = {
   price: "ما السعر المطلوب بعملة السوق؟",
   quantity: "هل هي قطعة واحدة، كمية محدودة، أم خدمة/منتج متاح دون حد؟",
   area: "ما المدينة أو المنطقة العامة؟ لا ترسل عنوانًا دقيقًا أو إحداثيات.",
-  fulfilment: "كيف يحصل المشتري على العرض؟ استلام، خدمة، أو منتج رقمي.",
+  fulfilment: "كيف يحصل المشتري على العرض؟ استلام من عندك، توصيل، خدمة، أو منتج رقمي.",
   contact:
     "كيف تحب المشتري يتواصل معك؟ اختر محادثة جاسم فقط، أرسل رقمًا مخصصًا لهذا الإعلان، أو قل «استخدم رقم حسابي المسجل» للموافقة صراحةً على مشاركته.",
   contact_account_confirmation:
@@ -218,8 +226,10 @@ function extractInitialQuantity(message: string): number | undefined {
   // «عندي جهاز واحد», «قطعة وحدة»: one unit written as a word.
   if (!match && /(?:(?:عندي|لدي)\s+\S+|(?:^|\s)(?:قطعه|قطعة|حبه|حبة))\s+(?:واحد|واحده|واحدة|وحده|وحدة|1)(?=\s|$|[،,.])/u.test(normalized))
     return 1;
-  if (!match) return undefined;
-  const quantity = Number(match[1]);
+  // «طاولة خشب … 4 قطع»: a count of pieces without «عندي».
+  const counted = match ?? /(?:^|\s)(\d{1,5})\s+(?:قطع|قطعه|قطعة|حبات|حبه|حبة|وحدات)(?=\s|$|[،,.])/u.exec(normalized);
+  if (!counted) return undefined;
+  const quantity = Number(counted[1]);
   return Number.isSafeInteger(quantity) && quantity > 0 && quantity <= 1_000_000
     ? quantity
     : undefined;
@@ -327,8 +337,21 @@ function initialDescription(
     .trim();
   // A leftover with no words (a bare number from «السعر 95») describes nothing.
   if (!/\p{L}/u.test(description)) return "";
+  // «بدي أبيع … 4 قطع»: the wish, the count and «عندي للبيع» frame the item and describe nothing.
+  description = description
+    .replace(/(?:^|\s)(?:و)?(?:بدي|ودي|حاب(?:ب)?|أريد|اريد|أبي|ابي)(?:\s+(?:أن|ان))?\s+(?:أ|ا)?بيع(?:ه|ها)?(?=\s|$)/gu, " ")
+    .replace(/^\s*(?:عندي|لدي|معي)?\s*(?:للبيع|بيع)(?=\s|$)/u, " ")
+    .replace(/(?:^|\s)(?:\d{1,7}\s+)?(?:قطع|قطعه|قطعة|حبات|حبه|حبة|وحدات)$/u, " ")
+    .replace(/^\s*(?:عندي|لدي|معي)(?=\s|$)/u, " ")
+    .replace(/\s+/gu, " ").trim();
+  // A leftover place («بخلدا», «مكانها صويلح») is the listing's area, not its description.
+  if (/^(?:مكان(?:ه|ها)\s+|في\s+|ب)[^\s]{3,}$/u.test(description)) return "";
   // Short details ("نظيف") stay with the item they describe, in the seller's own words.
-  if (description && description.length < 10 && title) description = `${title} — ${description}`;
+  if (description && title && (description.length < 10 || description.split(" ").length < 4)) {
+    // «كرسي مكتب مستعمل» already states the condition; it is not said twice.
+    const rest = description.split(" ").filter((word) => !title.split(" ").includes(word)).join(" ");
+    description = `${title} — ${rest || description}`;
+  }
   return description.slice(0, 4000);
 }
 
@@ -366,7 +389,8 @@ function explicitConfiguredCategory(
   message: string,
   configured?: readonly MarketplaceCategorySchema[],
 ): MarketplaceCategorySchema | undefined {
-  if (!configured?.length) return undefined;
+  // «استخدم رقمي» is the seller's phone, never the category «خدمات رقمية».
+  if (!configured?.length || explicitAccountPhoneConsent(message)) return undefined;
   // A reply that is exactly a category's label (as offered in «اختر تصنيف العرض») names that
   // category, even when another category lists the same word as an alias («منزل»).
   const whole = normalizeSearch(message).trim();
@@ -599,6 +623,8 @@ export type DraftReview = {
   fields: DraftReviewField[];
   missingFields: { field: string; label: string }[];
   actions: ("PUBLISH" | "EDIT" | "CANCEL")[];
+  /** Quick sell: the seller has sent no photo yet, so the app keeps the card back and offers the photo button. */
+  awaitingPhoto?: true;
 };
 
 /**
@@ -656,6 +682,9 @@ export function buildDraftReview(
   const images = [draft.imageUrl, ...(draft.imageUrls ?? [])].filter(Boolean).length;
   push("images", "الصور", [{ value: images || null, source: sourceOf("images") }]);
   push("area", "المنطقة (عامة)", [{ value: draft.area ?? null, source: sourceOf("area") }]);
+  // Pickup is the default and stays unsaid; a seller who delivers sees what buyers will be told.
+  if (draft.fulfilmentType === "DELIVERY")
+    push("fulfilmentType", "التوصيل", [{ value: draft.deliveryNote ? `يوصله البائع: ${draft.deliveryNote}` : "يوصله البائع", source: sourceOf("fulfilmentType") }]);
   if (draft.contactPreference) {
     const contactLabel =
       draft.contactPreference === "ACCOUNT_PHONE"
@@ -699,7 +728,9 @@ export function buildDraftReview(
       ? schema?.attributes[step.slice("attribute:".length)]?.label ?? step
       : STEP_LABELS[step] ?? step,
   }));
-  return { fields, missingFields, actions: missingFields.length ? ["EDIT", "CANCEL"] : ["PUBLISH", "EDIT", "CANCEL"] };
+  // A photo is not required to publish: a draft completed by words alone still gets its card to review.
+  const awaitingPhoto = quickSellEnabled() && !images && missingFields.length > 0;
+  return { fields, missingFields, actions: missingFields.length ? ["EDIT", "CANCEL"] : ["PUBLISH", "EDIT", "CANCEL"], ...(awaitingPhoto ? { awaitingPhoto } : {}) };
 }
 
 export function promptForDraftStep(
@@ -774,6 +805,8 @@ function consumeDraftAnswer(
   const normalized = normalizeSearchNumberText(text).trim();
   const schema = categoryForDraft(draft, configured);
 
+  // Nothing to read in it: the area comes from the saved place right after (listingDraft).
+  if (placeSaved(text)) return true;
   if (step === "payment_methods") {
     const methods = parseSellerPaymentMethods(text, true);
     if (!methods) return false;
@@ -831,6 +864,7 @@ function consumeDraftAnswer(
     draft.title = (cleanTitle(text) || text).slice(0, 120);
     return true;
   }
+  if (step === "description" && quickSellEnabled() && onlyPointsAtPhoto(text)) return false;
   if (step === "description" && text.length >= 10) {
     draft.description = text.slice(0, 5000);
     return true;
@@ -954,6 +988,8 @@ function consumeDraftAnswer(
   if (step === "fulfilment") {
     const method = /استلام/u.test(text)
       ? "PICKUP"
+      : /توصيل/u.test(text)
+        ? "DELIVERY"
       : /رقمي/u.test(text)
         ? "DIGITAL"
         : /خدمة/u.test(text)
@@ -1033,7 +1069,7 @@ export function isDraftContactChoice(message: string): boolean {
 
 function explicitAccountPhoneConsent(message: string) {
   const normalized = normalizeSearch(message);
-  return /(?:استخدم|استخدمي|اعتمد|اعتمدي|حط|حطي|خل|خلي)\s+(?:لي\s+)?(?:رقم\s+)?(?:حسابي|رقمي\s+المسجل|رقم\s+حسابي|رقم\s+الدخول)|(?:رقم\s+حسابي|رقمي\s+المسجل)\s+(?:للتواصل|للاعلان|للإعلان)/u.test(normalized);
+  return /(?:استخدم|استخدمي|اعتمد|اعتمدي|حط|حطي|خل|خلي)\s+(?:لي\s+)?(?:رقم\s+)?(?:حسابي|رقمي\s+المسجل|رقمي(?=\s*$)|رقم\s+حسابي|رقم\s+الدخول)|(?:رقم\s+حسابي|رقمي\s+المسجل)\s+(?:للتواصل|للاعلان|للإعلان)/u.test(normalized);
 }
 
 function hasPersonalNumberIntent(message: string) {
@@ -1208,6 +1244,7 @@ export function structuredDraftUpdates(
     }
     if (selectedCategory.resourceType === "SERVICE")
       draft.fulfilmentType = "SERVICE";
+    else if (draft.fulfilmentType === "DELIVERY") { /* the seller said they deliver; a new category keeps it */ }
     else if (previousSchema) delete draft.fulfilmentType;
     else draft.fulfilmentType = "PICKUP";
     changed = true;
@@ -1515,10 +1552,16 @@ export async function saleBatchRemainingNote(conversationId: string): Promise<st
   return batchRemainingNote((await pendingSaleBatch(conversationId))?.remaining.length ?? 0);
 }
 
+function statedCondition(text: string): string | undefined {
+  const words = normalizeSearch(text);
+  return /مستعمل(?:ة)?/u.test(words) ? "مستعمل" : /جديد(?:ة)?/u.test(words) ? "جديد" : undefined;
+}
+
 export function createInitialSaleDraft(
   rawMessage: string,
   configured?: readonly MarketplaceCategorySchema[],
   imageObjectPaths: readonly string[] = [],
+  marketId?: string,
 ): {
   draft: z.infer<typeof ConversationDraft>;
   step: string;
@@ -1552,19 +1595,18 @@ export function createInitialSaleDraft(
     )
       attributes[filter.field] = filter.value;
   }
-  const parsedArea = initialArea(saleText);
+  // «عندي طاولة للبيع بخلدا»: the area the seller names wins over the one saved in the account.
+  const namedPlace = marketId ? areaIn(marketId, saleText) : undefined;
+  const parsedArea = initialArea(saleText) ?? (namedPlace?.area ? [namedPlace.area, namedPlace.city].filter(Boolean).join("، ") : undefined);
   const cityFilter = structured?.filters.find(
     (filter) => filter.field === "city" && typeof filter.value === "string",
   );
-  const city =
-    typeof cityFilter?.value === "string" ? cityFilter.value.slice(0, 100) : "";
-  const description =
-    initialDescription(saleText, initialPrice, title);
-  const condition = /مستعمل(?:ة)?/u.test(normalizeSearch(saleText))
-    ? "مستعمل"
-    : /جديد(?:ة)?/u.test(normalizeSearch(saleText))
-      ? "جديد"
-      : undefined;
+  const city = namedPlace?.city ||
+    (typeof cityFilter?.value === "string" ? cityFilter.value.slice(0, 100) : "");
+  // «أريد أن أبيع شيئًا» names no item, so what is left of it («شيئًا») describes nothing.
+  const leftover = initialDescription(saleText, initialPrice, title);
+  const description = title || (leftover ?? "").length >= 10 ? leftover : "";
+  const condition = statedCondition(saleText);
   if (
     condition &&
     (!schema || schema.attributes.condition || schema.allowAdditionalAttributes) &&
@@ -2085,6 +2127,9 @@ async function contactAndPaymentStep(
 export const OPTIONAL_PAYMENT_QUESTION =
   "سؤال اختياري: كيف تقبل أن يدفع لك المشتري مباشرة؟ مثلًا: كاش عند اللقاء، كليك، تحويل بنكي، أو محفظة إلكترونية (ويمكنك كتابة اسم كليك إن أردت إظهاره). الدفع يتم بينك وبين المشتري خارج جاسم. إن لم تحدد، سيظهر للمشترين أن يتفقوا معك مباشرة.";
 
+/** A photo with nothing said about it, in the words the draft already reads as a sale. */
+const PHOTO_ALONE = "أريد انشر إعلان";
+
 export async function listingDraft(
   conversationId: string,
   rawMessage: string,
@@ -2119,7 +2164,10 @@ export async function listingDraft(
       : undefined;
   // An explicit field edit also reaches a draft that is not the last reply (another answer came in
   // between); bare answers keep the strict rule so they never hijack another conversation.
-  const previous = latestDraft ?? (!guest && (draftFieldEdit(message) || (statedPrice(message) !== undefined && (await draftIsCurrentTask(conversationId)))) && !imageObjectPaths.length ? await resumableDraftPayload(conversationId) : undefined);
+  const previous = latestDraft ?? (!guest && (draftFieldEdit(message) || (placeSaved(message) && myPlaceEnabled()) || (statedPrice(message) !== undefined && (await draftIsCurrentTask(conversationId)))) && !imageObjectPaths.length ? await resumableDraftPayload(conversationId) : undefined);
+  // «هذه هي» with the photo Jassim asked for is the photo alone, never the item's description.
+  if (quickSellEnabled() && imageObjectPaths.length && previous?.draft && !previous.draft.title && onlyPointsAtPhoto(originalMessage) && originalMessage !== PHOTO_ALONE)
+    return listingDraft(conversationId, PHOTO_ALONE, surface, imageObjectPaths, photoSuggestionProvider, actorId, guest, fromBatch);
   // «المنتج التالي» after a product of a multi-product message was published or cancelled.
   if (!guest && !fromBatch && isNextBatchProduct(message) && (!latestDraft || latestDraft.draftStep === "cancelled")) {
     const pending = await pendingSaleBatch(conversationId);
@@ -2296,22 +2344,32 @@ export async function listingDraft(
   if (startNewDraft && !guest && !fromBatch && !restatesItem) saleBatch = splitMultiProductSale(message, imageObjectPaths);
   if (saleBatch) activeImages = saleBatch.items[0]!.images;
   if (startNewDraft) {
-    const initial = createInitialSaleDraft(
-      saleBatch
-        ? saleBatch.items[0]!.text
-        // «جاسم روح بيع لي تلفوني»: the item is what follows the request, not the request itself.
-        : message.replace(/^\s*(?:(?:جاسم|دينار)\s+)?روح\s+بيع(?:ه|ها)?\s*لي\s+/u, "أبي أبيع "),
-      configured,
-      activeImages,
-    );
+    const saleText = saleBatch
+      ? saleBatch.items[0]!.text
+      // «جاسم روح بيع لي تلفوني»: the item is what follows the request, not the request itself.
+      : message.replace(/^\s*(?:(?:جاسم|دينار)\s+)?روح\s+بيع(?:ه|ها)?\s*لي\s+/u, "أبي أبيع ");
+    const marketId = guest || !conversationId ? undefined
+      : (await db.select({ marketId: conversations.marketId }).from(conversations).where(eq(conversations.id, conversationId)))[0]?.marketId ?? undefined;
+    let initial = createInitialSaleDraft(saleText, configured, activeImages, marketId);
+    // «طاولة بـ 60 دينار مع توصيل بـ 3»: the delivery words describe the delivery, never the item or its price.
+    const said = takeDelivery(saleText);
+    if (said.delivery && initial.draft.fulfilmentType !== "SERVICE" && /\p{L}/u.test(said.rest)) {
+      const item = createInitialSaleDraft(said.rest, configured, activeImages, marketId);
+      if (applyDelivery(item.draft, said.delivery)) {
+        item.draft.sources = { ...(item.draft.sources ?? {}), fulfilmentType: "USER_DECLARED" };
+        initial = item;
+      }
+    }
     draft = initial.draft;
     step = initial.step;
     // A restatement refines the same sale: it keeps the draft's identity instead of opening a second one.
     const previousId = (previous?.draft as { draftId?: string } | undefined)?.draftId;
     if (restatesItem && previousId) draft = { ...draft, draftId: previousId };
   } else {
-    const text = message.trim();
     const before = structuredClone(draft);
+    const said = takeDelivery(message.trim());
+    // «مستعمل، 120 دينار مع توصيل»: the delivery part goes to delivery, the rest answers the draft.
+    const text = said.delivery && !explicitEdit && applyDelivery(draft, said.delivery) ? said.rest : message.trim();
     if (deicticPrice) {
       draft.unitPrice = String(deicticPrice.value);
       if (isUnpricedMode(draft.pricingMode)) draft.pricingMode = "FIXED";
@@ -2411,6 +2469,10 @@ export async function listingDraft(
         draft.availableQuantity = String(stated);
       }
     }
+    // «مستعمل، 120 دينار» answers the price and the condition the card asked for together.
+    const condition = quickSellEnabled() && !fieldEdit && draft.title ? statedCondition(text) : undefined;
+    if (condition && categoryForDraft(draft, configured)?.attributes.condition && draft.attributes?.condition === undefined)
+      draft.attributes = { ...(draft.attributes ?? {}), condition };
     const negotiable = negotiableStatement(text);
     if (negotiable !== undefined) draft.negotiable = negotiable;
     markDraftSources(before, draft, "USER_DECLARED");
@@ -2440,13 +2502,8 @@ export async function listingDraft(
         : following;
   }
 
-  let askPayments = false;
-  if (step !== "cancelled" && step !== "published") {
-    applyShortDraftDefaults(draft);
-    const decided = await contactAndPaymentStep(draft, step, configured, guest ? undefined : actorId);
-    step = decided.step;
-    askPayments = decided.askPayments;
-  }
+  const quick = quickSellEnabled();
+  const visionCalls: AiCallRecord[] = [];
   const uploadedImages = [...new Set(activeImages)].slice(0, 4);
   // G1: image understanding is metered. Without allowance the photos are still attached and
   // the draft continues manually; nothing is inferred and nothing is charged.
@@ -2467,19 +2524,65 @@ export async function listingDraft(
           categories: configured,
           provider: photoSuggestionProvider,
           actorId,
+          onCall: (call) => visionCalls.push(call),
         })
     : undefined;
   if (imageUsage?.ok) {
     const vision = visionModelOf(photoSuggestionProvider);
-    const called = photoAnalysis?.status !== "UNAVAILABLE";
+    const reports = photoSuggestionProvider?.reportsCalls === true;
+    const called = reports ? visionCalls.length > 0 : photoAnalysis?.status !== "UNAVAILABLE";
+    const tokens = (key: "inputTokens" | "outputTokens") => visionCalls.reduce((total, call) => total + (call[key] ?? 0), 0);
     await settleAiUsage(imageUsage.reservation.id, {
       outcome: photoAnalysis?.status === "FAILED" ? "PROVIDER_FAILED" : called ? "SUCCESS" : "CANCELLED",
-      providerCalls: called ? 1 : 0,
+      providerCalls: reports ? visionCalls.length : called ? 1 : 0,
       ...vision,
-      ...(called
+      ...(reports && called
+        ? { calls: visionCalls, ...(visionCalls.every((call) => call.inputTokens !== undefined && call.outputTokens !== undefined) ? { inputTokens: tokens("inputTokens"), outputTokens: tokens("outputTokens") } : {}) }
+        : called
         ? { calls: [{ kind: "PRIMARY" as const, outcome: photoAnalysis?.status === "FAILED" ? ("FAILED" as const) : ("SUCCESS" as const), provider: vision.provider, model: vision.model, imageUnits: uploadedImages.length }] }
         : {}),
     });
+  }
+  // Quick sell: what the photo shows goes onto the card at once, marked «من الصورة», only where the
+  // seller said nothing. They change it by saying so and it is published only by their confirmation.
+  let filledFromPhoto = false;
+  if (quick && photoAnalysis?.suggestions.length && (draft.title || photoAnalysis.suggestions.some((item) => item.field === "title"))) {
+    const before = structuredClone(draft);
+    // A photo does not prove the condition: the seller states it (the card asks for it with the price).
+    draft = applyPhotoCandidates(draft, photoAnalysis.suggestions.filter((item) => item.field !== "condition"), configured);
+    markDraftSources(before, draft, "IMAGE_INFERRED");
+    // How the buyer receives it is Jassim's usual choice for the category, not something in the photo.
+    if (!before.fulfilmentType && draft.fulfilmentType) draft.sources = { ...(draft.sources ?? {}), fulfilmentType: "DINAR_DERIVED" };
+    filledFromPhoto = !isDeepStrictEqual(before, draft);
+  }
+  if (quick && step !== "cancelled" && step !== "published") {
+    // The photo was read and its item is named, but nothing described it: the name is the description
+    // until the seller writes a better one. The price stays the only thing that must be asked.
+    if (filledFromPhoto && draft.title && (draft.description?.trim().length ?? 0) < 10) {
+      const before = structuredClone(draft);
+      draft.description = `معروض للبيع: ${draft.title}.`;
+      markDraftSources(before, draft, "DINAR_DERIVED");
+    }
+    applyQuickSellDefaults(draft, configured);
+    if (filledFromPhoto || (previous?.draft && step === "quantity")) step = nextDraftStepWithSources(draft, configured);
+  }
+  let askPayments = false;
+  let offerPlace = false;
+  if (step !== "cancelled" && step !== "published") {
+    applyShortDraftDefaults(draft);
+    // The seller's own saved area, shown as جاسم's suggestion; they change it by saying so.
+    if (!draft.area && !guest && actorId && myPlaceEnabled()) {
+      const area = (await savedPlace(actorId))?.label;
+      if (area) {
+        draft.area = area;
+        draft.sources = { ...(draft.sources ?? {}), area: "DINAR_DERIVED" };
+        if (step === "area") step = nextDraftStepWithSources(draft, configured);
+      } else offerPlace = step === "area" || filledFromPhoto;
+    }
+    const decided = await contactAndPaymentStep(draft, step, configured, guest ? undefined : actorId);
+    step = decided.step;
+    // Quick sell keeps to what publishing needs; the seller may still state how they are paid.
+    askPayments = decided.askPayments && !quick;
   }
   const mergedPhotoSuggestions = photoAnalysis
     ? mergePhotoSuggestions(
@@ -2489,7 +2592,7 @@ export async function listingDraft(
     : previous?.draft
       ? previousPhotoCandidates
       : [];
-  const activePhotoSuggestions = unresolvedPhotoSuggestions(
+  const activePhotoSuggestions = filledFromPhoto ? [] : unresolvedPhotoSuggestions(
     draft,
     mergedPhotoSuggestions,
     configured,
@@ -2540,7 +2643,7 @@ export async function listingDraft(
               : "SUGGESTIONS" as const,
           photoSuggestions: activePhotoSuggestions,
         }
-      : photoAnalysis
+      : photoAnalysis && !filledFromPhoto
       ? {
           photoSuggestionStatus: shownPhotoStatus!,
           photoSuggestions: [],
@@ -2561,11 +2664,21 @@ export async function listingDraft(
           ? `المنتج ${fromBatch.key + 1} من ${fromBatch.total}.`
           : "",
       editAck,
-      step === "category"
-        ? categoryPrompt
-        : promptForDraftStep(step, draft, configured),
+      quick && !draft.title && !uploadedImages.length && !draft.imageUrl && (step === "category" || step === "title")
+        ? guest ? ASK_GUEST_FOR_PHOTO : ASK_FOR_PHOTO
+        : filledFromPhoto
+          ? await quickCardPrompt(draft, configured, conversationId, actorId)
+          : quick && uploadedImages.length && !draft.title
+            ? "وصلتني الصورة، لكن لم أتعرف منها على المنتج. ما اسمه؟ اكتبه وأكمل البطاقة."
+            : step === "category" && !quick
+              ? categoryPrompt
+              // The item was described already: asking for its description again reads as not having listened.
+              : step === "category" && quick && draft.title
+                ? `وصلتني تفاصيل «${draft.title}» وحفظتها. ${draft.imageUrl || uploadedImages.length ? "اكتب" : "أرسل صورته لأجهز البطاقة، أو اكتب"} نوعه، مثل أثاث أو إلكترونيات أو ملابس.`
+                : promptForDraftStep(step, draft, configured),
+      offerPlace ? "أو قل «شارك موقعي» فأملأ منطقتك تلقائيًا هنا وفي كل مرة." : "",
       askPayments ? OPTIONAL_PAYMENT_QUESTION : "",
-      photoNote,
+      filledFromPhoto || (quick && !(imageUsage && !imageUsage.ok)) ? "" : photoNote,
     ].filter(Boolean).join(" "),
   };
 }
@@ -2574,6 +2687,52 @@ export async function listingDraft(
 function visionModelOf(provider: ListingPhotoSuggestionProvider | undefined): { provider: string; model: string } {
   const declared = (provider as { capability?: () => { provider?: string; model?: string } } | undefined)?.capability?.();
   return { provider: declared?.provider ?? "UNKNOWN", model: declared?.model ?? "UNKNOWN" };
+}
+
+/** Quick sell: the usual choice instead of a question; both are on the card and change by saying so. */
+function applyQuickSellDefaults(draft: Draft, configured: readonly MarketplaceCategorySchema[]) {
+  const schema = categoryForDraft(draft, configured);
+  if (!schema) return;
+  const before = structuredClone(draft);
+  if (!draft.fulfilmentType && schema.resourceType !== "SERVICE") draft.fulfilmentType = "PICKUP";
+  const inventory = schema.rules.inventory;
+  if (!draft.inventoryMode && inventory.semantics === "TRACKED" && inventory.allowedModes.includes("LIMITED")) {
+    draft.inventoryMode = "LIMITED";
+    draft.availableQuantity ??= "1";
+  }
+  markDraftSources(before, draft, "DINAR_DERIVED");
+}
+
+/** After the photo filled the card: only what is still missing, together, in one message. */
+async function quickCardPrompt(draft: Draft, configured: readonly MarketplaceCategorySchema[], conversationId: string, actorId?: string) {
+  const schema = categoryForDraft(draft, configured);
+  const missing = buildDraftReview(draft, configured).missingFields;
+  const ready = "جهّزت بطاقة منتجك من الصورة. راجعها، وقل لي ما تريد تغييره.";
+  // The condition is worth stating even where publishing does not require it; the area is asked
+  // for on its own (it normally comes from the account).
+  const asked = missing.filter(({ field }) => field !== "area");
+  if (schema?.attributes.condition && draft.attributes?.condition === undefined && !asked.some(({ field }) => field === "attribute:condition"))
+    asked.push({ field: "attribute:condition", label: schema.attributes.condition.label });
+  if (!missing.length && !asked.length) return `${ready} وعندما تناسبك اضغط «نشر العرض».${publicationReminder(draft)}`;
+  const labels = asked.map(({ field, label }) => {
+    const options = field.startsWith("attribute:") ? schema?.attributes[field.slice("attribute:".length)]?.options : undefined;
+    return options?.length ? `${label} (${options.join(" أو ")})` : label;
+  });
+  const hint = asked.some(({ field }) => field === "price") ? await similarPriceHint(draft, schema?.id, conversationId, actorId) : "";
+  // Without a saved place the card carries the share button; the seller may also just write it.
+  const place = missing.some(({ field }) => field === "area") ? "الموقع إلزامي للنشر: اكتب منطقتك." : "";
+  return [ready, labels.length ? `بقي: ${labels.join("، ")}.` : "", labels.length > 1 ? "اكتبها في رسالة واحدة." : "", hint, place].filter(Boolean).join(" ");
+}
+
+/** A range from real published listings only; never the model's guess, and never set as the price. */
+async function similarPriceHint(draft: Draft, categoryId: string | undefined, conversationId: string, actorId?: string) {
+  if (!actorId || !categoryId) return "";
+  const [row] = await db.select({ market: markets }).from(conversations).innerJoin(markets, eq(markets.id, conversations.marketId)).where(and(eq(conversations.id, conversationId), eq(conversations.ownerUserId, actorId)));
+  if (!row) return "";
+  const { comparablePrices } = await import("../lib/recommendations");
+  const market = await resolveMarket(row.market);
+  const stats = await comparablePrices(market, { categoryId, title: draft.title ?? "", attributes: draft.attributes, sellerId: actorId });
+  return stats.median === null ? "" : `عروض مشابهة في جاسم بين ${stats.min} و${stats.max} ${market.currencyCode}، ووسطها ${stats.median}؛ والسعر قرارك.`;
 }
 
 async function reserveImageUnderstanding(conversationId: string, actorId: string, provider?: ListingPhotoSuggestionProvider) {

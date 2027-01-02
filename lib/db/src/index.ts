@@ -41,3 +41,5 @@ export const db = drizzle(pool, { schema });
 
 export * from "./schema";
 export * from "./schema/r5-delivery";
+export * from "./schema/order-deliveries";
+export * from "./schema/delivery-events";

@@ -39,6 +39,8 @@ export type SellerContactCard = {
   acceptedPayments?: AcceptedPayments;
   /** A Jassim message to the seller is possible (the existing inquiry thread). */
   canMessage: boolean;
+  /** A thing someone can carry (not a service, a digital item, a car or a property). */
+  carried: boolean;
   saleReportId: string;
 };
 
@@ -57,10 +59,11 @@ async function publicContactListing(listingId: string, market: Market) {
 
 function listingSummary(row: Awaited<ReturnType<typeof publicContactListing>>, market: Market) {
   const scale = market.minorUnitScale;
-  const data = row.offer.data as { title?: unknown };
+  const data = row.offer.data as { title?: unknown; fulfilmentType?: unknown };
   return {
     listingId: row.offer.id,
     title: typeof data.title === "string" ? data.title : "",
+    carried: data.fulfilmentType === "PICKUP" || data.fulfilmentType === "DELIVERY",
     sellerName: row.seller.displayName,
     unitPrice: row.offer.unitPriceMinor === null ? null : (row.offer.unitPriceMinor / 10 ** scale).toFixed(scale),
     currency: market.currencyCode,
@@ -103,7 +106,7 @@ export async function revealSellerContact(input: { listingId: string; buyerId: s
  * asking Jassim about the product here, or a free sign-up to message the seller through Jassim.
  * Nothing is recorded about the visitor (no sale report, no identity).
  */
-export type GuestSellerContactCard = Omit<SellerContactCard, "saleReportId" | "canMessage"> & {
+export type GuestSellerContactCard = Omit<SellerContactCard, "saleReportId" | "canMessage" | "carried"> & {
   canMessage: false;
   numbersShown: boolean;
   note: string | null;

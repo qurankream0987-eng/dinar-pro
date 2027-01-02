@@ -705,5 +705,18 @@ export async function paidCampaignForDraft(actorId: string, draftId: string) {
     .from(promotionCampaigns)
     .innerJoin(storePromotions, eq(storePromotions.campaignId, promotionCampaigns.id))
     .where(and(eq(promotionCampaigns.sellerId, actorId), eq(promotionCampaigns.idempotencyKey, `ads-wallet:${draftId}`), eq(promotionCampaigns.subjectKind, "STORE")));
-  return store ?? null;
+  if (store) return store;
+  // Paid on the provider's form: the campaign row keeps «ads-card:» and leaves PENDING_PAYMENT only
+  // after the provider's signed confirmation.
+  const [campaign] = await db
+    .select({ id: promotionCampaigns.id, kind: promotionCampaigns.subjectKind })
+    .from(promotionCampaigns)
+    .where(and(eq(promotionCampaigns.sellerId, actorId), eq(promotionCampaigns.idempotencyKey, `ads-card:${draftId}`)));
+  if (!campaign) return null;
+  const table = campaign.kind === "STORE" ? storePromotions : listingPromotions;
+  const [paid] = await db
+    .select({ promotionId: table.id, campaignId: table.campaignId, status: table.status, expiresAt: table.expiresAt })
+    .from(table)
+    .where(and(eq(table.campaignId, campaign.id), eq(table.paymentStatus, "PROVIDER_PAID")));
+  return paid ? { ...paid, byProvider: true } : null;
 }

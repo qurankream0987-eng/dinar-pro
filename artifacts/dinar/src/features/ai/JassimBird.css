@@ -1,9 +1,16 @@
-/* Jassim Bird («جاسم الطائر»). The automatic bird is a strip in the page flow: it sits above the
+/* Jassim Bird («جاسم الطائر»). The automatic bird flies in a band of its own; its opened round is a
+   strip in the page flow: both sit above the
    thread (or on top of the welcome stack), takes its own height, and never overlays the composer,
    the messages or any control. Motion is moderate and switches off under prefers-reduced-motion. */
 
-.ai-thread-region:has(> .jb-strip) { display: flex; flex-direction: column; }
-.ai-thread-region:has(> .jb-strip) > .ai-thread { flex: 1 1 auto; height: auto; min-height: 0; }
+.ai-thread-region:has(> :is(.jb-strip, .jb-sky)) { display: flex; flex-direction: column; }
+.ai-thread-region:has(> :is(.jb-strip, .jb-sky)) > .ai-thread { flex: 1 1 auto; height: auto; min-height: 0; }
+/* One thing at a time above the chat: the ad comes back when the bird leaves, and what waits for this
+   person comes before both. At home the bird flies where the banner stands, so nothing below it moves. */
+.ai-thread-region:has(> :is(.jb-strip, .jb-sky)) > .ai-top-bar-ad { display: none; }
+.ai-notices:not([hidden]) ~ .jb-sky, .ai-notices:not([hidden]) ~ .ai-home-top .jb-sky { display: none; }
+.ai-home-stack > .ai-home-top:has(> .jb-strip), .ai-home-stack > .ai-notices[hidden] ~ .ai-home-top:has(> .jb-sky), .ai-home-stack > .ai-home-top:first-child:has(> .jb-sky) { align-content: center; }
+.ai-home-top:has(> .jb-strip) > .ad-banners, .ai-notices[hidden] ~ .ai-home-top:has(> .jb-sky) > .ad-banners, .ai-home-top:first-child:has(> .jb-sky) > .ad-banners { display: none; }
 
 .jb-strip {
   --jb-gold: #c9971f;
@@ -28,7 +35,7 @@
   animation: jb-enter 1.2s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 [dir="rtl"] .jb-strip, .jb-strip:dir(rtl) { padding: 8px 10px 8px 40px; }
-.ai-home-stack > .jb-strip { width: 100%; margin: 0 0 12px; }
+.ai-home-top > .jb-strip { width: 100%; margin: 0; }
 .jb-strip.is-leaving { animation: jb-leave 0.9s ease-in both; }
 
 .jb-flight { flex: none; display: grid; place-items: center; width: 64px; height: 64px; animation: jb-drift 4.8s ease-in-out 1.2s infinite; }
@@ -46,6 +53,58 @@
 }
 .jb-close:hover { background: hsl(var(--muted)); color: hsl(var(--foreground)); }
 .jb-close:focus-visible { outline: 2px solid hsl(var(--ring, var(--primary))); outline-offset: 2px; }
+
+/* In flight: a clear band the bird crosses, then glides along until it is tapped or its time is over. */
+.jb-sky {
+  --jb-out: 100vw;
+  position: relative;
+  flex: none;
+  width: min(780px, calc(100% - 24px));
+  height: 104px;
+  margin: 4px auto 0;
+}
+.jb-sky:dir(rtl) { --jb-out: -100vw; }
+.ai-home-top > .jb-sky { width: 100%; margin: 0; }
+.jb-path { position: absolute; inset-block: 0; inset-inline: 0 40px; animation: jb-fly-in 2.8s cubic-bezier(0.22, 0.8, 0.3, 1) both; }
+.jb-sky.is-leaving .jb-path { animation: jb-fly-out 1.1s ease-in both; }
+.jb-flyer {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-start: 0;
+  display: flex;
+  align-items: flex-start;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #14274a;
+  text-align: start;
+  cursor: pointer;
+  animation: jb-glide 11s ease-in-out 2.8s infinite;
+}
+.jb-flyer:is(:hover, :focus-visible) { animation-play-state: paused; }
+.jb-flyer:focus-visible { outline: 2px solid hsl(var(--ring, var(--primary))); outline-offset: 2px; border-radius: 20px; }
+.jb-sky .jb-flight, .jb-sky .jb-falcon { width: 84px; height: 84px; }
+/* Three puffs from the beak, over the wing, to the cloud. */
+.jb-breath { position: relative; flex: none; width: 10px; height: 60px; animation: jb-puff 0.4s ease-out 2.2s both; }
+.jb-breath i { position: absolute; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgb(20 39 74 / 0.22); }
+.jb-breath i:nth-child(1) { inset-block-start: 31px; inset-inline-start: -38px; width: 6px; height: 6px; }
+.jb-breath i:nth-child(2) { inset-block-start: 26px; inset-inline-start: -24px; width: 9px; height: 9px; }
+.jb-breath i:nth-child(3) { inset-block-start: 22px; inset-inline-start: -8px; width: 13px; height: 13px; }
+.jb-cloud {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  max-width: 300px;
+  margin-block-start: 8px;
+  padding: 10px 18px;
+  border-radius: 28px 34px 30px 26px / 30px 26px 34px 28px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(20 39 74 / 0.14), 0 8px 20px -12px rgb(20 39 74 / 0.5);
+  animation: jb-puff 0.5s ease-out 2.4s both;
+}
+.jb-invite { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 15px; font-weight: 700; line-height: 1.5; }
+.jb-tap { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #46546e; }
 
 /* Falcon */
 .jb-falcon { display: block; overflow: visible; filter: drop-shadow(0 3px 6px rgb(20 39 74 / 0.35)); }
@@ -68,8 +127,10 @@
 .jb-answer { display: flex; gap: 8px; align-items: center; }
 .jb-answer.is-compact .jb-input { min-height: 36px; }
 .jb-input {
+  /* The field takes what the button leaves; its own default width pushed «إرسال» off a phone card. */
+  width: 0;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 40px;
   border: 1px solid hsl(var(--border));
   border-radius: 10px;
@@ -106,6 +167,24 @@
 .jb-list-item.jb-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .jb-video { width: 100%; max-height: 240px; margin-bottom: 8px; border-radius: 12px; background: #000; object-fit: cover; }
 
+@keyframes jb-fly-in {
+  from { transform: translate3d(var(--jb-out), 30px, 0) rotate(-6deg); }
+  55% { transform: translate3d(calc(var(--jb-out) * 0.12), -8px, 0) rotate(4deg); }
+  to { transform: none; }
+}
+@keyframes jb-fly-out {
+  to { opacity: 0; transform: translate3d(calc(var(--jb-out) * -0.6), -60px, 0) rotate(-8deg); }
+}
+@keyframes jb-glide {
+  0%, 100% { inset-inline-start: 0; transform: none; }
+  25% { transform: translateY(6px); }
+  50% { inset-inline-start: max(0px, 100% - 400px); transform: none; }
+  75% { transform: translateY(6px); }
+}
+@keyframes jb-puff {
+  from { opacity: 0; transform: scale(0.5); }
+  to { opacity: 1; transform: none; }
+}
 @keyframes jb-enter {
   from { opacity: 0; transform: translate3d(40px, -14px, 0) scale(0.96); }
   to { opacity: 1; transform: none; }
@@ -131,20 +210,30 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .jb-strip, .jb-strip.is-leaving, .jb-flight, .jb-wing, .jb-eye { animation: none !important; }
+  .jb-strip, .jb-strip.is-leaving, .jb-flight, .jb-wing, .jb-eye, .jb-path, .jb-sky.is-leaving .jb-path, .jb-flyer, .jb-breath, .jb-cloud { animation: none !important; }
 }
 
 @media (max-width: 480px) {
-  .jb-flight { width: 44px; height: 44px; }
-  .jb-flight .jb-falcon { width: 44px; height: 44px; }
+  .jb-strip .jb-flight, .jb-strip .jb-falcon { width: 44px; height: 44px; }
+  .jb-cloud { max-width: 230px; padding: 9px 14px; }
   .jb-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 .jb-price-converted { border-top: 0; padding-top: 0; }
 .jb-contact { display: grid; gap: 0.5rem; margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--border, #e5e7eb); text-align: start; }
 .jb-contact-field { display: grid; gap: 0.25rem; font-size: 0.875rem; }
-.jb-contact-field input { min-height: 44px; border: 1px solid var(--border, #d1d5db); border-radius: 0.5rem; padding: 0 0.75rem; font-size: 1rem; }
+.jb-contact-field input { min-height: 44px; border: 1px solid hsl(var(--border)); border-radius: 0.625rem; background: hsl(var(--background)); padding: 0 0.75rem; font-size: 1rem; }
 .jb-contact-consent { display: flex; gap: 0.5rem; align-items: flex-start; font-size: 0.8125rem; line-height: 1.5; }
 .jb-contact-consent input { margin-top: 0.2rem; min-width: 18px; min-height: 18px; }
 .jb-contacts { margin-top: 0.75rem; }
 .jb-staff-campaign + .jb-staff-campaign { margin-top: 0.75rem; }
+
+/* The button under a reply that explains promoting with the bird: blue by day, gold by night. */
+.jb-call {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 10px; padding: 11px 18px;
+  border: 1px solid #0b4fb3; border-radius: 999px; background: linear-gradient(135deg, #1c74e8, #0d55c0); color: #fff;
+  font-weight: 700; font-size: 15px; box-shadow: 0 8px 18px -12px rgb(13 85 192 / 0.8); cursor: pointer;
+}
+.dark .jb-call { border-color: #ffe09a; background: linear-gradient(135deg, #ffd977, #dca22c); color: #14274a; box-shadow: 0 8px 18px -12px rgb(242 184 75 / 0.7); }
+.jb-call:hover { filter: brightness(1.06); }
+.jb-call:focus-visible { outline: 3px solid hsl(var(--ring)); outline-offset: 2px; }

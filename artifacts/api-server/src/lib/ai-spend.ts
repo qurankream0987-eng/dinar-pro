@@ -27,6 +27,7 @@ import {
 } from "@workspace/db";
 import { usagePeriod, type AiPlanTier, type AiUsagePolicy, type AiUsageResource } from "./ai-usage-policy";
 import { logger } from "./logger";
+import { ARAB_MARKET_IDS } from "./market-technical-readiness";
 import { notifyAiSpendThreshold } from "./notify-n5";
 import type { ConversationModelGateway } from "../ai/model-gateway";
 
@@ -65,6 +66,12 @@ export type AiSpendRefusalReason =
   | "MODEL_UNPRICED";
 
 export const GLOBAL_SPEND_SCOPE = "spend:global";
+/**
+ * Whose money a market's cap counts. Jordan keeps the platform counter; every other Arab market counts its own
+ * (owner, 2027-01-02: «ضع 50$ لكل سوق … عدا الأردن»), so a busy market stops only itself.
+ */
+export const spendScopeOf = (marketId?: string) =>
+  marketId && marketId !== "JO" && (ARAB_MARKET_IDS as readonly string[]).includes(marketId) ? `spend:market:${marketId}` : GLOBAL_SPEND_SCOPE;
 
 class SpendRefused extends Error {
   constructor(readonly reason: AiSpendRefusalReason) {
@@ -290,11 +297,11 @@ export function callCostMicros(price: Price | undefined, usage: { inputTokens: n
 
 type Scope = { scopeKey: string; periodStart: Date; limitMicros: number | null; refusal: AiSpendRefusalReason };
 
-function scopesFor(policy: AiUsagePolicy, ownerKey: string, tier: AiPlanTier | null, now: Date): Scope[] {
+function scopesFor(policy: AiUsagePolicy, ownerKey: string, tier: AiPlanTier | null, now: Date, marketId?: string): Scope[] {
   const spend = policy.spend;
   const globalStart = usagePeriod(spend.global.period, now).start;
   return [
-    { scopeKey: GLOBAL_SPEND_SCOPE, periodStart: globalStart, limitMicros: spend.global.limitMicros, refusal: "GLOBAL_SPEND_EXHAUSTED" },
+    { scopeKey: spendScopeOf(marketId), periodStart: globalStart, limitMicros: spend.global.limitMicros, refusal: "GLOBAL_SPEND_EXHAUSTED" },
     ...(tier
       ? [
           { scopeKey: `spend:plan:${tier}`, periodStart: globalStart, limitMicros: spend.perPlan[tier], refusal: "PLAN_SPEND_EXHAUSTED" as const },
@@ -355,8 +362,9 @@ export function spendAlertLevel(spentMicros: number, limitMicros: number | null)
 }
 
 /** Platform and plan caps only: an account's own cap is that user's business, not an owner alert. */
-function alertScope(scopeKey: string): { scope: "GLOBAL" } | { scope: "PLAN"; tier: string } | undefined {
+function alertScope(scopeKey: string): { scope: "GLOBAL" } | { scope: "MARKET"; market: string } | { scope: "PLAN"; tier: string } | undefined {
   if (scopeKey === GLOBAL_SPEND_SCOPE) return { scope: "GLOBAL" };
+  if (scopeKey.startsWith("spend:market:")) return { scope: "MARKET", market: scopeKey.slice("spend:market:".length) };
   if (scopeKey.startsWith("spend:plan:")) return { scope: "PLAN", tier: scopeKey.slice("spend:plan:".length) };
   return undefined;
 }
@@ -403,6 +411,7 @@ export async function holdAiSpend(
     purpose: AiUsageResource | `PLATFORM_${string}`;
     resource: AiUsageResource;
     policy: AiUsagePolicy;
+    marketId?: string;
     usageReservationId?: string;
     expectedModel?: { provider: string; model: string };
     expectedModels?: readonly { provider: string; model: string }[];
@@ -419,7 +428,7 @@ export async function holdAiSpend(
     if (!(await modelPricingAcceptable(input.policy, model, input.now, tx, { requireApprovedPrice: input.requireApprovedModels })))
       throw new SpendRefused("MODEL_UNPRICED");
   const amount = spend.holdMicros[input.resource];
-  const scopes = scopesFor(input.policy, input.ownerKey, input.tier, input.now);
+  const scopes = scopesFor(input.policy, input.ownerKey, input.tier, input.now, input.marketId);
   // Fixed order (global → plan → account) so two holds never deadlock.
   for (const scope of scopes)
     await moveSpend(
@@ -502,6 +511,13 @@ export async function settleAiSpend(tx: Tx, holdId: string, calls: readonly AiCa
       updatedAt: now,
     });
   }
+  // One line per call with what it was for (audit 2027-01-02): the small reads (interests, commands, listing
+  // edits) and the photo reads were only in the database. Sizes and cost, never words or an account.
+  for (const row of rows)
+    logger.info(
+      { event: "dinar_ai_call_settled", purpose: row.purpose, kind: row.callKind, outcome: row.callOutcome, provider: row.provider, model: row.model, inputTokens: row.inputTokens, cachedInputTokens: row.cachedInputTokens, outputTokens: row.outputTokens, imageUnits: row.imageUnits, costMicros: row.estimatedCostMicros ?? null, audience: String(hold.ownerKey).split(":")[0] },
+      "AI call settled",
+    );
   const events = rows.length ? await tx.insert(aiCostEvents).values(rows).onConflictDoNothing().returning() : [];
   for (const scope of hold.scopes) {
     const moved = await moveSpend(tx, { scopeKey: scope.scopeKey, periodStart: new Date(scope.periodStart), currencyCode: hold.currencyCode }, { reserved: -hold.reservedMicros, spent: charged, unpriced });
@@ -526,10 +542,10 @@ export async function settleAiSpend(tx: Tx, holdId: string, calls: readonly AiCa
 }
 
 /** A hold for a platform-owned call (e.g. safety review) that no user allowance pays for. */
-export async function holdPlatformAiSpend(input: { purpose: `PLATFORM_${string}`; resource: AiUsageResource; policy: AiUsagePolicy; expectedModel?: { provider: string; model: string }; now?: Date }) {
+export async function holdPlatformAiSpend(input: { purpose: `PLATFORM_${string}`; resource: AiUsageResource; policy: AiUsagePolicy; marketId?: string; expectedModel?: { provider: string; model: string }; now?: Date }) {
   const now = input.now ?? new Date();
   try {
-    const hold = await db.transaction((tx) => holdAiSpend(tx, { ownerKey: `platform:${input.purpose}`, tier: null, purpose: input.purpose, resource: input.resource, policy: input.policy, expectedModel: input.expectedModel, now }));
+    const hold = await db.transaction((tx) => holdAiSpend(tx, { ownerKey: `platform:${input.purpose}`, tier: null, purpose: input.purpose, resource: input.resource, policy: input.policy, marketId: input.marketId, expectedModel: input.expectedModel, now }));
     return { ok: true as const, hold };
   } catch (error) {
     if (isSpendRefusal(error)) return { ok: false as const, reason: error.reason };
@@ -548,7 +564,7 @@ export function settlePlatformAiSpend(holdId: string, calls: readonly AiCallReco
  */
 export async function meteredPlatformGateway(
   gateway: ConversationModelGateway | undefined,
-  input: { purpose: `PLATFORM_${string}`; resource: AiUsageResource; policy: AiUsagePolicy },
+  input: { purpose: `PLATFORM_${string}`; resource: AiUsageResource; policy: AiUsagePolicy; marketId?: string },
 ): Promise<{ gateway?: ConversationModelGateway; settle: () => Promise<void> }> {
   if (!gateway) return { settle: async () => undefined };
   const expectedModel = gateway.providerInfo ? { provider: gateway.providerInfo.provider, model: gateway.providerInfo.requestedModel } : undefined;
@@ -594,7 +610,7 @@ export async function reconcileAbandonedSpendHolds(input: { now?: Date; limit?: 
 }
 
 /** Recorded money per scope for the current periods. Amounts are what the counters were charged. */
-export async function aiSpendSummary(policy: AiUsagePolicy, now = new Date()) {
+export async function aiSpendSummary(policy: AiUsagePolicy, now = new Date(), marketId?: string) {
   const globalStart = usagePeriod(policy.spend.global.period, now).start;
   const rows = await db
     .select()
@@ -605,7 +621,7 @@ export async function aiSpendSummary(policy: AiUsagePolicy, now = new Date()) {
     .from(aiCostEvents)
     .where(and(gte(aiCostEvents.createdAt, globalStart), eq(aiCostEvents.currencyCode, policy.spend.currencyCode)))
     .groupBy(aiCostEvents.costStatus);
-  const global = rows.find((row) => row.scopeKey === GLOBAL_SPEND_SCOPE);
+  const global = rows.find((row) => row.scopeKey === spendScopeOf(marketId));
   return {
     currencyCode: policy.spend.currencyCode,
     periodStart: globalStart.toISOString(),

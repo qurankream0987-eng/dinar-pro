@@ -105,6 +105,12 @@ export async function assertCheckoutPolicies(tx: any, offers: OfferLike[], lines
   }
 }
 
+/** The fewest units this store sells of the listing, so an order form starts there. */
+export async function minimumQuantity(offer: OfferLike, tx: any = db): Promise<number> {
+  if (!merchantPoliciesEnabled() || !offer.businessProfileId) return 1;
+  return Math.max(1, Number((await ruleFor(tx, offer.businessProfileId, "MIN_ORDER", offer))?.minQuantity ?? 1));
+}
+
 /** Confirm and revoke take this exclusive lock first, so checkout sees the policy change atomically. */
 export async function lockBusinessForPolicyChange(tx: any, businessId: string) {
   await tx.select({ id: businessProfiles.id }).from(businessProfiles).where(eq(businessProfiles.id, businessId)).for("update");

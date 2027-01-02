@@ -1251,10 +1251,9 @@ body:has(.dinar-chatgpt) {
   white-space: nowrap;
 }
 .dinar-chatgpt .ai-result-map-link:hover { color: var(--chat-ink); text-decoration: underline; }
+.dinar-chatgpt .ai-carousel-controls { display: flex; justify-content: center; gap: 12px; }
+@media (hover: none) { .dinar-chatgpt .ai-carousel-controls { display: none; } }
 .dinar-chatgpt .ai-carousel-arrow {
-  position: absolute;
-  z-index: 6;
-  top: 78px;
   display: inline-flex;
   width: 40px;
   height: 40px;
@@ -1269,9 +1268,6 @@ body:has(.dinar-chatgpt) {
 }
 .dinar-chatgpt .ai-carousel-arrow:hover { border-color: rgb(var(--chat-gold) / .6); background: var(--chat-surface-2); }
 .dinar-chatgpt .ai-carousel-arrow:focus-visible { outline: 2px solid rgb(var(--chat-gold)); outline-offset: 2px; }
-.dinar-chatgpt .ai-carousel-arrow.is-forward { inset-inline-end: -6px; }
-.dinar-chatgpt .ai-carousel-arrow.is-back { inset-inline-start: -6px; }
-@media (hover: none) { .dinar-chatgpt .ai-carousel-arrow { display: none; } }
 /* The wide context panel already lists the current criteria. */
 @media (min-width: 1350px) {
   .dinar-chatgpt .ai-layout[data-has-context="true"][data-context-open="true"] .ai-inline-refinements { display: none; }
@@ -1788,6 +1784,8 @@ body:has(.dinar-chatgpt) {
   text-align: start;
 }
 .ai-history-item-open span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-history-item-open:has(time) { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ai-history-item-open time { flex: none; color: var(--chat-ink-3); font-size: 11.5px; font-weight: 400; }
 .ai-history-item[data-active] .ai-history-item-open { color: var(--chat-ink); font-weight: 600; }
 .ai-history-item-more {
   display: inline-grid;
@@ -2089,7 +2087,7 @@ body:has(.dinar-chatgpt) {
   will-change: transform;
 }
 .ai-typing[data-stage="uploading"] .ai-typing-mark { animation-duration: 2.25s; }
-.ai-typing[data-stage="searching"] .ai-typing-mark { animation-duration: 1.35s; }
+.ai-typing:is([data-stage="searching"], [data-stage="searchingWeb"]) .ai-typing-mark { animation-duration: 1.35s; }
 .ai-typing[data-stage="uploading"] .ai-typing-avatar { animation-duration: 2.1s; }
 @keyframes dinar-mark-spin {
   0% { transform: rotate(0deg) scale(.94); }
@@ -2109,6 +2107,11 @@ body:has(.dinar-chatgpt) {
 /* ── Structured answers (RichText.tsx) — code always LTR, tables scroll in place ─────── */
 .ai-rich-text { display: grid; min-width: 0; gap: .7em; overflow-wrap: anywhere; }
 .ai-rich-text > :is(p, blockquote) { margin: 0; }
+.ai-rich-link { color: inherit; font-weight: 600; text-decoration: underline; text-decoration-color: var(--dinar-gold, #c9a227); text-underline-offset: .25em; }
+.ai-rich-link svg { display: inline-block; margin-inline-start: .25em; vertical-align: -.1em; }
+.ai-rich-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 4px; }
+.ai-rich-link-end { white-space: nowrap; }
+.ai-rich-link-site { font-size: .85em; font-weight: 400; opacity: .8; }
 .ai-rich-heading { margin: .45em 0 0; font-size: 1.08em; font-weight: 700; line-height: 1.6; }
 .ai-rich-subheading { margin: .3em 0 0; font-size: 1em; font-weight: 650; line-height: 1.6; }
 .ai-rich-list { display: grid; gap: .3em; margin: 0; padding-inline-start: 1.4em; list-style: disc; }
@@ -2601,7 +2604,8 @@ body:has(.dinar-chatgpt) {
 .ds-link-input { display: grid; gap: var(--ds-1); }
 .ds-link-input label { font-size: 13px; font-weight: 650; }
 .ds-link-input > div { display: flex; gap: var(--ds-2); }
-.ds-link-input input { flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid var(--ds-gold-line); border-radius: 12px; background: transparent; color: inherit; font-size: 16px; }
+/* width 0: the field takes what the button leaves; its own default width pushed the button off a phone card. */
+.ds-link-input input { flex: 1 1 0; width: 0; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid var(--ds-gold-line); border-radius: 12px; background: transparent; color: inherit; font-size: 16px; }
 .ds-link-input input:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .ds-link-input .dinar-button { flex: 0 0 auto; min-height: 44px; }
 .ds-link-input p { margin: 0; font-size: 13px; }
@@ -2732,7 +2736,7 @@ body:has(.dinar-chatgpt) {
 
 /* Processing mark: the DINAR AI symbol breathes instead of spinning. */
 .ai-typing-mark { animation-name: dinar-ai-breathe; animation-duration: 1.6s; }
-.ai-typing[data-stage="searching"] .ai-typing-mark { animation-name: dinar-mark-spin; }
+.ai-typing:is([data-stage="searching"], [data-stage="searchingWeb"]) .ai-typing-mark { animation-name: dinar-mark-spin; }
 @keyframes dinar-ai-breathe {
   0%, 100% { transform: scale(.92); opacity: .8; }
   50% { transform: scale(1.06); opacity: 1; }
@@ -3324,39 +3328,79 @@ body:has(.dinar-chatgpt) {
 
 /* P5 (Batch 1): the TOP_BAR strip above an open conversation. The region becomes a column only while
    the strip is present, so the thread keeps its full height otherwise and nothing overlaps. */
-.ai-thread-region:has(> .ai-top-bar-ad) { display: flex; flex-direction: column; }
-.ai-thread-region:has(> .ai-top-bar-ad) > .ai-thread { flex: 1 1 auto; height: auto; min-height: 0; }
-.ai-top-bar-ad { flex: none; margin: 8px auto 0; width: min(780px, calc(100% - 32px)); border: 1px solid rgb(252 211 77 / 0.6); border-radius: 14px; background: hsl(var(--card)); }
-.ai-top-bar-ad__link { display: flex; min-height: 44px; align-items: center; gap: 10px; padding: 6px 10px; min-width: 0; }
-.ai-top-bar-ad__image { width: 32px; height: 32px; flex: none; overflow: hidden; border-radius: 8px; background: hsl(var(--muted)); }
-.ai-top-bar-ad__label { flex: none; border-radius: 999px; background: #fef3c7; color: #78350f; padding: 2px 8px; font-size: 11px; font-weight: 600; }
-.ai-top-bar-ad__title { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-.ai-top-bar-ad__price { flex: none; font-size: 12px; font-weight: 600; color: #b45309; }
+.ai-thread-region:has(> :is(.ai-top-bar-ad, .ai-notices:not([hidden]))) { display: flex; flex-direction: column; }
+.ai-thread-region:has(> :is(.ai-top-bar-ad, .ai-notices:not([hidden]))) > .ai-thread { flex: 1 1 auto; height: auto; min-height: 0; }
+.ai-top-bar-ad { flex: none; margin: 6px auto 0; width: min(780px, calc(100% - 24px)); border: 1px solid rgb(var(--chat-gold) / .5); border-radius: 18px; background: linear-gradient(100deg, rgb(var(--chat-gold) / .12), transparent 60%), hsl(var(--card)); box-shadow: 0 6px 20px -14px rgb(var(--chat-gold) / .9); }
+.ai-top-bar-ad__link { display: flex; min-width: 0; align-items: center; gap: 12px; padding: 7px 10px 7px 8px; }
+.ai-top-bar-ad__link:dir(rtl) { padding: 7px 8px 7px 10px; }
+.ai-top-bar-ad__image { width: 52px; height: 52px; flex: none; overflow: hidden; border-radius: 13px; background: hsl(var(--muted)); }
+.ai-top-bar-ad__body { display: grid; min-width: 0; flex: 1 1 auto; gap: 3px; }
+.ai-top-bar-ad__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14.5px; font-weight: 700; }
+.ai-top-bar-ad__meta { display: flex; overflow: hidden; align-items: center; gap: 8px; white-space: nowrap; font-size: 12px; color: hsl(var(--muted-foreground)); }
+.ai-top-bar-ad__label { flex: none; border-radius: 999px; background: #fef3c7; color: #78350f; padding: 1px 8px; font-size: 11px; font-weight: 600; }
+.ai-top-bar-ad__price { flex: none; border-radius: 999px; background: linear-gradient(135deg, #f7dc8f, #d6a43a); color: #2b1c02; padding: 4px 12px; font-size: 13px; font-weight: 700; }
 
-/* One sponsored shelf inside the conversation, four shapes (owner decision 2026-12-13). */
-.ai-thread-region:has(> .ai-shelf) { display: flex; flex-direction: column; }
-.ai-thread-region:has(> .ai-shelf) > .ai-thread { flex: 1 1 auto; height: auto; min-height: 0; }
-.ai-shelf { flex: none; margin: 8px auto 0; width: min(780px, calc(100% - 32px)); border: 1px solid rgb(252 211 77 / 0.6); border-radius: 14px; background: hsl(var(--card)); padding: 8px 10px; }
-.ai-shelf__heading { margin: 0 0 6px; font-size: 11px; font-weight: 700; color: #92400e; }
-.ai-shelf__row { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: thin; }
-.ai-shelf__row--wide { overflow-x: visible; }
-.ai-shelf__card { display: flex; flex: 1 1 0; min-width: 0; align-items: center; gap: 8px; border-radius: 10px; padding: 4px; text-decoration: none; color: inherit; }
-.ai-shelf__card:hover, .ai-shelf__card:focus-visible { background: hsl(var(--muted) / 0.6); }
-.ai-shelf__card--hero { gap: 12px; padding: 8px; }
-.ai-shelf__card--banner { gap: 10px; padding: 6px; }
-.ai-shelf__image { width: 36px; height: 36px; flex: none; overflow: hidden; border-radius: 8px; background: hsl(var(--muted)); }
-.ai-shelf__card--hero .ai-shelf__image { width: 72px; height: 72px; }
-.ai-shelf__card--banner .ai-shelf__image { width: 48px; height: 48px; }
-.ai-shelf__body { display: flex; min-width: 0; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 6px; }
-.ai-shelf__card--hero .ai-shelf__body { flex-direction: column; align-items: flex-start; gap: 2px; }
-.ai-shelf__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-.ai-shelf__card--hero .ai-shelf__title { font-size: 15px; white-space: normal; }
-.ai-shelf__meta { font-size: 12px; color: hsl(var(--muted-foreground)); }
-@media (max-width: 640px) {
-  .ai-shelf__row { flex-direction: column; }
-  .ai-shelf__card--hero .ai-shelf__image { width: 56px; height: 56px; }
-}
+/* What waits for this person: the most urgent line, the others behind «+N». */
+.ai-notices { display: flex; flex: none; width: min(780px, calc(100% - 24px)); align-items: flex-start; gap: 8px; margin: 6px auto 0; }
+.ai-notices[hidden] { display: none; }
+.ai-notices__list { display: grid; min-width: 0; flex: 1 1 auto; gap: 6px; }
+.ai-notices__list > aside { width: 100%; max-width: none; margin: 0; padding: 7px 12px; }
+.ai-notices:not([data-all]) .ai-notices__list > aside ~ aside { display: none; }
+.ai-notices__more { flex: none; min-width: 44px; min-height: 44px; margin-top: 6px; padding-inline: 10px; border: 1px solid hsl(var(--border)); border-radius: 999px; background: hsl(var(--card)); color: hsl(var(--foreground)); font-size: 13px; font-weight: 700; }
+.ai-home-stack > .ai-notices { width: min(780px, 100%); margin-top: 0; }
+
+/* In a conversation a product is seen at a glance: a lower picture, the general lines folded. */
+.ai-workflow [data-testid="img-offer"] { object-fit: contain; }
+.ai-workflow .aspect-square:has(> * > [data-testid="img-offer"]) { aspect-ratio: auto; height: clamp(180px, 30dvh, 260px); }
+.offer-more > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; padding-inline: 14px; border: 1px solid hsl(var(--border)); border-radius: 14px; font-size: 14px; font-weight: 600; }
+.offer-more > summary::before { content: "＋"; margin-inline-end: 8px; }
+.offer-more[open] > summary::before { content: "－"; }
 
 /* Batch 2 (A2): the optional "send the transcript at once" switch under the composer. */
 .ai-composer-voice-option { display: flex; align-items: center; gap: 6px; padding: 0 12px 6px; font-size: 12px; color: var(--chat-ink-3); }
 .ai-composer-voice-option input { inline-size: 14px; block-size: 14px; }
+
+/* What scrolls under a line above the conversation fades out: the line never looks laid over the words. */
+.ai-thread-region > :is(aside, .ai-notices:not([hidden])) + .ai-thread { mask-image: linear-gradient(transparent, #000 14px); }
+
+/* Sidebar (owner design 2026-12-27): actions on top, conversations take the room, one ad, one bottom row. */
+.ai-sidebar-top { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) 44px; gap: 8px; }
+.ai-sidebar-top .ai-sidebar-new { width: 100%; min-height: 44px; margin: 0; justify-content: center; }
+.ai-sidebar-search-toggle {
+  display: grid; width: 44px; min-height: 44px; place-items: center;
+  border: 1px solid var(--chat-border); border-radius: 14px; background: var(--chat-surface); color: var(--chat-ink-2);
+}
+.ai-sidebar-search-toggle:hover, .ai-sidebar-search-toggle[aria-expanded="true"] { background: var(--chat-surface-2); color: var(--chat-ink); }
+.ai-sidebar-shortcuts { display: grid; flex: none; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 6px; margin-top: 8px; }
+.ai-sidebar-shortcut {
+  position: relative; display: grid; min-width: 0; min-height: 54px; justify-items: center; align-content: center; gap: 3px;
+  border-radius: 14px; background: rgb(var(--chat-blue) / .06); color: var(--chat-ink-2); font-size: 12px; font-weight: 600;
+}
+.ai-sidebar-shortcut:hover:not(:disabled) { background: rgb(var(--chat-blue) / .12); color: var(--chat-ink); }
+.ai-sidebar-shortcut:disabled { opacity: .5; }
+.ai-sidebar-shortcut .ai-sidebar-cart-count { position: absolute; top: 4px; inset-inline-end: 6px; }
+.ai-history-list { margin-top: 8px; }
+.ai-history-list .ai-history-toggle { display: block; width: 100%; min-height: 44px; margin-top: 4px; }
+.ai-sidebar-footer { position: relative; display: flex; align-items: center; gap: 4px; padding-top: 8px; }
+.ai-sidebar-footer .ai-sidebar-account { gap: 8px; min-height: 44px; padding: 4px; }
+.ai-sidebar-account strong { min-width: 0; flex: 1; text-align: start; }
+.ai-sidebar-footer .ai-sidebar-market { width: 36px; min-width: 36px; height: 44px; min-height: 44px; flex: none; border-color: transparent; background: transparent; box-shadow: none; }
+.ai-sidebar-footer .ai-sidebar-market:hover { background: var(--xp-hover); }
+.ai-sidebar-footer .ai-sidebar-settings { width: 36px; min-height: 44px; }
+.ai-sidebar-plan { flex: none; }
+.ai-sidebar-plan-label {
+  display: inline-flex; min-height: 28px; max-width: 92px; align-items: center; padding: 0 9px; overflow: hidden;
+  border-radius: 999px; background: rgb(var(--chat-gold) / .16); color: var(--chat-ink);
+  font-size: 11.5px; font-weight: 650; white-space: nowrap; cursor: pointer; list-style: none;
+}
+/* The label looks small and is tapped over a full 44px. */
+summary.ai-sidebar-plan-label { position: relative; overflow: visible; }
+summary.ai-sidebar-plan-label::after { position: absolute; inset: -8px 0; content: ""; }
+summary.ai-sidebar-plan-label::-webkit-details-marker { display: none; }
+.ai-sidebar-plan-panel {
+  position: absolute; z-index: 5; inset-inline: 0; bottom: calc(100% + 6px); max-height: min(60vh, 420px); overflow-y: auto;
+  padding: 12px; border: 1px solid hsl(var(--border)); border-radius: 16px; background: hsl(var(--card)); box-shadow: 0 -8px 30px rgb(var(--chat-shadow) / .18);
+}
+/* An ad's product inside the conversation: the photo leaves room for its name, price and buttons. */
+.ai-ad-product .aspect-square { aspect-ratio: auto; height: min(38vh, 300px); }
+.ai-ad-product .aspect-square img { object-fit: contain; }

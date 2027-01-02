@@ -1,4 +1,5 @@
 import { buttonClass } from "@/ui/Button";
+import { isMissingBuiltFile, reloadForNewBuild } from "@/lib/stale-build";
 import {
   Component,
   type ComponentType,
@@ -56,7 +57,8 @@ function DefaultFallback({ error, resetError }: ErrorFallbackProps) {
         <div className="mt-5 flex justify-center gap-2">
           <button
             type="button"
-            onClick={resetError}
+            // A file removed by a release only comes back with a new page, never with a second render.
+            onClick={isMissingBuiltFile(error) ? () => window.location.reload() : resetError}
             className={buttonClass("primary")}
           >
             إعادة المحاولة
@@ -81,6 +83,7 @@ export class ErrorBoundary extends Component<
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo): void {
+    if (reloadForNewBuild(error)) return;
     console.error(
       'ErrorBoundary caught an error:',
       toError(error),

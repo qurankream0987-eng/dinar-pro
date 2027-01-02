@@ -19,8 +19,9 @@
  *
  * Nothing here creates an order, a payment or an approval, and nothing carries an amount.
  */
+import { deliveryOfLink, linkAnswered } from "../lib/order-delivery";
 import { announceConnectRequest } from "../lib/order-events";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { businessProfiles, connectIntegrations, connectManualRequests, connectPartners, conversations, db, messages } from "@workspace/db";
@@ -197,6 +198,20 @@ export async function createManualRequest(integration: { id: string; partnerId: 
   });
 }
 
+/** Where Jassim speaks to a business owner: their latest conversation in that market, or a new one. */
+export async function ownerConversation(tx: any, input: { ownerId: string; marketId: string; title: string }): Promise<string> {
+  const [latest] = await tx
+    .select({ id: conversations.id })
+    .from(conversations)
+    .where(and(eq(conversations.ownerUserId, input.ownerId), eq(conversations.marketId, input.marketId), eq(conversations.kind, "AI")))
+    .orderBy(desc(conversations.updatedAt))
+    .limit(1);
+  if (latest) return latest.id;
+  const id = randomUUID();
+  await tx.insert(conversations).values({ id, orderId: null, ownerUserId: input.ownerId, marketId: input.marketId, kind: "AI", title: input.title });
+  return id;
+}
+
 /** The owner's card: in their latest conversation with Jassim in the business's market (one is opened if none). */
 async function tellOwner(tx: any, partnerId: string, link: { id: string; link: string; expiresAt: string }, details: Record<string, unknown>) {
   const [owner] = await tx
@@ -205,17 +220,7 @@ async function tellOwner(tx: any, partnerId: string, link: { id: string; link: s
     .innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId))
     .where(eq(connectPartners.id, partnerId));
   if (!owner) return;
-  const [latest] = await tx
-    .select({ id: conversations.id })
-    .from(conversations)
-    .where(and(eq(conversations.ownerUserId, owner.ownerUserId), eq(conversations.marketId, owner.marketId), eq(conversations.kind, "AI")))
-    .orderBy(desc(conversations.updatedAt))
-    .limit(1);
-  let conversationId = latest?.id as string | undefined;
-  if (!conversationId) {
-    conversationId = randomUUID();
-    await tx.insert(conversations).values({ id: conversationId, orderId: null, ownerUserId: owner.ownerUserId, marketId: owner.marketId, kind: "AI", title: "طلبات جاسم كونكت" });
-  }
+  const conversationId = await ownerConversation(tx, { ownerId: owner.ownerUserId, marketId: owner.marketId, title: "طلبات جاسم كونكت" });
   const quantity = typeof details.quantity === "number" ? ` × ${details.quantity}` : "";
   const facts = [
     details.pickup ? `من: ${details.pickup}` : "",
@@ -255,6 +260,8 @@ export async function storeOf(partnerId: string) {
 /** What the link shows: this request only, never who asked. */
 export async function viewManualRequest(token: string) {
   const row = await byToken(db, token);
+  // A delivery of a direct order: the address and numbers come with the acceptance, and the buyer's code ends it.
+  const delivery = row.purpose === "REQUEST" ? await deliveryOfLink(row.id) : null;
   return {
     purpose: row.purpose,
     store: await storeOf(row.partnerId),
@@ -263,24 +270,39 @@ export async function viewManualRequest(token: string) {
     next: NEXT[row.status as ManualStatus],
     // G7 only: the link of a Jassim driver asks for the handover code.
     ...(jassimFieldsOf(row.details) ? { handoverRequired: true as const } : {}),
+    ...(delivery ? { handoverRequired: true as const, codeLength: 4, delivery: { pickup: delivery.view.pickup, dropoff: delivery.view.dropoff, collect: delivery.view.collect, payer: delivery.view.payer } } : {}),
     createdAt: row.createdAt.toISOString(),
     expiresAt: row.linkExpiresAt.toISOString(),
   };
 }
 
-export const ManualStatusInput = z.object({ status: z.enum(MANUAL_STATUSES), handoverCode: z.string().regex(/^\d{6}$/u).optional() }).strict();
+export const ManualStatusInput = z.object({ status: z.enum(MANUAL_STATUSES), handoverCode: z.string().regex(/^(?:\d{4}|\d{6})$/u).optional() }).strict();
 export const ManualLocationInput = z.object({ latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180) }).strict();
+
+function safeHexEqual(a: string, b: string): boolean {
+  if (a.length !== b.length || a.length % 2 !== 0 || !/^[0-9a-f]+$/iu.test(a) || !/^[0-9a-f]+$/iu.test(b)) return false;
+  return timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
+}
 
 /** The business answers through the link. A verification link only accepts or declines. */
 export async function answerManualRequest(token: string, raw: unknown) {
   const { status, handoverCode } = ManualStatusInput.parse(raw);
+  // A direct order's delivery ends with the buyer's own code, which also closes this link.
+  const own = await byToken(db, token);
+  const delivery = own.purpose === "REQUEST" ? await deliveryOfLink(own.id) : null;
+  if (delivery && status === "DELIVERED") {
+    if (!NEXT[own.status as ManualStatus].includes("DELIVERED")) throw connectError(409, "STATUS_NOT_ALLOWED", "لا يمكن الانتقال إلى هذه الحالة الآن");
+    if (!handoverCode) throw connectError(409, "HANDOVER_CODE_REQUIRED", "اطلب رمز التسليم من المشتري واكتبه");
+    await linkAnswered(delivery.row, status, handoverCode);
+    return { status, closed: true };
+  }
   // G7: a Jassim driver closes only with the requester's handover code (a wrong try is kept).
   const tried = await db.transaction(async (tx) => {
     const row = await byToken(tx, token, true);
     const jassim = jassimFieldsOf(row.details);
     if (!jassim || status !== "DELIVERED" || !NEXT[row.status as ManualStatus].includes("DELIVERED")) return "SKIP" as const;
     if (jassim.tries >= HANDOVER_MAX_TRIES) return "LOCKED" as const;
-    if (handoverCode && handoverDigest(handoverCode) === jassim.handoverSha256) return "OK" as const;
+    if (handoverCode && safeHexEqual(handoverDigest(handoverCode), jassim.handoverSha256)) return "OK" as const;
     if (!handoverCode) return "MISSING" as const;
     await tx.update(connectManualRequests).set({ details: { ...(row.details as object), _jassim: { ...jassim, tries: jassim.tries + 1 } }, updatedAt: new Date() }).where(eq(connectManualRequests.id, row.id));
     return "WRONG" as const;
@@ -333,7 +355,8 @@ export async function answerManualRequest(token: string, raw: unknown) {
     if (row.purpose === "REQUEST") answered = { id: row.id, requesterId: row.requesterId };
     return { status, closed: closes };
   });
-  if (answered) announceConnectRequest(answered, status);
+  if (delivery) await linkAnswered(delivery.row, status);
+  else if (answered) announceConnectRequest(answered, status);
   return result;
 }
 

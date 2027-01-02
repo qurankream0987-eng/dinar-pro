@@ -167,11 +167,11 @@ await test("WS-01..08 welcome cards: ≤2, labelled, real data, stable per scree
   // Another user's conversation id is not this user's screen.
   const foreign = await request(`/ai/welcome-sponsored?key=${conv}&conversationId=${conv}`, "GET", undefined, sellerB.cookie);
   assert.equal(foreign.data.cards.length, 0);
-  // Daily cap: 3 welcome screens per 24 h (the first key counted already).
+  // No total per day: the cap is per viewer and per ad, so a fourth screen still shows its ads.
   await request(`/ai/welcome-sponsored?key=${randomUUID()}`, "GET", undefined, buyer.cookie);
   await request(`/ai/welcome-sponsored?key=${randomUUID()}`, "GET", undefined, buyer.cookie);
-  const capped = await request(`/ai/welcome-sponsored?key=${randomUUID()}`, "GET", undefined, buyer.cookie);
-  assert.equal(capped.data.reason, "DAILY_CAP");
+  const fourth = await request(`/ai/welcome-sponsored?key=${randomUUID()}`, "GET", undefined, buyer.cookie);
+  assert.ok(fourth.data.cards.length > 0, JSON.stringify(fourth.data));
   // Dismissal hides that screen's cards for good.
   assert.equal((await request("/ai/welcome-sponsored/dismiss", "POST", { key }, buyer.cookie)).data.dismissed, first.data.cards.length);
   assert.deepEqual((await request(`/ai/welcome-sponsored?key=${key}`, "GET", undefined, buyer.cookie)).data, { cards: [], reason: "DISMISSED" });
@@ -182,7 +182,7 @@ await test("WS-01..08 welcome cards: ≤2, labelled, real data, stable per scree
   const kw = await marketRow("KW");
   const none = await welcomeSponsoredCards({ actorId: buyer.id, welcomeKey: randomUUID(), market: kw });
   assert.equal(none.cards.length, 0);
-  assert.ok(["NO_ELIGIBLE", "DAILY_CAP"].includes(String(none.reason)));
+  assert.equal(none.reason, "NO_ELIGIBLE");
 });
 
 await test("DC-01..12 «جاسم روح بيع لي»: consented requests only, matched inside exactly 10 days, never twice, no identity, no renewal", async () => {

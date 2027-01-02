@@ -2,16 +2,17 @@
  * The one place an order's change becomes a notification. Callers announce AFTER their transaction
  * commits, so nobody is told of a change that was rolled back. Fire and forget: a failure here is
  * logged and never reaches the order. Off (and without a single query) unless push is on and
- * `DINAR_PUSH_ORDERS=true`.
+ * `DINAR_PUSH_ORDERS=true` or direct orders are open (a seller must hear about a new order).
  */
 import { eq } from "drizzle-orm";
 import { businessProfiles, connectIntegrations, connectPartners, db, orders } from "@workspace/db";
+import { directOrdersEnabled } from "./commerce-mode";
 import { logger, serializeSafeError } from "./logger";
-import { notifyConnectEvent, notifyOrderStatus, type UnifiedOrderStatus } from "./order-notify";
+import { notifyCarrierEvent, notifyConnectEvent, notifyOrderStatus, type UnifiedOrderStatus } from "./order-notify";
 import type { NotifyDeps } from "./notify";
 import { pushEnabled } from "./push";
 
-export const orderNotificationsOn = (env: NodeJS.ProcessEnv = process.env) => pushEnabled(env) && env.DINAR_PUSH_ORDERS === "true";
+export const orderNotificationsOn = (env: NodeJS.ProcessEnv = process.env) => pushEnabled(env) && (env.DINAR_PUSH_ORDERS === "true" || directOrdersEnabled(env));
 
 const STATUS_EVENT: Record<string, UnifiedOrderStatus | undefined> = {
   CREATED: "created",
@@ -68,6 +69,29 @@ export function announceConnectRequest(request: { id: string; requesterId: strin
   const event = REQUEST_EVENT[status];
   if (!event || !request.requesterId || !orderNotificationsOn(deps?.env)) return;
   background(() => notifyOrderStatus({ id: request.id, customerId: request.requesterId, isManualNoAccount: true }, null, event, deps));
+}
+
+/** A delivery request reaches whoever carries it: the driver, or the owner of the company's account. */
+export function announceCarrierAsked(orderId: string, to: { userId: string } | { partnerId: string }, deps?: NotifyDeps): void {
+  if (!orderNotificationsOn(deps?.env)) return;
+  background(async () => {
+    const [owner] = "userId" in to
+      ? [{ id: to.userId }]
+      : await db.select({ id: businessProfiles.ownerUserId }).from(connectPartners).innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId)).where(eq(connectPartners.id, to.partnerId));
+    if (owner?.id) await notifyCarrierEvent("delivery.requested", owner.id, orderId, deps);
+  });
+}
+
+/** The driver's answer, to the party who asked. */
+export function announceCarrierAnswer(orderId: string, requesterId: string, answer: "ACCEPTED" | "DECLINED", deps?: NotifyDeps): void {
+  if (!orderNotificationsOn(deps?.env)) return;
+  background(() => notifyCarrierEvent(answer === "ACCEPTED" ? "delivery.assigned" : "delivery.declined", requesterId, orderId, deps));
+}
+
+/** The driver's price, to the party who asked; and that party's yes, back to the driver. */
+export function announceFare(orderId: string, recipientId: string, event: "delivery.fare_offered" | "delivery.fare_accepted" | "delivery.problem" | "delivery.at_pickup" | "delivery.arriving" | "delivery.ready", deps?: NotifyDeps): void {
+  if (!orderNotificationsOn(deps?.env)) return;
+  background(() => notifyCarrierEvent(event, recipientId, orderId, deps));
 }
 
 /** The store's authorization could not be renewed: its owner has to connect the account again. */

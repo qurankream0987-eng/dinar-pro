@@ -13,6 +13,7 @@ export function TermsAcknowledgementText() {
       أقر بأنني قرأت وأوافق على{" "}
       <Link href="/terms" className={linkClass}>شروط الاستخدام</Link>
       {" "}و<Link href="/privacy" className={linkClass}>سياسة الخصوصية</Link>
+      {" "}و<Link href="/policies/disputes-refunds" className={linkClass}>سياسة الإلغاء والاسترجاع</Link>
       {" "}و<Link href="/policies" className={linkClass}>بقية سياسات جاسم</Link>.
     </span>
   );

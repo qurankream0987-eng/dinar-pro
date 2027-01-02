@@ -1,3 +1,4 @@
+import { storePhotoPath } from "./store-photo";
 import { connectVariantsEnabled } from "./variants";
 import { connectPlanGateEnabled } from "./access-gate";
 import { and, eq, gt, inArray, notInArray, or, sql } from "drizzle-orm";
@@ -48,6 +49,7 @@ import {
 } from "@workspace/db";
 import { WebsiteObservationSchema, type WebsiteObservation } from "./website-observation";
 import { retireConnectSecrets } from "./secret-lifecycle";
+import { autoReviewOn } from "../lib/auto-review";
 import { assertMarketLegalCapability } from "../lib/d16-readiness";
 import { resolveBusinessDelegationAuthorityTx } from "../lib/business-delegations";
 import { getOwnBusiness } from "../lib/business-profiles";
@@ -64,6 +66,7 @@ import {
   categoryIsRestricted,
 } from "../lib/marketplace-categories";
 import { tokenVariants } from "../lib/arabic-search-terms";
+import { orderByRelevance, searchRelevanceEnabled } from "../lib/search-relevance";
 import { isMarketAvailable, type marketFor } from "../lib/markets";
 import {
   normalizeWebsiteHost,
@@ -74,6 +77,7 @@ import {
   type ConnectDns,
 } from "./network";
 import { connectError, validateExternalUrl } from "./provider-registry";
+import { applySupplierPrices, batchRows, supplierSyncEnabled } from "./supplier-sync";
 export type ConnectMarket = Awaited<ReturnType<typeof marketFor>>;
 export type ConnectActor = { id: string; role?: string };
 export type ConnectTx = ProviderTransaction;
@@ -316,6 +320,7 @@ export async function partnerView(
     status: access.partner.status,
     revision: access.partner.revision,
     businessVerificationStatus: access.business.verificationStatus,
+    ...(supplierSyncEnabled() ? { priceFile: true as const } : {}),
     participationMode: access.partner.participationMode as ConnectParticipationMode,
     participationModeChangedAt: access.partner.participationModeChangedAt?.toISOString() ?? null,
     participation: connectParticipationCapabilities({
@@ -536,28 +541,12 @@ async function connectOwnershipMeta(host: string, dns: ConnectDns, network?: Con
   return metaChallengeValues(page.text);
 }
 
-export async function verifyConnectSite(
-  actorId: string,
-  market: ConnectMarket,
-  siteId: string,
-  dns: ConnectDns = defaultConnectDns,
+/** The site's code is still published: the DNS TXT record first, then the home page's Meta Tag. */
+async function ownershipProofFound(
+  site: { hostname: string; challengeDigest: string },
+  dns: ConnectDns,
   network?: ConnectNetwork,
-) {
-  const [site] = await db
-    .select()
-    .from(connectSites)
-    .where(eq(connectSites.id, siteId));
-  if (!site) throw connectError(404, "NOT_FOUND", "الموقع غير موجود");
-  await connectAccess(actorId, market.id, site.partnerId, "OWNER");
-  if (
-    site.status === "REVOKED" ||
-    site.challengeExpiresAt.getTime() <= Date.now()
-  )
-    throw connectError(
-      409,
-      "CHALLENGE_EXPIRED",
-      "انتهى تحدي الموقع؛ أنشئ تحديًا جديدًا",
-    );
+): Promise<boolean> {
   await publicConnectAddresses(site.hostname, dns);
   const records: string[][] = await connectOwnershipTxt(
     site.hostname,
@@ -580,7 +569,53 @@ export async function verifyConnectSite(
     });
     found = metas.some(matches);
   }
-  if (!found)
+  return found;
+}
+
+/**
+ * A verified site stays verified while its owner keeps the same code published. Without this a store
+ * silently dropped out of Jassim every 30 days until the owner proved the site again by hand.
+ * Only a site that already passed «تحقق» is extended, by the same check; nothing is approved here.
+ */
+export async function extendConnectSiteProof(siteId: string, now = new Date(), dns: ConnectDns = defaultConnectDns, network?: ConnectNetwork): Promise<boolean> {
+  const [site] = await db.select().from(connectSites).where(eq(connectSites.id, siteId));
+  if (!site || site.status !== "VERIFIED" || !(await ownershipProofFound(site, dns, network))) return false;
+  return db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(connectSites)
+      .set({ validUntil: new Date(now.getTime() + SITE_PROOF_MS), updatedAt: now })
+      .where(and(eq(connectSites.id, siteId), eq(connectSites.status, "VERIFIED"), eq(connectSites.challengeDigest, site.challengeDigest)))
+      .returning({ id: connectSites.id });
+    if (!updated) return false;
+    await connectAudit(tx, site.partnerId, null, "SYSTEM", "SITE_OWNERSHIP_EXTENDED", { siteId, hostname: site.hostname });
+    return true;
+  });
+}
+const SITE_PROOF_MS = 30 * 86400_000;
+
+export async function verifyConnectSite(
+  actorId: string,
+  market: ConnectMarket,
+  siteId: string,
+  dns: ConnectDns = defaultConnectDns,
+  network?: ConnectNetwork,
+) {
+  const [site] = await db
+    .select()
+    .from(connectSites)
+    .where(eq(connectSites.id, siteId));
+  if (!site) throw connectError(404, "NOT_FOUND", "الموقع غير موجود");
+  await connectAccess(actorId, market.id, site.partnerId, "OWNER");
+  if (
+    site.status === "REVOKED" ||
+    site.challengeExpiresAt.getTime() <= Date.now()
+  )
+    throw connectError(
+      409,
+      "CHALLENGE_EXPIRED",
+      "انتهى تحدي الموقع؛ أنشئ تحديًا جديدًا",
+    );
+  if (!(await ownershipProofFound(site, dns, network)))
     throw connectError(
       409,
       "OWNERSHIP_NOT_PROVEN",
@@ -619,7 +654,7 @@ export async function verifyConnectSite(
         .set({
           status: "VERIFIED",
           verifiedAt: new Date(),
-          validUntil: new Date(Date.now() + 30 * 86400_000),
+          validUntil: new Date(Date.now() + SITE_PROOF_MS),
           updatedAt: new Date(),
         })
         .where(eq(connectSites.id, siteId))
@@ -704,11 +739,43 @@ async function readyPartner(tx: any, partnerId: string, exclusive = false) {
     );
   return row;
 }
+/** The verified sites of a partner whose host answers on a public address (the reviewer's own network check). */
+async function publicSiteIds(partnerId: string, dns: ConnectDns, creating = false): Promise<Set<string>> {
+  // A lookup only when there is a request to approve.
+  const [waiting] = creating ? [{}] : await db.select({ id: connectIntegrations.id }).from(connectIntegrations)
+    .where(and(eq(connectIntegrations.partnerId, partnerId), eq(connectIntegrations.status, "PENDING_REVIEW"))).limit(1);
+  if (!waiting) return new Set();
+  const rows = await db
+    .select({ id: connectSites.id, hostname: connectSites.hostname })
+    .from(connectSites)
+    .where(and(eq(connectSites.partnerId, partnerId), eq(connectSites.status, "VERIFIED"), gt(connectSites.validUntil, new Date())));
+  const checked = await Promise.all(rows.map((row) => publicConnectAddresses(row.hostname, dns).then(() => row.id, () => null)));
+  return new Set(checked.filter((id): id is string => id !== null));
+}
+/** DINAR_AUTO_REVIEW: first-time requests of an approved partner on a proven, public site need no reviewer. */
+async function approveWaitingIntegrations(tx: any, partnerId: string, siteIds: string[]) {
+  if (!siteIds.length) return;
+  const rows = await tx
+    .update(connectIntegrations)
+    .set({ status: "APPROVED", revision: sql`${connectIntegrations.revision} + 1`, approvedRevision: sql`${connectIntegrations.revision} + 1`, updatedAt: new Date() })
+    .where(and(eq(connectIntegrations.partnerId, partnerId), eq(connectIntegrations.status, "PENDING_REVIEW"), inArray(connectIntegrations.siteId, siteIds)))
+    .returning();
+  for (const row of rows)
+    await connectAudit(tx, partnerId, null, "SYSTEM", "INTEGRATION_APPROVED", { integrationId: row.id, revision: row.revision - 1, reason: "AUTO_REVIEW", capabilities: row.capabilities });
+}
 export async function submitConnectPartner(
   actorId: string,
   market: ConnectMarket,
   partnerId: string,
+  dns: ConnectDns = defaultConnectDns,
 ) {
+  const autoApproves =
+    autoReviewOn() &&
+    (await assertMarketLegalCapability(market.id, "BUSINESS_ONBOARDING").then(
+      () => true,
+      () => false,
+    ));
+  const publicSites = autoApproves ? await publicSiteIds(partnerId, dns) : new Set<string>();
   return db.transaction(async (tx) => {
     const access = await connectAccess(
       actorId,
@@ -757,6 +824,15 @@ export async function submitConnectPartner(
     await connectAudit(tx, partnerId, actorId, "OWNER", "PARTNER_SUBMITTED", {
       revision: access.partner.revision + 1,
     });
+    // Owner decision 2027-01-02: no review for Connect. The checks above are the reviewer's own; a
+    // partner an admin rejected or suspended before stays with the admin.
+    if (!autoApproves || access.partner.status !== "DRAFT") return;
+    await tx
+      .update(connectPartners)
+      .set({ status: "APPROVED", revision: access.partner.revision + 2, updatedAt: new Date() })
+      .where(eq(connectPartners.id, partnerId));
+    await connectAudit(tx, partnerId, null, "SYSTEM", "PARTNER_APPROVED", { reason: "AUTO_REVIEW", revision: access.partner.revision + 1 });
+    await approveWaitingIntegrations(tx, partnerId, sites.filter((site) => publicSites.has(site.id)).map((site) => site.id));
   });
 }
 export async function reviewConnectPartner(
@@ -910,6 +986,7 @@ export async function createConnectIntegration(
   market: ConnectMarket,
   partnerId: string,
   raw: unknown,
+  dns: ConnectDns = defaultConnectDns,
 ) {
   const input = ConnectIntegrationInput.parse(raw);
   const [site] = await db
@@ -952,6 +1029,7 @@ export async function createConnectIntegration(
       : {}),
     ...(input.reviewedTools ? { reviewedTools: input.reviewedTools } : {}),
   };
+  const publicSites = autoReviewOn() ? await publicSiteIds(partnerId, dns, true) : new Set<string>();
   return db.transaction(async (tx) => {
     const access = await connectAccess(
       actorId,
@@ -997,6 +1075,11 @@ export async function createConnectIntegration(
         revision: 1,
       },
     );
+    if (publicSites.has(site.id) && access.partner.status === "APPROVED") {
+      await approveWaitingIntegrations(tx, partnerId, [site.id]);
+      const [approved] = await tx.select().from(connectIntegrations).where(eq(connectIntegrations.id, row!.id));
+      return integrationView(approved!);
+    }
     return integrationView(row!);
   });
 }
@@ -1468,6 +1551,7 @@ async function importBatch(
       attributes: item.attributes,
       deal: dealOf(item),
       options: item.options?.length ? item.options : null,
+      imageUrl: item.imageUrl ?? null,
       sourceVersion: item.sourceVersion,
       sourceCheckedAt: new Date(item.sourceCheckedAt),
       payloadDigest: hash,
@@ -1531,7 +1615,7 @@ export async function importConnectOwnerCatalog(
   market: ConnectMarket,
   integrationId: string,
   raw: unknown,
-  sourceSnapshot?: { revision: number; endpointUrl: string; siteId: string; oauthGrantId?: string; oauthGrantExpiresAt?: string; websiteObservation?: WebsiteObservation },
+  sourceSnapshot?: { /** A price file (supplier-sync.ts): no catalog items, only prices for the owner's own listings. */ priceFile?: { rows: Parameters<typeof applySupplierPrices>[1]["rows"]; fileId: string }; revision: number; endpointUrl: string; siteId: string; oauthGrantId?: string; oauthGrantExpiresAt?: string; websiteObservation?: WebsiteObservation },
 ) {
   return db.transaction(async (tx) => {
     const { partnerId } = await lockOwnedConnectIntegration(
@@ -1589,7 +1673,13 @@ export async function importConnectOwnerCatalog(
       const items = observation.items.map(item => ({ ...item, sourceCheckedAt: observation.observedAt, sourceVersion: (versions.get(item.externalId) ?? 0) + 1 }));
       return importBatch(tx, ready, { batchId, items }, market, actorId, { observationDigest: digest, observedAt: observation.observedAt, hiddenCount: hidden.length });
     }
-    return importBatch(tx, ready, raw, market, actorId);
+    const prices = (rows: Parameters<typeof applySupplierPrices>[1]["rows"]) =>
+      applySupplierPrices(tx, { ownerId: actorId, partnerId, integrationId, market: market as never, rows });
+    if (sourceSnapshot?.priceFile)
+      return ConnectCatalogReceiptSchema.parse({ batchId: `prices-${sourceSnapshot.priceFile.fileId}`, accepted: 0, duplicate: false, internalListingsCreated: 0, prices: await prices(sourceSnapshot.priceFile.rows) });
+    const receipt = await importBatch(tx, ready, raw, market, actorId);
+    const rows = supplierSyncEnabled() ? batchRows(ConnectCatalogBatch.parse(raw)) : [];
+    return rows.length ? { ...receipt, prices: await prices(rows) } : receipt;
   });
 }
 /**
@@ -1656,6 +1746,8 @@ export function searchTokens(query: string) {
   };
   return [...new Set(foldSearchText(query).replace(/[^\p{L}\p{N}\s]/gu, " ").split(" ").filter((word) => word.length >= 2).map(stem))].slice(0, 6);
 }
+/** With DINAR_SEARCH_RELEVANCE, this many matching store items are read and the closest 12 shown. */
+const CONNECT_RELEVANCE_POOL = 60;
 /** DINAR_CONNECT_SEARCH_SYNONYMS (off by default): connected stores also match everyday Arabic synonyms. */
 export function connectSearchSynonymsEnabled(env: NodeJS.ProcessEnv = process.env) {
   return env.DINAR_CONNECT_SEARCH_SYNONYMS?.trim().toLowerCase() === "true";
@@ -1712,6 +1804,7 @@ export async function discoverConnectCatalog(
       note: "السوق غير متاح حاليًا.",
     });
   const needle = query.trim().slice(0, 120);
+  const connectRelevance = searchRelevanceEnabled() && searchTokens(needle).length > 0;
   const rows = await db
     .select({
       offer: connectOffers,
@@ -1763,7 +1856,12 @@ export async function discoverConnectCatalog(
       ),
     )
     .orderBy(connectOffers.id)
-    .limit(12);
+    .limit(connectRelevance ? CONNECT_RELEVANCE_POOL : 12);
+  // DINAR_SEARCH_RELEVANCE: the closest titles first (search-relevance.ts), instead of the order the rows were added.
+  if (connectRelevance) {
+    const tokens = searchTokens(needle);
+    rows.splice(0, rows.length, ...orderByRelevance(rows, (row) => foldSearchText(String(row.offer.title ?? "")), tokens).slice(0, 12));
+  }
   const cards: UniversalCard[] = [];
   const verifiedHosts = new Set<string>();
   for (const row of rows) {
@@ -1800,6 +1898,7 @@ export async function discoverConnectCatalog(
       commerceMode: "EXTERNAL_REFERRAL",
       title: row.offer.title,
       description: row.offer.description,
+      ...(row.offer.imageUrl ? { photo: storePhotoPath("offer", row.offer.id, row.offer.imageUrl) } : {}),
       providerId: row.partner.id,
       sourceLabel: `${row.business.displayName} — ${row.integration.kind === "WEBSITE" ? "بيانات الصفحة" : "بيانات المزوّد"}`,
       facts: [...dealFacts(row.offer, stale), ...(connectVariantsEnabled() ? (row.offer.options ?? []).map((option) => ({ label: option.name, value: option.values.join("، ").slice(0, 300) })) : []), ...row.offer.attributes].slice(0, 12).map((fact) => ({
@@ -1827,7 +1926,7 @@ export async function discoverConnectCatalog(
           providerId: row.partner.id,
           targetId: row.offer.id,
           intent: "VIEW_ON_PROVIDER",
-          label: `افتح ${row.offer.title.slice(0, 40)} لدى ${row.business.displayName.slice(0, 30)}`,
+          label: `شراء من ${row.business.displayName.slice(0, 40)}`,
         },
       ],
       disclosure: `الشراء والدفع خارج جاسم. ${row.integration.mode === "SIMULATION_ONLY" ? "هذا تكامل اختبار وليس عملية شراء أو عمولة حقيقية. " : ""}لا تُستحق عمولة من مجرد فتح الرابط؛ يلزم اتفاق مقبول وتحويل موثّق.`,

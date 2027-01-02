@@ -68,7 +68,7 @@ const SLOT_PHRASES: [RegExp, AdSlot][] = [
   [/(?:\bboost\b|بوست|رفع\s+(?:ال)?ظهور|تعزيز\s+(?:ال)?ظهور|(?:الظهور|ظهور|ترويج)\s+(?:\S+\s+)?في\s+البحث\s+والاقتراحات)/iu, "BOOST"],
   // After BOOST, so «في البحث والاقتراحات» stays Product Boost.
   [/(?:نتائج\s+البحث|البحث\s+الممول|بحث\s+ممول|اعلان\s+(?:في\s+)?البحث|اعلان\s+بحث|\bsponsored\s+search\b|\bsearch\s+ads?\b)/iu, "SEARCH"],
-  [/(?:الاعلان\s+الرئيسي|الشريط\s+الرئيسي|اعلى\s+الواجهه|في\s+الرئيسي|الرئيسي)/u, "MAIN"],
+  [/(?:الاعلان\s+الرئيسي|الشريط\s+الرئيسي|اعلى\s+الواجهه|الواجهه\s+الرئيسيه|في\s+الرئيسي|الرئيسي)/u, "MAIN"],
 ];
 
 const DAY_WORDS: [RegExp, number][] = [
@@ -81,6 +81,8 @@ const DAY_WORDS: [RegExp, number][] = [
   [/(?:ثلاثه\s*ايام|ثلاث\s*ايام)/u, 3],
   [/(?:عشره\s*ايام|عشر\s*ايام)/u, 10],
 ];
+
+const OPENS = /(?:اريد|ابغى|ابي|بدي|ودي|حب)\s*(?:ان\s*)?(?:ا)?(?:روج|روّج|سوق|اسوق|اعلن|ترويج|تسويق)|^(?:روج|سوق|اعلن)\s+(?:لي\s+)?(?:عن\s+|ل)?متجري/u;
 
 export function adsSlotIn(message: string): AdSlot | null {
   const text = normalizeAdsSentence(message);
@@ -232,13 +234,15 @@ export function adsCampaignAction(message: string): AdsConversationAction | null
   const choiceText = stripListingReferenceText(text);
 
   const slot = adsSlotIn(choiceText);
+  // «أعلن عن متجري في الواجهة الرئيسية» opens the store's campaign; the caller reads the spot.
+  if (slot && OPENS.test(text) && /متجري/u.test(text)) return { kind: "OPEN", campaignType: "STORE" };
   if (slot) return { kind: "SLOT", slot };
 
   const days = adsDaysIn(choiceText);
   if (days !== null) return { kind: "DAYS", days };
 
   // Opening: the seller names what to promote. The subject stays with the caller (its own listings).
-  if (/(?:اريد|ابغى|ابي|بدي|ودي|حب)\s*(?:ان\s*)?(?:ا)?(?:روج|روّج|سوق|اسوق|اعلن|ترويج|تسويق)/u.test(text) || /(?:روج|روّج|اعلن)\s+(?:لي\s+)?(?:بضاعتي|منتجي|منتجاتي|اعلاني|خدمتي)/u.test(text)) {
+  if (OPENS.test(text) || /(?:روج|روّج|اعلن)\s+(?:لي\s+)?(?:بضاعتي|منتجي|منتجاتي|اعلاني|خدمتي)/u.test(text)) {
     const store = /(?:متجري|المتجر|متجر\s+)/u.test(text);
     return { kind: "OPEN", campaignType: store ? "STORE" : "PRODUCT" };
   }

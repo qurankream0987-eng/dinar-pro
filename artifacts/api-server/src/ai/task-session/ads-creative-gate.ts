@@ -12,6 +12,7 @@ import { SLOT_CATALOG_PLACEMENT, type AdSlot } from "../../lib/ads/conversationa
 import { applyAdReviewEvent, emptyAdReview, mayServe, type AdReviewRecord } from "../../lib/ads/moderation.ts";
 import type { CreativeIssue } from "../../lib/ads/creative-validation.ts";
 import { jassimaiPublicUrl } from "../../lib/resend-email.ts";
+import { autoReviewOn, wordsAreClean } from "../../lib/auto-review.ts";
 import { listingImage } from "../../lib/welcome-ads.ts";
 
 /** The public origin ads link to: the configured one, else the product's canonical domain. */
@@ -78,4 +79,20 @@ export async function gateCampaignCreative(input: {
     listing: { id: listing.id, data: (listing.data ?? {}) as Record<string, unknown> },
     origin: adsPublicOrigin(),
   });
+}
+
+/** DINAR_AUTO_REVIEW: a creative whose listing passes the word filter is approved at once; otherwise it waits. */
+export async function approveCleanCreative(marketId: string, listingId: string, review: AdReviewRecord): Promise<AdReviewRecord> {
+  if (!autoReviewOn()) return review;
+  const [listing] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, listingId));
+  const data = (listing?.data ?? {}) as { title?: unknown; description?: unknown };
+  const words = [data.title, data.description, review.creative?.title, review.creative?.body].filter((part) => typeof part === "string").join(" ");
+  if (!words || !(await wordsAreClean(marketId, words))) return review;
+  let current = review;
+  for (const type of ["START_REVIEW", "APPROVE"] as const) {
+    const outcome = applyAdReviewEvent(current, { type, actorId: "jassim-auto-review", actorRole: "REVIEWER" });
+    if (outcome.status === "REJECTED") return review;
+    current = outcome.review;
+  }
+  return current;
 }

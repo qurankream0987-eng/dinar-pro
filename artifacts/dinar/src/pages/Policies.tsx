@@ -1,8 +1,9 @@
+import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "wouter";
 import { ChevronLeft, FileText } from "lucide-react";
 import { api } from "@/account/Account";
-import { Badge, ErrorState, Skeleton } from "@/ui/Feedback";
+import { ErrorState, Skeleton } from "@/ui/Feedback";
 import { PageHeader } from "@/ui/Layout";
 
 export type PolicySummary = {
@@ -37,16 +38,19 @@ export function commissionPercentLabel(bps: number | undefined) {
     : `${(bps / 100).toLocaleString("ar", { maximumFractionDigits: 2 })}٪`;
 }
 
-function LegalReviewBadge({ status }: { status: PolicySummary["legalReviewStatus"] }) {
-  return status === "APPROVED" ? null : (
-    <Badge tone="warning" testId="badge-legal-review">
-      بانتظار المراجعة القانونية
-    </Badge>
-  );
+/** The tab names the text being read, and gets its own name back afterwards. */
+function usePageTitle(title: string | undefined) {
+  useEffect(() => {
+    if (!title) return;
+    const before = window.document.title;
+    window.document.title = `${title} — JassimAI`;
+    return () => { window.document.title = before; };
+  }, [title]);
 }
 
 export function PoliciesIndexPage() {
   const policies = usePolicyIndex();
+  usePageTitle("الشروط والسياسات");
   return (
     <div className="container-app max-w-2xl">
       <PageHeader
@@ -101,6 +105,7 @@ function PolicyDocument({ policyKey }: { policyKey: string }) {
     queryFn: async () => (await api(`/policies/${encodeURIComponent(key)}`)) as PolicyDocument,
     staleTime: 300_000,
   });
+  usePageTitle(policy.data?.titleAr);
   if (policy.isLoading)
     return (
       <div className="container-app max-w-2xl pt-6">
@@ -120,7 +125,6 @@ function PolicyDocument({ policyKey }: { policyKey: string }) {
         back="/policies"
         title={document.titleAr}
         subtitle={`الإصدار ${document.version} · ساري من ${document.effectiveDate}`}
-        actions={<LegalReviewBadge status={document.legalReviewStatus} />}
       />
       <div className="space-y-3">
         {document.sections.map((section, index) => (
@@ -134,7 +138,7 @@ function PolicyDocument({ policyKey }: { policyKey: string }) {
               </span>
               {section.heading}
             </h2>
-            <p className="mt-2 text-base leading-7 text-text-secondary">
+            <p className="mt-2 whitespace-pre-line text-base leading-7 text-text-secondary">
               {section.body}
             </p>
           </section>

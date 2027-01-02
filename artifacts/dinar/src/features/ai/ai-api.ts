@@ -72,6 +72,8 @@ export type AiListingManagementPreview = {
   beforeValue: string;
   afterValue: string;
   status: "PENDING" | "CONFIRMED" | "CANCELLED" | "EXPIRED";
+  /** A temporary offer Jassim filled: its length is changed on the card. */
+  offer?: { durationMs: number; note?: string };
 };
 
 export type AiConversationSummary = {
@@ -116,6 +118,8 @@ export type AiUiBlock = {
     delivery?: DeliveryPayload;
     /** Server-built seller promotion view; present only on promotion surfaces. */
     promotion?: PromotionPayload;
+    adsCampaign?: Record<string, unknown>;
+    adsCard?: Record<string, unknown>;
     /** Server-built driver view (Block F4); present only on driver surfaces. */
     driver?: unknown;
     /** Server-built provider connection view (G1); never contains a key. */
@@ -127,6 +131,7 @@ export type AiUiBlock = {
     draftStep?: string;
     /** Block F1 server-built draft review and seller insight. */
     draftReview?: unknown;
+    quotaOffer?: unknown;
     sellerInsight?: unknown;
     /** Block F2 comparison and purchase review. */
     comparison?: unknown;
@@ -184,6 +189,8 @@ export type AiMessage = {
   blocks: AiUiBlock[];
   turnStatus?: "pending" | "completed" | "failed" | "uncertain";
   replyToMessageId?: string;
+  /** A user message sent by a card's button: the id of the message that holds the card. */
+  fromCard?: string;
   /** Present only when the server attached receipts. */
   receipts?: AiActionReceipt[];
 };
@@ -239,9 +246,12 @@ export type AiGuestHandoffResult = AiConversationDetail & {
 };
 
 export type AiStreamEvent =
-  | { type: "status"; stage: "understanding" | "searching" }
+  | { type: "status"; stage: "understanding" | "searching" | "searchingWeb" }
   | { type: "delta"; content: string }
-  | { type: "draft"; seq: number; text: string }
+  /** `text` replaces the draft from character `at` on. */
+  | { type: "draft"; seq: number; at: number; text: string }
+  /** The offers an advice question found, shown while the advice is written; "complete" replaces them. */
+  | { type: "cards"; block: AiUiBlock }
   | {
       type: "complete";
       conversation: AiConversationSummary;
@@ -307,9 +317,14 @@ function normalizeBlock(value: unknown): AiUiBlock | null {
     if (!commerce || commerce.view !== payload.surface) return null;
     payload.commerce = commerce;
   }
+  const hasAdsSurface =
+    payload.surface === "PROMOTION" &&
+    ((Boolean(payload.adsCampaign) && typeof payload.adsCampaign === "object" && !Array.isArray(payload.adsCampaign)) ||
+      (Boolean(payload.adsCard) && typeof payload.adsCard === "object" && !Array.isArray(payload.adsCard)));
   if (
     payload.surface &&
     (PROMOTION_SURFACES as readonly string[]).includes(payload.surface) &&
+    !hasAdsSurface &&
     !normalizePromotion(payload.promotion, payload.surface)
   )
     return null;
@@ -494,6 +509,7 @@ export function normalizeMessage(value: unknown): AiMessage {
       .filter((block): block is AiUiBlock => Boolean(block)),
     ...(role === "USER" && ["pending", "completed", "failed", "uncertain"].includes(String(item.turnStatus))
       ? { turnStatus: item.turnStatus } : {}),
+    ...(role === "USER" && typeof item.fromCard === "string" ? { fromCard: item.fromCard } : {}),
     ...(role === "ASSISTANT" && typeof item.replyToMessageId === "string"
       ? { replyToMessageId: item.replyToMessageId } : {}),
     ...(Array.isArray(item.actionReceipts)
@@ -692,6 +708,8 @@ export async function sendAiConversationTurn(
   surfaceRef?: string,
   /** The answer will be read aloud in a call. */
   spoken = false,
+  /** The message whose card button sent these words. */
+  fromCard?: string,
 ) {
   // No transport was attempted in this case, so it is not an unknown delivery.
   signal?.throwIfAborted();
@@ -707,7 +725,7 @@ export async function sendAiConversationTurn(
           Accept: "text/event-stream",
         },
         // An explicit location travels only in the POST body, never in a URL.
-        body: JSON.stringify({ message, clientMessageId, imageObjectPaths, reasoningEffort, modelPreference, ...(location ?? {}), ...(surfaceRef ? { surfaceRef } : {}), ...(spoken ? { spoken } : {}) }),
+        body: JSON.stringify({ message, clientMessageId, imageObjectPaths, reasoningEffort, modelPreference, ...(location ?? {}), ...(surfaceRef ? { surfaceRef } : {}), ...(spoken ? { spoken } : {}), ...(fromCard ? { fromCard } : {}) }),
         signal,
       },
     );
@@ -810,11 +828,15 @@ function normalizeStreamEvent(value: unknown): AiStreamEvent | null {
   const event = value as Record<string, unknown>;
   if (
     event.type === "status" &&
-    (event.stage === "understanding" || event.stage === "searching")
+    (event.stage === "understanding" || event.stage === "searching" || event.stage === "searchingWeb")
   )
     return { type: "status", stage: event.stage };
   if (event.type === "draft" && typeof event.text === "string" && typeof event.seq === "number" && Number.isFinite(event.seq))
-    return { type: "draft", seq: event.seq, text: event.text };
+    return { type: "draft", seq: event.seq, at: Number.isInteger(event.at) ? (event.at as number) : 0, text: event.text };
+  if (event.type === "cards") {
+    const block = normalizeBlock(event.block);
+    return block ? { type: "cards", block } : null;
+  }
   if (event.type === "delta" && typeof event.content === "string")
     return { type: "delta", content: event.content };
   if (event.type === "error" && typeof event.message === "string")
@@ -852,6 +874,55 @@ function normalizeStreamEvent(value: unknown): AiStreamEvent | null {
     }
   }
   return null;
+}
+
+/** A visitor's turn: the words as they are written, then the server's answer (plain JSON when it had none to write). */
+export async function sendGuestTurn(body: unknown, onDraft: (text: string) => void): Promise<any> {
+  const failed = (status: number, data: any) => Object.assign(
+    new Error(typeof data?.error === "string" && /[؀-ۿ]/.test(data.error) ? data.error : "تعذر إتمام العملية. حاول مرة أخرى."),
+    { status, data },
+  );
+  let response: Response;
+  let result: any;
+  try {
+    response = await fetch("/api/ai/preview", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      body: JSON.stringify(body),
+    });
+    if (!response.headers.get("content-type")?.includes("text/event-stream") || !response.body) {
+      result = await response.json().catch(() => null);
+      if (!response.ok) throw failed(response.status, result);
+      return result;
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let draft = "";
+    let seq = 0;
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      buffer += decoder.decode(chunk.value, { stream: true });
+      const events = buffer.split("\n\n");
+      buffer = events.pop() ?? "";
+      for (const raw of events) {
+        if (!raw.startsWith("data:")) continue;
+        const event = JSON.parse(raw.slice(5));
+        if (event.type === "result") {
+          if (event.status >= 400) throw failed(event.status, event.result);
+          return event.result;
+        }
+        if (event.type === "draft" && event.seq > seq) {
+          seq = event.seq;
+          onDraft((draft = draft.slice(0, event.at) + event.text));
+        }
+      }
+    }
+  } catch (cause) {
+    if (cause instanceof Error && "status" in cause) throw cause;
+    throw new Error("تعذر الاتصال. تحقق من الإنترنت وحاول مرة أخرى.");
+  }
+  throw new Error("انقطع الاتصال قبل اكتمال الرد. حاول مرة أخرى.");
 }
 
 export function aiQueryKeys() {

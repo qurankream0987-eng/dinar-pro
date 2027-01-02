@@ -214,6 +214,17 @@ test("CMP-05 one payment for a multi-placement campaign: nothing starts on confi
   const pending = await items(c.data.campaignId);
   assert.equal(pending.length, 3);
   assert.ok(pending.every((row) => row.status === "PENDING_PAYMENT"), "returning from the provider page starts nothing");
+  // Left without paying: found again with the same page and price; nobody else sees or cancels it.
+  const { unpaidPromotions, resumeUnpaid, cancelUnpaid } = await import("../src/lib/unpaid-promotions");
+  const [left] = await unpaidPromotions(seller.id, JO);
+  assert.deepEqual([left!.kind, left!.id, left!.amountLabel], ["CAMPAIGN", c.data.campaignId, q.totalLabel]);
+  assert.equal((await resumeUnpaid(seller.id, JO, left!)).url, c.data.checkoutUrl);
+  await assert.rejects(cancelUnpaid("someone-else", JO, left!), /لم تعد بانتظار الدفع/);
+  const spareListing = await publish(seller, `تابلت ${run}`);
+  const spare = await checkout(seller, subjectL(spareListing), [{ productId: search.id }]);
+  assert.equal(spare.checkout.status, 201, spare.checkout.raw);
+  await cancelUnpaid(seller.id, JO, (await unpaidPromotions(seller.id, JO)).find((item) => item.id === spare.checkout.data.campaignId)!);
+  assert.ok((await items(spare.checkout.data.campaignId)).every((row) => row.status === "CANCELLED"), "a cancelled unpaid campaign frees its places");
   // Same idempotency key → same campaign and same page.
   const [campaign] = await db.select().from(promotionCampaigns).where(eq(promotionCampaigns.id, c.data.campaignId));
   assert.equal(campaign!.adCopy, "آيفون 15 جديد بسعر ممتاز في عمان");
@@ -341,6 +352,15 @@ test("CMP-10 store promotion: only a published store, only hero/sidebar, served 
   assert.ok(card, JSON.stringify(cards));
   assert.deepEqual([card.kind, card.label, card.path, card.imagePath], ["STORE", "إعلان ممول", `/business/${storeId}`, storePhoto]);
   assert.equal((await displayPlacementCards({ placement: "SIDEBAR", market: JO, viewerId: owner.id })).cards.some((item) => item.businessId === storeId), false, "never shown to its own owner");
+  // 2026-12-28: serving a card counts nothing; the page's report that it was seen counts once per window.
+  const views = async () => (await db.select().from(storePromotionEvents).where(eq(storePromotionEvents.storePromotionId, card.promotionId))).length;
+  assert.equal(await views(), 0, "served is not seen");
+  const seen = (slot: string, cookie = viewer.cookie) => request("/ads/placements/impression", "POST", { slot, promotionId: card.promotionId, kind: "STORE" }, cookie);
+  assert.equal((await seen("HERO")).status, 404, "only on the space it was sold for");
+  assert.equal((await seen("SIDEBAR", owner.cookie)).status, 200);
+  assert.equal(await views(), 0, "the owner's own view is not counted");
+  for (let n = 0; n < 2; n++) assert.equal((await seen("SIDEBAR")).status, 200);
+  assert.equal(await views(), 1, "the same window counts once");
   const click = await request("/ads/placements/engagement", "POST", { slot: "SIDEBAR", promotionId: card.promotionId, kind: "STORE" }, viewer.cookie);
   assert.equal(click.status, 200, click.raw);
   // 2026-12-16: a store click counts only on the placement and in the market the card was served on.
@@ -353,10 +373,10 @@ test("CMP-10 store promotion: only a published store, only hero/sidebar, served 
   assert.ok(events.every((e) => e.viewerKey !== viewer.id), "the viewer is a key, never an identity");
   const result = (await campaignResults(owner.id, JO, c.data.campaignId))[0]!;
   const side = result.placements.find((p) => p.placement === "SIDEBAR")!;
-  assert.deepEqual([side.impressions, side.clicks, side.orders], [1, 1, null], "no reliable attribution: «not available», never a fabricated 0");
-  assert.match(side.ordersNote!, /غير متاح/);
+  assert.deepEqual([side.impressions, side.clicks, side.orders], [1, 1, 0], "2026-12-28: orders of the store's products are traced to its ad; none was placed yet");
+  assert.equal(side.ordersNote, undefined);
   assert.equal(result.totals.impressions, 1);
-  assert.equal(result.totals.ordersPartial, true);
+  assert.equal(result.totals.ordersPartial, false);
   // An unpublished store cannot be promoted.
   await db.update(businessProfiles).set({ publicationStatus: "UNPUBLISHED" }).where(eq(businessProfiles.id, storeId));
   const blocked = await quote(owner.cookie, store, [{ productId: hero.id }]);
@@ -409,7 +429,7 @@ test("TGT-01..05 contextual targeting: relevance first, labelled, organic when n
 test("GSFM-01 Jassim Go Sell for Me in the conversation: honest limits, one campaign card for the listing in view, results per placement", async () => {
   const seller = await account("gsfm");
   const title = `مكنسة دايسون ${run}`;
-  const listingId = await publish(seller, title, "electronics", "إلكترونيات", false);
+  const listingId = await publish(seller, title);
   const buyers = [await account("g1"), await account("g2"), await account("g3")];
   for (const b of buyers) await saveDemandRequest({ buyerId: b.id, market: JO, needText: title, consent: true });
   const created = await request("/ai/conversations", "POST", {}, seller.cookie);
@@ -431,8 +451,8 @@ test("GSFM-01 Jassim Go Sell for Me in the conversation: honest limits, one camp
   // No store yet: honest answer, nothing invented.
   const store = await turn("روّج لمتجري");
   assert.match(store.body, /لا يوجد لديك متجر/);
-  // Results card per placement after a paid campaign. This listing was published without a photo
-  // (for the photo tip above); the sidebar shows one, so the seller adds a photo stored by Jassim first.
+  // Results card per placement after a paid campaign. The sidebar shows the
+  // photo stored by Jassim, here a second one the seller added.
   const added = await uploadListingPhoto(base, seller.cookie);
   const [own] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, listingId));
   await db.update(offers).set({ data: { ...(own!.data as Record<string, unknown>), imageUrl: added, imageUrls: [added] } }).where(eq(offers.id, listingId));
@@ -519,4 +539,71 @@ test("CTX-01 the sidebar follows the viewer's own conversation; another user's c
   assert.ok(ranked.cards.length <= 3, "the sidebar rotates through at most three");
   const market = await displayPlacementCards({ placement: "SIDEBAR", market: JO, viewerId: stranger.id });
   assert.ok(market.cards.length >= 1 && market.cards.length <= 3);
+});
+
+test("ORD-01..05 an order is traced to the ad it came from: a visitor who then signs in, a store ad, the last ad only", async () => {
+  delete process.env.BDINAR_COMMERCE_MODE; // orders are placed as on the live site
+  process.env.DINAR_DIRECT_ORDERS = "true";
+  const seller = await account("ordseller");
+  const listingId = await publish(seller, `سماعة مكتبية ${run}`);
+  const { checkout: own } = await checkout(seller, subjectL(listingId), [{ productId: sidebar.id, days: 2 }]);
+  await pay(own.data.campaignId, seller.id, `ord_${run}_1`, "4.000");
+  const storeId = randomUUID();
+  const [stored] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, listingId));
+  await db.insert(businessProfiles).values({ id: storeId, ownerUserId: seller.id, marketId: "JO", displayName: `متجر الطلبات ${run}`, normalizedName: `store-${storeId}`, categoryKey: "OTHER", legalName: "Synthetic Store 3", legalForm: "COMPANY", verificationStatus: "VERIFIED", verifiedAt: new Date(), verifiedBy: admin.id, publicationStatus: "PUBLISHED", idempotencyKey: randomUUID(), photos: [(stored!.data as { imageUrl: string }).imageUrl], contact: { phone: "+962790000001", phoneVisibility: "PUBLIC", phonePublicConsentAt: new Date().toISOString() } });
+  const inStore = await publish(seller, `شاحن من المتجر ${run}`);
+  for (const id of [listingId, inStore]) await db.update(offers).set({ businessProfileId: storeId }).where(eq(offers.id, id));
+  const { checkout: shop } = await checkout(seller, { kind: "STORE", businessId: storeId }, [{ productId: sidebar.id, days: 2 }]);
+  assert.equal(shop.status, 201, shop.raw);
+  await pay(shop.data.campaignId, seller.id, `ord_${run}_2`, "4.000");
+  const [listingAd] = await items(own.data.campaignId);
+  const [storeAd] = await items(shop.data.campaignId);
+
+  const agent = (name: string) => ({ "Content-Type": "application/json", "User-Agent": `ord-${name}-${run}` });
+  const click = async (body: Record<string, unknown>, name: string, cookie = "bdinar_guest_market=JO") => {
+    const r = await fetch(`${base}/ads/placements/engagement`, { method: "POST", headers: { ...agent(name), Cookie: cookie }, body: JSON.stringify({ slot: "SIDEBAR", ...body }) });
+    assert.equal(r.status, 200, await r.text());
+  };
+  const LISTING = { promotionId: listingAd!.id, kind: "LISTING" };
+  const STORE = { promotionId: storeAd!.id, kind: "STORE" };
+  const order = async (buyer: { cookie: string }, id: string) => {
+    const r = await request("/direct-orders", "POST", { listingId: id, ref: randomUUID(), quantity: 1, method: "CASH_IN_PERSON", phone: "+962790000555", expectedSubtotalMinor: 40_000 }, buyer.cookie);
+    assert.equal(r.status, 201, r.raw);
+  };
+  const numbers = async (campaignId: string) => { const [r] = await campaignResults(seller.id, JO, campaignId); return [r!.totals.clicks, r!.totals.orders]; };
+
+  // ORD-01 a visitor clicks, opens an account, says which ad it was, and orders.
+  const visitor = await account("ordvisitor");
+  await click(LISTING, "a");
+  await click({ ...LISTING, resumed: true }, "a", visitor.cookie);
+  await order(visitor, listingId);
+  assert.deepEqual(await numbers(own.data.campaignId), [1, 1]);
+  // ORD-02 an account that claims a click nobody recorded gets no credit for the ad.
+  const claimer = await account("ordclaimer");
+  await click({ ...LISTING, resumed: true }, "never-clicked", claimer.cookie);
+  await order(claimer, listingId);
+  assert.deepEqual(await numbers(own.data.campaignId), [1, 1]);
+  // ORD-03 a store ad, then another product of that store: the order belongs to the store's ad.
+  const shopper = await account("ordshopper");
+  await click(STORE, "b");
+  await click({ ...STORE, resumed: true }, "b", shopper.cookie);
+  await order(shopper, inStore);
+  assert.deepEqual(await numbers(shop.data.campaignId), [1, 1], "the visitor's click is counted once, not again after signing in");
+  // ORD-04 both ads opened: only the last one gets the order.
+  const both = await account("ordboth");
+  await click(STORE, "c", both.cookie);
+  await click(LISTING, "c", both.cookie);
+  await order(both, listingId);
+  assert.deepEqual([await numbers(own.data.campaignId), await numbers(shop.data.campaignId)], [[2, 2], [2, 1]]);
+  // No ad opened: no ad is credited.
+  await order(await account("ordplain"), inStore);
+  assert.deepEqual(await numbers(shop.data.campaignId), [2, 1]);
+  const rows = await db.select().from(storePromotionEvents).where(eq(storePromotionEvents.storePromotionId, storeAd!.id));
+  assert.ok(rows.every((row) => ![visitor, shopper, both].some((buyer) => row.viewerKey === buyer.id)), "the buyer is a key, never an identity");
+  // ORD-05 visitors are not one person: the fifth visitor's click in an hour still counts.
+  const { recordAdClick } = await import("../src/lib/ads/ad-click-store");
+  for (let n = 0; n < 5; n++) {
+    const verdict = await recordAdClick({ campaignId: own.data.campaignId, promotionId: listingAd!.id, listingId, marketId: "JO", ip: `203.0.113.${n + 10}`, userAgent: `visitor-${n}` });
+    assert.deepEqual(verdict.flags, [], `visitor ${n + 1}`);
+  }
 });

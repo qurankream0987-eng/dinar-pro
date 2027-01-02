@@ -5,6 +5,7 @@ import { marketAllowsFulfilment } from './market-capability-registry';
 import { assertMinorProtection, assertSellerVerification, requireCommercialCapability } from './compliance';
 import { assertMarketLegalCapability } from './d16-readiness';
 import { marketTechnicalReadiness, marketLegalIntakes } from '@workspace/db';
+import { startedMarkets } from './commercial-policy';
 import { preLegalOperationEnabled } from './market-technical-readiness';
 export const marketError = (status: number, message: string) => Object.assign(new Error(message), { status });
 export const GUEST_MARKET_COOKIE = 'bdinar_guest_market';
@@ -47,13 +48,27 @@ export async function allMarkets() {
   const intakeById = new Map(intakes.map(i => [i.marketId, i]));
   return rows.map(row => marketView(row, byId.get(row.id), techById.get(row.id), intakeById.get(row.id)));
 }
+/** The public list says which markets Jassim has started in; the others are shown as coming soon. */
+export async function publicMarkets() {
+  const rows = await allMarkets();
+  const started = await startedMarkets(rows.filter(isMarketAvailable).map((row) => row.id));
+  return rows.map((row) => ({ ...row, ...(started && !started.has(row.id) ? { started: false } : {}) } as typeof row & { started?: false }));
+}
+/** Whether Jassim has started in this market. The usual answer needs one read. */
+export async function marketStarted(marketId: string) {
+  if ((await startedMarkets([marketId]))?.has(marketId)) return true;
+  return (await publicMarkets()).find((row) => row.id === marketId)?.started !== false;
+}
 /**
  * Guest default market. Staging only: guests start in the owner-approved JO test market so the
- * assistant works without a manual market choice. Production and development keep DEFAULT_MARKET.
+ * assistant works without a manual market choice. DINAR_GUEST_MARKET names the owner's choice elsewhere;
+ * without it production and development keep DEFAULT_MARKET.
  */
 export function guestDefaultMarket(env: NodeJS.ProcessEnv = process.env) {
-  return env.DINAR_DEPLOYMENT_ENV === 'staging' ? 'JO' : DEFAULT_MARKET;
+  return env.DINAR_GUEST_MARKET || (env.DINAR_DEPLOYMENT_ENV === 'staging' ? 'JO' : DEFAULT_MARKET);
 }
+/** The visitor's default is the owner's choice (not merely the code's fallback): requests are answered in it. */
+export const guestDefaultIsOwnerSet = (env: NodeJS.ProcessEnv = process.env) => Boolean(env.DINAR_GUEST_MARKET) || env.DINAR_DEPLOYMENT_ENV === 'staging';
 export async function marketFor(req: any, tx: any = db, lock = false) {
   const guestDefault = guestDefaultMarket();
   const cookieMarketId = req.cookies?.[GUEST_MARKET_COOKIE];

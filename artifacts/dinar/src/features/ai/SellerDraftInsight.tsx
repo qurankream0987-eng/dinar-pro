@@ -1,14 +1,18 @@
 import { useState } from "react";
-import { Check, Eye, EyeOff, ImageOff, Pencil, X } from "lucide-react";
+import { Camera, Check, Eye, EyeOff, ImageOff, Pencil, X } from "lucide-react";
+import { useAccount } from "@/account/Account";
 import { neonLook } from "@/lib/look";
 import { Button } from "@/ui/Button";
 import { SmartImage } from "@/ui/Media";
 import { PendingNotice } from "./SmartSurfaces";
+import { SharePlace } from "@/features/place/SharePlace";
+import { PLACE_SAVED_MESSAGE } from "@/features/place/place";
+import { PICK_PHOTO_EVENT } from "./visual-search-photo";
 import { conversationActionMessage } from "@workspace/api-zod/conversation-runtime";
 import { adaptDraftReviewToUniversalCard } from "./universal-engine/entity-adapters";
 /** Block F1: server-built draft review (provenance, missing fields) and seller insight. The client only renders them. */
 type ReviewField = { field: string; label: string; value: string | number | null; source: string; needsConfirmation: boolean };
-export type DraftReview = { fields: ReviewField[]; missingFields: { field: string; label: string }[]; actions: string[] };
+export type DraftReview = { fields: ReviewField[]; missingFields: { field: string; label: string }[]; actions: string[]; /** The account's own business name (quick sell). */ brand?: string; /** Quick sell: no photo yet, so only the way to send one is shown. */ awaitingPhoto?: boolean };
 export type SellerInsight = {
   kind: "PRICE_SUGGESTION" | "LISTING_FACTORS";
   count?: number;
@@ -21,6 +25,7 @@ const SOURCE_LABELS: Record<string, string> = {
   DINAR_DERIVED: "اقتراح جاسم",
   SERVER_FACT: "من بيانات السوق",
   UNKNOWN: "غير معروف",
+  ACCOUNT: "من حسابك",
 };
 
 export function isDraftReview(value: unknown): value is DraftReview {
@@ -32,6 +37,10 @@ export function isSellerInsight(value: unknown): value is SellerInsight {
   const insight = value as Partial<SellerInsight> | undefined;
   return insight?.kind === "PRICE_SUGGESTION" || insight?.kind === "LISTING_FACTORS";
 }
+
+/** Quick sell before the photo: no card yet, only Jassim's request and the photo button. */
+export const awaitsPhoto = (payload: { surface?: unknown; draftReview?: unknown; draftStep?: unknown } | undefined) =>
+  payload?.surface === "SELL" && isDraftReview(payload.draftReview) && payload.draftReview.awaitingPhoto === true && payload.draftStep !== "publish_review";
 
 /** The draft's own photos (primary first), as stored on the draft; at most three. */
 export function draftPhotos(draft: unknown): string[] {
@@ -49,22 +58,41 @@ const HERO_FIELDS = new Set(["title", "unitPrice", "images"]);
  * `presentation` rearranges these server fields only (image size, price position, density, where
  * details sit); «معاينة» shows the buyer's view locally and changes nothing.
  */
-export function DraftReviewPanel({ review, step, active = false, onSend, photos = [], presentation }: { review: DraftReview; step?: string; active?: boolean; onSend?: (text: string) => void; photos?: string[]; presentation?: DraftPresentation }) {
+export function DraftReviewPanel({ review, step, active = false, onSend, photos = [], presentation, contactPreference }: { contactPreference?: string; review: DraftReview; step?: string; active?: boolean; onSend?: (text: string) => void; photos?: string[]; presentation?: DraftPresentation }) {
   const [preview, setPreview] = useState(false);
+  // What the account already holds is shown on the seller's own card, so they never type it.
+  const account = useAccount();
+  const seller = account?.user ?? undefined;
+  const photoButton = active && onSend && seller ? (
+    <Button size="sm" variant="gold" icon={<Camera size={14} aria-hidden />} onClick={() => window.dispatchEvent(new Event(PICK_PHOTO_EVENT))} data-testid="draft-add-photo">
+      أرسل صورة المنتج
+    </Button>
+  ) : null;
+  // The card comes with the photo (owner request 2026-12-24); before it, Jassim only asks.
+  if (review.awaitingPhoto === true && photos.length === 0 && step !== "publish_review") return photoButton && <div className="mt-3">{photoButton}</div>;
   const universalCard = adaptDraftReviewToUniversalCard({ review, step, photos, active });
   const publishReview = step === "publish_review";
+  const missing = review.missingFields;
   const known = review.fields.filter((field) => field.value !== null && field.value !== "");
   const byField = (name: string) => known.find((field) => field.field === name);
   const title = byField("title");
   const price = byField("unitPrice");
   const image = presentation?.image ?? "MEDIUM";
   const compact = presentation?.density === "COMPACT";
-  const details = known.filter((field) => !HERO_FIELDS.has(field.field));
+  const details: ReviewField[] = [
+    ...known.filter((field) => !HERO_FIELDS.has(field.field)).map((field) =>
+      // The number itself, not only the words «your registered number»: the seller sees what buyers will see.
+      field.field === "contactPreference" && contactPreference === "ACCOUNT_PHONE" && seller?.normalizedPhone
+        ? { ...field, label: "رقم التواصل", value: `\u2066${seller.normalizedPhone}\u2069`, source: "ACCOUNT" }
+        : field.field === "area" && field.source === "DINAR_DERIVED" ? { ...field, source: "ACCOUNT" } : field),
+    ...(seller?.displayName ? [{ field: "sellerName", label: "البائع", value: seller.displayName, source: "ACCOUNT", needsConfirmation: false }] : []),
+    ...(review.brand ? [{ field: "sellerBrand", label: "النشاط التجاري", value: review.brand, source: "ACCOUNT", needsConfirmation: false }] : []),
+  ];
   const shown = compact ? details.slice(0, 4) : details;
   const showImage = image !== "HIDDEN";
   const priceLine = price && (
     <p className="draft-card-price" data-testid="draft-field-unitPrice" data-source={price.source}>
-      <span className="num">{String(price.value)}</span>
+      <span className="num">{String(price.value)}</span>{/^[\d.,]+$/u.test(String(price.value)) && account?.market ? ` ${account.market.currencyCode}` : ""}
       {!preview && !compact && <span className="draft-card-source">{SOURCE_LABELS[price.source] ?? price.source}</span>}
     </p>
   );
@@ -100,6 +128,7 @@ export function DraftReviewPanel({ review, step, active = false, onSend, photos 
             <div className="draft-card-noimage" data-testid="draft-no-photo">
               <ImageOff size={22} aria-hidden />
               <span>لا توجد صورة بعد</span>
+              {!preview && !publishReview && photoButton}
             </div>
           )}
         </div>
@@ -129,12 +158,15 @@ export function DraftReviewPanel({ review, step, active = false, onSend, photos 
           </dl>
         )}
         {compact && details.length > shown.length && <p className="draft-card-more">و{details.length - shown.length} تفاصيل أخرى — اطلب «كل التفاصيل» لعرضها.</p>}
-        {!preview && review.missingFields.length > 0 && (
+        {!preview && title && missing.length > 0 && (!active || !onSend || publishReview) && (
           <p className="draft-card-missing" data-testid="draft-missing">
-            ناقص: {review.missingFields.map((field) => field.label).join("، ")}
+            ناقص: {missing.map((field) => field.label).join("، ")}
           </p>
         )}
         <p className="draft-card-note">{preview ? "هكذا سيظهر الإعلان للمشترين بعد نشره. لم يُنشر بعد." : "لن يُنشر العرض إلا بعد مراجعتك وتأكيد النشر."}</p>
+        {active && onSend && !preview && !publishReview && seller && account?.placeSharing && !known.some((field) => field.field === "area") && (
+          <SharePlace onSaved={() => onSend(PLACE_SAVED_MESSAGE)} />
+        )}
         {publishReview && active && <PendingNotice>لم يُنشر بعد — بانتظار تأكيدك.</PendingNotice>}
         <div className="draft-card-actions">
           {active && onSend && !preview && (
@@ -149,11 +181,6 @@ export function DraftReviewPanel({ review, step, active = false, onSend, photos 
               </>
             ) : (
               <>
-                {review.missingFields.length === 0 && (
-                  <Button size="sm" onClick={() => onSend(conversationActionMessage("PUBLISH_LISTING"))} data-testid="draft-publish">
-                    نشر العرض
-                  </Button>
-                )}
                 <Button size="sm" variant="secondary" icon={<Pencil size={14} aria-hidden />} onClick={() => onSend("أبي أعدل المسودة")} data-testid="draft-edit">
                   تعديل المسودة
                 </Button>
@@ -169,6 +196,19 @@ export function DraftReviewPanel({ review, step, active = false, onSend, photos 
             </Button>
           )}
         </div>
+        {/* Always the card's last thing, so the seller sees where they are going; it opens when nothing required is missing. */}
+        {active && onSend && !preview && !publishReview && (
+          <div className="space-y-2 pt-2">
+            <Button block variant="gold" icon={<Check size={16} aria-hidden />} disabled={missing.length > 0} aria-describedby={missing.length ? "draft-publish-needs" : undefined} onClick={() => onSend(conversationActionMessage("PUBLISH_LISTING"))} data-testid="draft-publish">
+              نشر العرض
+            </Button>
+            {missing.length > 0 && (
+              <p id="draft-publish-needs" className="draft-card-missing" data-testid="draft-missing">
+                يعمل زر النشر بعد إكمال الناقص: {missing.map((field) => field.label).join("، ")}
+              </p>
+            )}
+          </div>
+        )}
       </div>
     </section>
   );

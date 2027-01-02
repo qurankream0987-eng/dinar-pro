@@ -1,5 +1,6 @@
+import { shopsOnMap } from "./places";
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, or } from "drizzle-orm";
+import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { aiResultSets, aiUiBlocks, conversations, db, orders } from "@workspace/db";
 import { foldArabicLetters, normalizeDigits } from "./arabic-normalization";
 import { resultPosition } from "./search-context";
@@ -37,6 +38,7 @@ function requestFor(message: string, surface?: string): OrderPurpose | "HIDE_MAP
   // «لم أستلم الطلب، افتح لي شكوى»: a problem with an order the buyer is waiting for.
   if (/(?:لم|ما)\s+(?:استلم|استلمت|يوصل|يوصلني|وصل|وصلني)|(?:شكوي|شكوه|نزاع|بلاغ)\s/u.test(`${text} `) && /(?:طلب|شكوي|شكوه|نزاع|استلم)/u.test(text))
     return "ISSUE";
+  if (shopsOnMap(message)) return undefined;
   if (/(?:اخف|اخفي|اغلق|اقفل).{0,16}الخريطه/u.test(text)) return "HIDE_MAP";
   if (/(?:اظهر|اعرض|افتح|ورني).{0,16}الخريطه/u.test(text)) return "SHOW_MAP";
   if (/طلباتي|(?:اعرض|افتح|ورني).{0,12}(?:الطلبات|طلباتي)|سجل الطلبات/u.test(text))
@@ -152,6 +154,39 @@ function rankForList(status: string) {
   return 4;
 }
 
+/** «استلمت الطاولة», «وصلني الطلب»: the goods, never money, a message or a code. */
+const RECEIVED_GOODS = /^(?:(?:انا|خلص|خلاص|تمام|الحمد لله)\s+)?(?:استلمت|وصلني|وصلتني)\s+(?!(?:ال)?(?:مبلغ|تحويل|فلوس|مصاري|دفع|دفعه|كاش|حواله|ثمن|رساله|رمز|كود|اشعار|عرض|عروض|رد|ايميل|بريد)(?:\s|$))(ال\S+(?:\s+\S+){0,5})$/u;
+
+/** The buyer says it arrived: their own order's card opens, and only its button records anything. */
+async function receivedGoods(ownerId: string, marketId: string, message: string): Promise<ToolResult | undefined> {
+  const named = RECEIVED_GOODS.exec(normalized(message))?.[1];
+  if (!named) return undefined;
+  const rows = await db
+    .select({ id: orders.id, status: orders.status, data: orders.data, updatedAt: orders.updatedAt })
+    .from(orders)
+    .where(and(eq(orders.buyerId, ownerId), eq(orders.marketId, marketId), inArray(orders.status, ["ACCEPTED", "IN_PROGRESS", "SELLER_MARKED_DELIVERED", "COMPLETED"])))
+    .orderBy(desc(orders.createdAt))
+    .limit(50);
+  const generic = /^(?:ال)?(?:طلب|طلبيه|غرض|اغراض|منتج|بضاعه|شحنه)(?:\s|$)/u.test(named);
+  const thing = named.split(" ")[0]!.replace(/^ال/u, "");
+  const about = rows.filter((row) => generic || normalized(String(row.data.listingTitle ?? "")).split(" ").some((word) => word.replace(/^ال/u, "") === thing));
+  const open = about.filter((row) => row.status !== "COMPLETED");
+  const found = open.length ? open : about.filter((row) => row.updatedAt.getTime() > Date.now() - 86_400_000).slice(0, 1);
+  if (!found.length) return undefined;
+  if (found.length > 1)
+    return orderSurface({ surface: "ORDER_SELECTOR", ownerId, marketId, ids: found.map((row) => row.id), purpose: "STATUS", prompt: "لديك أكثر من طلب مفتوح. اختر الطلب الذي وصلك." });
+  const order = found[0]!;
+  const confirmed = Boolean((order.data.closure as { confirmations?: { BUYER?: unknown } } | undefined)?.confirmations?.BUYER);
+  return orderSurface({
+    surface: "ORDER_STATUS", ownerId, marketId, ids: [order.id], orderId: order.id, purpose: "STATUS",
+    prompt: order.status === "COMPLETED"
+      ? "هذا الطلب مكتمل، ولا يلزمك شيء."
+      : confirmed
+        ? "استلامك مسجّل. يكتمل الطلب عندما يؤكد البائع أن ثمنه وصله، ولا يلزمك شيء الآن."
+        : "هذا طلبك. لتسجيل الاستلام اضغط «استلمت» في البطاقة؛ لم أسجّل شيئًا من نص الرسالة.",
+  });
+}
+
 /** Resolves only server-stored order IDs for the conversation owner. Never mutates an order. */
 export async function orderContext(
   conversationId: string,
@@ -160,6 +195,10 @@ export async function orderContext(
   surface?: string,
   actorId?: string,
 ): Promise<ToolResult | undefined> {
+  if (actorId && RECEIVED_GOODS.test(normalized(message))) {
+    const received = await receivedGoods(actorId, marketId, message);
+    if (received) return received;
+  }
   const request = requestFor(message, surface);
   const position = resultPosition(message);
   const isFollowup = position !== undefined || isOrderFollowup(message);

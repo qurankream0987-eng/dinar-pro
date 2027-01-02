@@ -75,10 +75,11 @@ await test("SE-4 stored vectors: first search keeps the lexical order and fills 
     const second = await semanticRerank({ query: "كيا", marketId: "JO", lexicalIds: lexical, env: on, timeoutMs: 5_000 });
     assert.ok(second.applied);
     assert.deepEqual([...second.order].sort(), [...lexical].sort(), "same set, nothing added");
-    assert.equal(second.order[0], idOf("سيارة كيا سيراتو 2015"), "the meaning match leads");
+    // Two cars are a كيا; between equal meanings the ordinary order (newest first) stands.
+    assert.equal(second.order[0], idOf("سيارة بتصنيف نصي فقط"), "the meaning match leads");
 
     // An edited listing is re-embedded rather than ranked on its old text.
-    const kia = idOf("سيارة كيا سيراتو 2015");
+    const kia = idOf("سيارة بتصنيف نصي فقط");
     const [row] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, kia));
     await db.update(offers).set({ data: { ...(row!.data as object), title: "سيارة تويوتا يارس" } }).where(eq(offers.id, kia));
     const calls = seen.length;

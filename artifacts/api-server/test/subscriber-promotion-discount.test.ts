@@ -139,6 +139,16 @@ test("SD-03 20%: Free pays the base price, Go pays 20% less; the discounted pric
   assert.equal(goReview.amountMinor, discounted);
   assert.match(goReview.subscriberDiscountNote ?? "", /سعر المشترك: خصم 20% من/u);
 
+  // The list where the period is chosen says the same price as the review.
+  process.env.DINAR_JASSIM_ADS = "false"; // the plain promotion list, without the campaign builder
+  for (const [who, price, note] of [[go, goReview.amountLabel, true], [free, freeReview.amountLabel, false]] as const) {
+    const conversation = await request("/ai/conversations", "POST", {}, who.cookie);
+    const turn = await request(`/ai/conversations/${conversation.data.id}/turns`, "POST", { message: "جاسم روح بيع لي" }, who.cookie);
+    assert.ok(turn.raw.includes(price), `${price}: ${turn.raw.slice(0, 1500)}`);
+    assert.equal(turn.raw.includes("سعر المشترك: خصم 20%"), note);
+  }
+  process.env.DINAR_JASSIM_ADS = "true";
+
   await topUp(go.id, 10_000);
   const bought = await purchaseCommercialProduct({ actorId: go.id, market, productId: fixed!.id, listingId: goListing, idempotencyKey: `sd03-${run}` });
   const promotionId = (bought as { promotion?: { id: string } }).promotion?.id ?? (bought as { promotionId?: string }).promotionId;

@@ -1,7 +1,8 @@
 /**
  * Jassim Ads — the viewer's own per-placement ad switch (owner decision 2026-12-13).
  *
- * The decision: a subscriber is not hidden from every ad automatically. The viewer chooses, per
+ * A paid subscriber also has one switch for all of them (`ALL_ADS`, 2026-12-26); it applies only
+ * while a plan is live. A subscriber is not hidden from every ad automatically. The viewer chooses, per
  * placement, whether that kind of ad is shown. The choice is stored on the account, so it holds
  * across conversations and devices, and the serving engine reads it before it reads any campaign.
  *
@@ -22,6 +23,9 @@ export const AD_PREFERENCES_VERSION = 1 as const;
 /** Every placement the viewer can switch, in the order the card shows them. */
 export const AD_PREFERENCE_PLACEMENTS: readonly AdPlacement[] = SERVED_PLACEMENTS;
 
+/** The one switch a paid subscriber has for every kind of ad (owner decision 2026-12-26). Stored beside the kinds. */
+export const ALL_ADS = "ALL";
+
 export type AdPreferenceItem = { placement: AdPlacement; visible: boolean };
 export type AdPreferences = { version: typeof AD_PREFERENCES_VERSION; items: AdPreferenceItem[] };
 
@@ -32,8 +36,9 @@ export function defaultAdPreferences(): AdPreferences {
   };
 }
 
-const isPlacement = (value: unknown): value is AdPlacement =>
+export const isAdPreferencePlacement = (value: unknown): value is AdPlacement =>
   typeof value === "string" && (AD_PREFERENCE_PLACEMENTS as readonly string[]).includes(value);
+const isPlacement = isAdPreferencePlacement;
 
 /**
  * Builds the viewer's preferences from stored rows. A row for a placement the catalog no longer
@@ -69,11 +74,13 @@ export function hiddenPlacements(prefs: AdPreferences): AdPlacement[] {
 }
 
 /** The card the conversation shows. It names the placements, never a campaign or a price. */
-export function preferenceCard(prefs: AdPreferences) {
+export function preferenceCard(prefs: AdPreferences, allAds?: { visible: boolean }) {
   return {
     kind: "ADS_PREFERENCES" as const,
     title: "إعدادات إعلاناتي",
     note: "اختر ما يظهر لك من كل نوع. إخفاء نوع لا يوقف حملة ولا يغيّر ميزانيتها، ولا يؤثر على أي مستخدم آخر.",
+    /** Present only for a paid subscriber. */
+    ...(allAds ? { allAds: { id: ALL_ADS, label: "كل الإعلانات", visible: allAds.visible } } : {}),
     items: prefs.items.map((item) => ({
       id: item.placement,
       label: AD_PLACEMENT_LABELS[item.placement],
@@ -85,11 +92,36 @@ export function preferenceCard(prefs: AdPreferences) {
 const HIDE = /(?:اخف|اخفي|اخفاء|اوقف|ايقاف|ايقف|لا\s+تعرض|لا\s+تظهر|بلا|بدون|ازيل|شيل)/u;
 const SHOW = /(?:اظهر|اظهر|شغل|فعل|اعرض|ارجع|رجع|ابقي|خلّي|خلي|اظهار)/u;
 
+const ALL_HIDE = /^(?:جاسم\s+)?(?:(?:اوقف|اخف|اخفي|اطفي|اطف|شيل|ازل)\s+(?:(?:كل|جميع)\s+)?(?:ال)?اعلانات|لا\s+(?:اريد|تعرض\s+لي)\s+(?:اي\s+)?(?:ال)?اعلانات|(?:بلا|بدون)\s+اعلانات)$/u;
+const ALL_SHOW = /^(?:جاسم\s+)?(?:شغل|اظهر|رجع|ارجع)\s+(?:(?:كل|جميع)\s+)?(?:ال)?اعلانات$/u;
+
+/** «أوقف كل الإعلانات»: every ad the viewer sees. «أوقف إعلاناتي» is the seller's own ads, never this. */
+export function parseAllAdsCommand(message: string): { visible: boolean } | null {
+  const text = plain(message);
+  return ALL_HIDE.test(text) ? { visible: false } : ALL_SHOW.test(text) ? { visible: true } : null;
+}
+
+const plain = (message: string) => message
+  .replace(/[\u064B-\u0652\u0670]/g, "") // a shadda or a vowel must not hide a word
+  .replace(/[إأآ]/g, "ا")
+  .replace(/ة/g, "ه")
+  .replace(/[ىي]/g, "ي")
+  .replace(/[؟?!،,؛;:.()«»"'\-]+/g, " ")
+  .replace(/\s+/g, " ")
+  .trim()
+  .toLowerCase();
+
 /** The placement a sentence names, if it names exactly one. */
 const PLACEMENT_WORDS: [RegExp, AdPlacement][] = [
   [/(?:ال)?اعلان\s+(?:ال)?رئيسي|(?:ال)?رئيسي|(?:ال)?هيرو|hero/u, "HERO"],
   [/(?:ال)?شريط\s+(?:ال)?جانبي|(?:ال)?جانبي|sidebar/u, "SIDEBAR"],
   [/(?:شريط|شريطه)\s+(?:ال)?منتجات|(?:ال)?منتجات\s+(?:ال)?مروجه|(?:ال)?مروجه|top\s*bar|(?:ال)?شريط\s+(?:ال)?علوي/u, "TOP_BAR"],
+  // Specific store/shelf/boost placements before generic words.
+  [/(?:ال)?متجر\s+(?:ال)?مميز|(?:ال)?متاجر\s+(?:ال)?مميزه|featured\s*store/u, "FEATURED_STORE"],
+  [/(?:تعزيز|دعم|ترويج)\s+(?:ال)?متجر(?![يى])|(?:تعزيز|دعم)\s+متاجر|store\s*boost/u, "STORE_BOOST"],
+  [/(?:تعزيز|دعم|ترويج)\s+(?:ال)?منتج(?![يى])|product\s*boost/u, "PRODUCT_BOOST"],
+  [/(?:رعايه|راعي)\s+(?:ال)?فئه|(?:رعايه|راعي)\s+(?:ال)?تصنيف|category\s*sponsorship/u, "CATEGORY_SPONSORSHIP"],
+  [/(?:ال)?حمله\s+(?:ال)?موسميه|(?:ال)?موسمي|(?:ال)?موسميه|seasonal/u, "SEASONAL"],
   // The paid search ad is named before the generic search words, so «إعلان البحث» is not the
   // featured strip.
   [/(?:اعلان|اعلانات)\s+(?:ال)?بحث|(?:ال)?بحث\s+(?:ال)?مدفوع|sponsored\s*search/u, "SPONSORED_SEARCH"],
@@ -104,15 +136,7 @@ const PLACEMENT_WORDS: [RegExp, AdPlacement][] = [
  * conversation keeps its routing.
  */
 export function parsePreferenceCommand(message: string): { placement: AdPlacement; visible: boolean } | null {
-  const text = message
-    .replace(/[\u064B-\u0652\u0670]/g, "") // a shadda or a vowel must not hide a word
-    .replace(/[إأآ]/g, "ا")
-    .replace(/ة/g, "ه")
-    .replace(/[ىي]/g, "ي")
-    .replace(/[؟?!،,؛;:.()«»"'\-]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
+  const text = plain(message);
   const placement = PLACEMENT_WORDS.find(([pattern]) => pattern.test(text))?.[1];
   if (!placement) return null;
   const hide = HIDE.test(text);

@@ -126,7 +126,28 @@ const overlaps = (a, b) => a && b && a.x < b.x + b.width && b.x < a.x + a.width 
 const animationOf = (locator) => locator.evaluate((el) => getComputedStyle(el).animationName);
 
 /** The strip is shown, labelled, identifies the advertiser, leaks no answer and covers nothing. */
+async function openBird(page, label) {
+  const sky = page.getByTestId("jassim-bird-sky");
+  await sky.waitFor({ timeout: 30_000 });
+  check(`${label}: the bird flies with the advertiser's line in its cloud`, (await sky.getByTestId("jassim-bird-invite").innerText()).trim() === `${F.advertiser} يحضّر لك مفاجأة!`, await sky.innerText());
+  check(`${label}: the flying bird is labelled`, (await sky.getByTestId("jassim-bird-sponsored").innerText()).trim() === "مُموَّل");
+  check(`${label}: no question or prize before the tap`, (await page.getByTestId("jassim-bird-question").count()) === 0 && !(await sky.innerText()).includes(F.prompt));
+  await page.waitForTimeout(3_300); // the flight in, and the cloud
+  const [band, fly, hide, composer] = await Promise.all([sky.boundingBox(), sky.getByTestId("jassim-bird-open").boundingBox(), sky.getByTestId("jassim-bird-dismiss").boundingBox(), page.getByTestId("input-ai-composer").boundingBox()]);
+  check(`${label}: the bird stays in its own band`, fly.x >= -1 && fly.x + fly.width <= page.viewportSize().width + 1 && fly.y >= band.y - 8 && fly.y + fly.height <= band.y + band.height + 8, { band, fly });
+  check(`${label}: the flying bird covers no control`, !overlaps(band, composer) && !overlaps(fly, hide), { fly, hide, composer });
+  const thread = page.getByTestId("conversation-thread");
+  if (await thread.count()) check(`${label}: the flying bird covers no message`, !overlaps(band, await thread.boundingBox()));
+  check(`${label}: no horizontal overflow in flight`, await noOverflow(page));
+  await shot(page, `bird-flying-${label.replace(/ /g, "-")}`);
+  // Pointing at the bird holds it still, so a moving bird is as easy to tap as a still one.
+  const now = await sky.getByTestId("jassim-bird-open").boundingBox();
+  await page.mouse.move(now.x + now.width / 2, now.y + 40);
+  await sky.getByTestId("jassim-bird-open").click();
+}
+
 async function checkStrip(page, label) {
+  await openBird(page, label);
   const strip = page.getByTestId("jassim-bird-strip");
   await strip.waitFor({ timeout: 30_000 });
   check(`${label}: sponsored label`, ((await strip.getByTestId("jassim-bird-sponsored").innerText()).trim()) === "مُموَّل");
@@ -135,7 +156,7 @@ async function checkStrip(page, label) {
   check(`${label}: question shown`, (await strip.getByTestId("jassim-bird-question").innerText()).includes(F.prompt));
   const timer = (await strip.getByTestId("jassim-bird-timer").innerText()).trim();
   const seconds = timer.includes(":") ? Number(timer.split(":")[0]) * 60 + Number(timer.split(":")[1]) : Number(timer);
-  check(`${label}: 60-second timer`, seconds > 0 && seconds <= 60, timer);
+  check(`${label}: a full 60 seconds from the tap`, seconds >= 57 && seconds <= 60, timer);
   check(`${label}: the accepted answer is nowhere on the page`, !(await page.content()).includes(F.answer));
   check(`${label}: RTL`, (await strip.evaluate((el) => getComputedStyle(el).direction)) === "rtl");
   check(`${label}: no sound element`, (await page.locator("audio").count()) === 0);
@@ -148,12 +169,76 @@ async function checkStrip(page, label) {
   return strip;
 }
 
+/** The ways in, with DINAR_BIRD_ON_REQUEST on: the home chip, the sidebar, the hub card and a listing's own button. */
+async function ways() {
+  for (const [name, viewport] of [["phone", MOBILE], ["desktop", DESKTOP]]) {
+    const { context, page } = await open(F.player[name], viewport);
+    const chip = page.getByTestId('button-prompt-العب واربح');
+    await chip.waitFor({ timeout: 60_000 });
+    await page.waitForTimeout(3_000); // the opening splash
+    await shot(page, `bird-ways-home-${name}`);
+    check(`${name}: the home screen offers the bird and fits`, await noOverflow(page));
+    if (viewport.width < 600) await page.getByRole("button", { name: "فتح الشريط الجانبي" }).first().click();
+    const entry = page.getByTestId("nav-jassim-bird");
+    await entry.waitFor({ timeout: 15_000 });
+    await shot(page, `bird-ways-sidebar-${name}`);
+    await entry.click();
+    const hub = page.getByTestId("jassim-bird-hub");
+    await hub.waitFor({ timeout: 30_000 });
+    check(`${name}: the hub has three ways`, (await hub.getByRole("button").count()) === 3);
+    await shot(page, `bird-ways-hub-${name}`);
+    const round = await click(page, hub.getByTestId("jassim-bird-hub-play"));
+    await round.getByTestId("jassim-bird-card-play").waitFor({ timeout: 15_000 });
+    check(`${name}: «العب واربح» opens a round`, true);
+    // A reply that explains promoting carries the bird's button: blue by day, gold by night; one tap starts it.
+    check(`${name}: no button under a round`, (await round.getByTestId("jassim-bird-reply-button").count()) === 0);
+    const explained = await send(page, "أريد جاسم الطائر");
+    const call = explained.getByTestId("jassim-bird-reply-button");
+    await call.waitFor({ timeout: 15_000 });
+    const colours = {};
+    for (const look of ["light", "dark"]) {
+      await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), look === "dark");
+      await call.scrollIntoViewIfNeeded();
+      colours[look] = await call.evaluate((el) => getComputedStyle(el).backgroundImage);
+      await shot(page, `bird-reply-button-${look}-${name}`);
+    }
+    check(`${name}: the reply's button is blue by day and gold by night`, colours.light.includes("rgb(28, 116, 232)") && colours.dark.includes("rgb(255, 217, 119)"), colours);
+    check(`${name}: the reply's button fits`, (await call.boundingBox()).height >= 44 && (await noOverflow(page)));
+    const started = await click(page, call);
+    check(`${name}: one tap starts promoting`, /انشر منتجك أولًا/u.test(await started.innerText()), await started.innerText());
+    await context.close();
+  }
+  const { context, page } = await open(F.seller, MOBILE);
+  const mine = await send(page, "اعرض إعلاناتي");
+  const promote = mine.getByTestId("jassim-bird-promote").first();
+  await promote.waitFor({ timeout: 30_000 });
+  await promote.scrollIntoViewIfNeeded();
+  check("seller: my listings fit with the bird's button", await noOverflow(page));
+  await shot(page, "bird-ways-my-listings-phone");
+  const card = await click(page, promote);
+  const merchant = card.getByTestId("jassim-bird-merchant-card");
+  await merchant.waitFor({ timeout: 15_000 });
+  check("seller: one press prepares the campaign, unpaid", (await merchant.getByTestId("jassim-bird-status").getAttribute("data-status")) === "DRAFT");
+  check("seller: nothing is left to ask", (await merchant.getByTestId("jassim-bird-missing").count()) === 0);
+  await shot(page, "bird-ready-card-phone");
+  await merchant.getByTestId("jassim-bird-edit-winners").click();
+  await merchant.getByTestId("jassim-bird-edit-value").fill("9");
+  await shot(page, "bird-ready-card-edit-phone");
+  const changed = (await click(page, merchant.getByTestId("jassim-bird-edit-save"))).getByTestId("jassim-bird-merchant-card");
+  await changed.waitFor({ timeout: 15_000 });
+  check("seller: one term changes from the card", (await changed.innerText()).includes("0 من 9"), await changed.innerText());
+  check("seller: the ready card fits", await noOverflow(page));
+  await context.close();
+}
+
 try {
+  if (F.ways) await ways();
+  else {
   // 1. A visitor asks once whether a guest teaser is on (DINAR_BIRD_ON_REQUEST, off here) and sees no bird.
   {
     const { context, page } = await open(null, MOBILE, { visitor: true });
     await page.waitForTimeout(3_000);
-    check("visitor: no bird", (await page.getByTestId("jassim-bird-strip").count()) === 0);
+    check("visitor: no bird", (await page.locator('[data-testid="jassim-bird-strip"], [data-testid="jassim-bird-sky"]').count()) === 0);
     check("visitor: one availability read, never repeated", report.birdRequestsByVisitor === 1, report.birdRequestsByVisitor);
     await context.close();
   }
@@ -172,11 +257,11 @@ try {
     check("mobile: wrong outcome", (await outcome.getAttribute("data-outcome")) === "WRONG");
     await shot(page, "bird-wrong-mobile");
     await page.getByTestId("jassim-bird-strip").waitFor({ state: "detached", timeout: 15_000 });
-    check("mobile: the bird left after the answer", (await page.getByTestId("jassim-bird-strip").count()) === 0);
+    check("mobile: the bird left after the answer", (await page.locator('[data-testid="jassim-bird-strip"], [data-testid="jassim-bird-sky"]').count()) === 0);
     await page.reload();
     await page.getByTestId("input-ai-composer").waitFor({ timeout: 60_000 });
     await page.waitForTimeout(2_000);
-    check("mobile: cooldown holds after reload", (await page.getByTestId("jassim-bird-strip").count()) === 0);
+    check("mobile: cooldown holds after reload", (await page.locator('[data-testid="jassim-bird-strip"], [data-testid="jassim-bird-sky"]').count()) === 0);
 
     // A campaign this user has already played is not offered again.
     const replay = await send(page, "أريد حملة جاسم الطائر");
@@ -190,12 +275,12 @@ try {
     const { context, page } = await open(F.dismiss, MOBILE);
     const strip = await checkStrip(page, "dismiss");
     await strip.getByTestId("jassim-bird-dismiss").click();
-    check("dismiss: closed", (await page.getByTestId("jassim-bird-strip").count()) === 0);
+    check("dismiss: closed", (await page.locator('[data-testid="jassim-bird-strip"], [data-testid="jassim-bird-sky"]').count()) === 0);
     await page.waitForTimeout(1_000);
     await page.reload();
     await page.getByTestId("input-ai-composer").waitFor({ timeout: 60_000 });
     await page.waitForTimeout(2_000);
-    check("dismiss: cooldown after reload", (await page.getByTestId("jassim-bird-strip").count()) === 0);
+    check("dismiss: cooldown after reload", (await page.locator('[data-testid="jassim-bird-strip"], [data-testid="jassim-bird-sky"]').count()) === 0);
     // The manual exception (this user dismissed the bird and never answered): «أريد حملة جاسم الطائر» lists the campaigns; playing does not reset the cooldown.
     const listed = await send(page, "أريد حملة جاسم الطائر");
     const list = listed.getByTestId("jassim-bird-manual-list");
@@ -206,13 +291,19 @@ try {
     await list.getByTestId("jassim-bird-play-1").click();
     const play = list.getByTestId("jassim-bird-manual-play");
     await play.waitFor({ timeout: 15_000 });
+    const phone = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const submitBox = await play.getByTestId("jassim-bird-submit").boundingBox();
+    const cardBox = await play.boundingBox();
+    check("manual: at 390 px the send button is whole inside its card", submitBox.x >= cardBox.x && submitBox.x + submitBox.width <= cardBox.x + cardBox.width, { submitBox, cardBox });
+    if (phone) await page.setViewportSize(phone);
     check("manual: round labelled sponsored", ((await play.getByTestId("jassim-bird-sponsored").innerText()).trim()) === "مُموَّل");
     await play.getByTestId("jassim-bird-answer").fill(F.wrongAnswer);
     await play.getByTestId("jassim-bird-submit").click();
     const manualOutcome = list.getByTestId("jassim-bird-outcome");
     await manualOutcome.waitFor({ timeout: 15_000 });
     check("manual: wrong answer message", (await manualOutcome.innerText()).includes(F.wrongMessage));
-    check("manual: no automatic bird appeared", (await page.getByTestId("jassim-bird-strip").count()) === 0);
+    check("manual: no automatic bird appeared", (await page.locator('[data-testid="jassim-bird-strip"], [data-testid="jassim-bird-sky"]').count()) === 0);
     check("manual: the list comes back after the outcome", (await list.getByTestId("jassim-bird-play-1").count()) === 1);
     await context.close();
   }
@@ -226,6 +317,9 @@ try {
     check("reduced motion: strip still", (await animationOf(strip)) === "none");
     check("reduced motion: wings still", (await animationOf(strip.locator(".jb-wing").first())) === "none");
     check("reduced motion: no drift", (await animationOf(strip.locator(".jb-flight"))) === "none");
+    await page.reload();
+    await strip.waitFor({ timeout: 30_000 });
+    check("an opened round stays open after a reload", (await page.getByTestId("jassim-bird-sky").count()) === 0);
     const before = counts.current;
     await page.waitForTimeout(3_000);
     check("clock ahead: the bird stays and is not fetched again", (await page.getByTestId("jassim-bird-strip").count()) === 1 && counts.current - before <= 1, { before, after: counts.current });
@@ -338,6 +432,7 @@ try {
     check("merchant: no horizontal overflow", await noOverflow(page));
     await shot(page, "bird-merchant-draft-desktop");
     await context.close();
+  }
   }
 } catch (error) {
   report.failure = error instanceof Error ? error.message : String(error);

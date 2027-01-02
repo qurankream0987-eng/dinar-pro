@@ -31,7 +31,8 @@ import { ConfirmDialog } from "@/ui/Sheet";
 
 const CLOSABLE = ["ACCEPTED", "IN_PROGRESS", "SELLER_MARKED_DELIVERED", "DISPUTED"];
 
-export function DealClosurePanel({ orderId, status }: { orderId: string; status: string }) {
+/** `moneyAsked`: the card above already asks the seller for the same confirmation. `carried`: a carrier has it and has not delivered yet. */
+export function DealClosurePanel({ orderId, status, moneyAsked = false, carried = false }: { orderId: string; status: string; moneyAsked?: boolean; carried?: boolean }) {
   const qc = useQueryClient();
   const enabled = CLOSABLE.includes(status);
   const closure = useGetOrderClosure(orderId, { query: { queryKey: getGetOrderClosureQueryKey(orderId), enabled } }).data;
@@ -53,7 +54,7 @@ export function DealClosurePanel({ orderId, status }: { orderId: string; status:
 
   if (!enabled || !closure) return null;
   const refresh = () => {
-    for (const key of [getGetOrderQueryKey(orderId), getGetOrderClosureQueryKey(orderId), getGetOrderMessagesQueryKey(orderId), getGetOrdersQueryKey()])
+    for (const key of [getGetOrderQueryKey(orderId), getGetOrderClosureQueryKey(orderId), getGetOrderMessagesQueryKey(orderId), getGetOrdersQueryKey(), ["direct-orders-awaiting"]])
       void qc.invalidateQueries({ queryKey: key });
   };
   const done = (message: string) => () => { setDialog(null); setError(""); setCode(""); refresh(); toast.success(message); };
@@ -79,7 +80,7 @@ export function DealClosurePanel({ orderId, status }: { orderId: string; status:
 
       {isBuyer && closure.handoverCode && (
         <div className="mb-3">
-          <p className="text-sm text-text-secondary">رمز التسليم الخاص بك. أعطه للبائع فقط بعد فحص المنتج ودفع المبلغ.</p>
+          <p className="text-sm text-text-secondary">رمز التسليم الخاص بك. أعطه للبائع، أو لمن يوصل طلبك، فقط بعد فحص المنتج ودفع المبلغ.</p>
           <p className="num mt-2 text-center text-4xl font-bold tracking-[0.4em]" dir="ltr" data-testid="text-handover-code" aria-label={`رمز التسليم ${closure.handoverCode.split("").join(" ")}`}>
             {closure.handoverCode}
           </p>
@@ -101,7 +102,7 @@ export function DealClosurePanel({ orderId, status }: { orderId: string; status:
           يسلّم مندوب التوصيل المسند هذا الطلب ويسجّل التسليم. لا يكتمل الطلب إلا بتأكيد الطرفين.
         </p>
       )}
-      {!isBuyer && closure.canEnterCode && (
+      {!isBuyer && closure.canEnterCode && !closure.confirmations.buyer && (
         <>
           <p className="text-sm text-text-secondary">لا تسلّم المنتج قبل استلام المبلغ ورمز التسليم معًا. أدخل الرمز الذي يعطيك إياه المشتري.</p>
           <form
@@ -122,10 +123,10 @@ export function DealClosurePanel({ orderId, status }: { orderId: string; status:
       {!isBuyer && closure.codeLocked && <p className="mt-2 text-sm" role="status">قُفل الرمز بعد خمس محاولات خاطئة. استخدم «تم البيع بدون رمز».</p>}
 
       <div className="mt-3 flex flex-wrap gap-2">
-        {closure.canConfirmReceipt && status !== "SELLER_MARKED_DELIVERED" && (
+        {closure.canConfirmReceipt && (!carried || closure.codeLocked) && status !== "SELLER_MARKED_DELIVERED" && (
           <Button icon={<CircleCheckBig size={16} />} disabled={pending} onClick={() => setDialog("received")} data-testid="button-closure-received">استلمت</Button>
         )}
-        {closure.canSellWithoutCode && (
+        {closure.canSellWithoutCode && !moneyAsked && (
           <Button variant="secondary" disabled={pending} onClick={() => setDialog("sold")} data-testid="button-sold-without-code">{closure.confirmations.buyer ? "تم البيع" : "تم البيع بدون رمز"}</Button>
         )}
         {closure.canReportNotCompleted && (

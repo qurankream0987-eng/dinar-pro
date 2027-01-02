@@ -225,3 +225,15 @@ export class S3CompatibleObjectStorageService {
 export function validateS3ObjectStorageConfiguration(env: S3Env = process.env) {
   return parseConfig(env);
 }
+
+/** Where signed uploads go: the bucket's own origin (its name is in the host for virtual-hosted buckets) and private prefix. */
+export function uploadBucketUrl(env: S3Env = process.env): URL | undefined {
+  if (env.OBJECT_STORAGE_PROVIDER?.trim().toLowerCase() !== "s3") return undefined;
+  let config: Config;
+  try { config = parseConfig(env); } catch { return undefined; }
+  const url = new URL(config.endpoint);
+  const base = url.pathname.replace(/\/+$/, "");
+  if (config.urlStyle === "virtual") url.hostname = `${config.bucket}.${url.hostname}`;
+  url.pathname = `${base}/${config.urlStyle === "path" ? `${config.bucket}/` : ""}${config.privatePrefix}/`;
+  return url;
+}

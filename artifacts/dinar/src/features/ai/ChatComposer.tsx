@@ -4,12 +4,13 @@ import { useStableCallback } from "@/hooks/use-stable-callback";
 import { ArrowUp, AudioLines, Camera, LoaderCircle, Mic, MicOff, Plus, Square, X } from "lucide-react";
 // The camera is loaded on first use; it is not part of the chat's initial bundle.
 const CameraCapture = lazy(() => import("./CameraCapture").then((module) => ({ default: module.CameraCapture })));
-import { isSearchPhoto, markSearchPhoto } from "./visual-search-photo";
+import { PICK_PHOTO_EVENT, isSearchPhoto, markSearchPhoto } from "./visual-search-photo";
 import { textDirection } from "./rich-text";
 import { CHAT_VIDEO_TYPES, isChatVideoFile } from "@/features/listing-photo-upload";
-import { catalogPdfProblem, isCatalogPdf } from "./catalog-import/upload";
+import { catalogPdfProblem, isCatalogPdf, isPhotoZip, isPriceSheet, SHEET_ACCEPT } from "./catalog-import/upload";
 import { transcribeAiVoiceRecording } from "./ai-api";
 import { canDictateLive, LiveDictation, PIECE_MS } from "./live-dictation";
+import { noteQuotaEnded, VoiceQuotaOffer } from "./PaidExtras";
 import { VoiceConsentCard } from "./VoiceConsentCard";
 import { forgetVoiceConsent, voiceConsentGiven } from "./voice-consent";
 import { allowReading } from "./speech-server";
@@ -51,6 +52,9 @@ export const ChatComposer = memo(function ChatComposer({
   reasoningEffort,
   onReasoningEffortChange,
   allowCatalogPdf = false,
+  pdfRead = false,
+  sheetImport = false,
+  sheetPhotos = false,
   onCall,
   onEndCall,
   muted = false,
@@ -62,7 +66,7 @@ export const ChatComposer = memo(function ChatComposer({
   signedIn: boolean;
   /** The microphone belongs to the call while one is open. */
   calling?: boolean;
-  /** Jassim Live: given only when the server offers calls and none is open. */
+  /** Jassim Live: given only when the server offers calls and none is open. For a visitor it asks for an account. */
   onCall?: () => void;
   onEndCall?: () => void;
   /** The microphone of the call under way. */
@@ -70,6 +74,12 @@ export const ChatComposer = memo(function ChatComposer({
   onMute?: (muted: boolean) => void;
   /** G-13: PDF catalog import is offered only when the server reports it on (DINAR_CATALOG_IMPORT). */
   allowCatalogPdf?: boolean;
+  /** «جاسم يقرأ PDF»: any PDF can be attached to read and ask about (DINAR_PDF_READ). */
+  pdfRead?: boolean;
+  /** An Excel or CSV price list (DINAR_SHEET_IMPORT). */
+  sheetImport?: boolean;
+  /** A ZIP of product photos (DINAR_SHEET_PHOTOS). */
+  sheetPhotos?: boolean;
   draft: string;
   onDraftChange: (value: string) => void;
   onSubmit: () => void;
@@ -110,8 +120,14 @@ export const ChatComposer = memo(function ChatComposer({
     return false;
   };
   const hasContent = Boolean(draft.trim()) || photos.length > 0;
-  const startCall = useStableCallback(async () => { if (await consented("CALL")) onCall?.(); });
+  // A visitor is asked for an account first, by the page; the consent is kept in that account.
+  const startCall = useStableCallback(async () => { if (!signedIn || await consented("CALL")) onCall?.(); });
   const [cameraOpen, setCameraOpen] = useState(false);
+  useEffect(() => {
+    const pick = () => fileInput.current?.click();
+    window.addEventListener(PICK_PHOTO_EVENT, pick);
+    return () => window.removeEventListener(PICK_PHOTO_EVENT, pick);
+  }, []);
   const searching = photos.some(isSearchPhoto);
   const [transcribing, setTranscribing] = useState(false);
   // A2: off by default (review first, as before); the choice stays on this device.
@@ -261,6 +277,7 @@ export const ChatComposer = memo(function ChatComposer({
           }
         } catch (error) {
           if ((error as { status?: number }).status === 403) forgetVoiceConsent();
+          noteQuotaEnded(error);
           setHint(error instanceof Error ? error.message : "تعذر تحويل التسجيل إلى نص.");
         } finally {
           setTranscribing(false);
@@ -324,14 +341,24 @@ export const ChatComposer = memo(function ChatComposer({
       setHint(selected.some(isCatalogPdf) ? "استيراد PDF متاح بعد التسجيل. سجّل مجاناً لتستخدمه." : "سجّل الدخول لإرفاق صور في المحادثة.");
       return;
     }
+    const sheets = selected.filter((file) => isPriceSheet(file) || (sheetPhotos && isPhotoZip(file)));
+    if (sheets.length) {
+      if (!sheetImport) { setHint("قراءة ملفات Excel غير متاحة حاليًا. أرسل صور المنتج أو اكتب تفاصيله."); return; }
+      if (selected.length > 1) { setHint("أرسل ملف أسعار واحدًا في كل رسالة، من دون صور."); return; }
+      const problem = catalogPdfProblem(sheets[0]!);
+      if (problem) { setHint(problem); return; }
+      setHint("سأقرأ المنتجات من الملف وأعرضها لتراجعها. لن يُحفظ شيء قبل موافقتك.");
+      onPhotosChange([sheets[0]!]);
+      return;
+    }
     // PDF-to-Product-Catalog: one PDF per message, read into products the merchant reviews.
     const pdfs = selected.filter(isCatalogPdf);
-    if (pdfs.length && !allowCatalogPdf) { setHint("استيراد المنتجات من ملف PDF غير متاح حاليًا. أرسل صور المنتج أو اكتب تفاصيله."); return; }
+    if (pdfs.length && !allowCatalogPdf && !pdfRead) { setHint("استيراد المنتجات من ملف PDF غير متاح حاليًا. أرسل صور المنتج أو اكتب تفاصيله."); return; }
     if (pdfs.length) {
       if (pdfs.length > 1 || selected.length > 1) { setHint("أرسل ملف PDF واحدًا في كل رسالة، من دون صور."); return; }
       const problem = catalogPdfProblem(pdfs[0]!);
       if (problem) { setHint(problem); return; }
-      setHint("سأقرأ المنتجات من الملف وأعرضها لتراجعها. لن يُحفظ شيء قبل موافقتك.");
+      setHint(pdfRead ? "سأقرأ الملف. اكتب سؤالك عنه إن أردت، أو أرسله كما هو." : "سأقرأ المنتجات من الملف وأعرضها لتراجعها. لن يُحفظ شيء قبل موافقتك.");
       onPhotosChange([pdfs[0]!]);
       return;
     }
@@ -347,7 +374,7 @@ export const ChatComposer = memo(function ChatComposer({
       onPhotosChange([video]);
       return;
     }
-    if (photos.some((file) => isChatVideoFile(file) || isCatalogPdf(file))) photos = [];
+    if (photos.some((file) => isChatVideoFile(file) || isCatalogPdf(file) || isPriceSheet(file) || isPhotoZip(file))) photos = [];
     const valid = selected.filter(
       (file) =>
         ["image/jpeg", "image/png", "image/webp"].includes(file.type) &&
@@ -388,6 +415,7 @@ export const ChatComposer = memo(function ChatComposer({
     )}
     {asking && (
       <VoiceConsentCard
+        call={asking === "CALL"}
         onClose={() => setAsking(null)}
         onAgree={() => {
           setAsking(null);
@@ -414,11 +442,11 @@ export const ChatComposer = memo(function ChatComposer({
           {previews.map(({ file, url }, index) => (
             <div
               key={`${file.name}-${file.lastModified}-${index}`}
-              className="relative h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-border bg-muted"
+              className="relative h-20 w-20 shrink-0 overflow-hidden rounded-lg border border-border bg-muted"
             >
-              {isCatalogPdf(file) ? (
+              {isCatalogPdf(file) || isPriceSheet(file) || isPhotoZip(file) ? (
                 <div className="flex h-full w-full flex-col items-center justify-center gap-0.5 p-1 text-center" data-testid="composer-pdf-preview" title={file.name}>
-                  <span className="text-[11px] font-bold">PDF</span>
+                  <span className="text-[11px] font-bold">{isPhotoZip(file) ? "ZIP" : isPriceSheet(file) ? "Excel" : "PDF"}</span>
                   <span className="w-full truncate text-[9px]" dir="auto">{file.name}</span>
                 </div>
               ) : isChatVideoFile(file) ? (
@@ -443,9 +471,10 @@ export const ChatComposer = memo(function ChatComposer({
                 aria-label={`إزالة الصورة ${index + 1}`}
                 disabled={busy}
                 onClick={() => onPhotosChange(photos.filter((_, i) => i !== index))}
-                className={`${iconButtonClass("outline")} !absolute end-0.5 top-0.5`}
+                // A 44px target whose visible mark is small, so the photo under it stays in view.
+                className="absolute end-0 top-0 flex h-11 w-11 items-start justify-end p-1"
               >
-                <X size={14} aria-hidden />
+                <span className="grid h-6 w-6 place-items-center rounded-full border border-border bg-card text-foreground"><X size={14} aria-hidden /></span>
               </button>
             </div>
           ))}
@@ -459,7 +488,7 @@ export const ChatComposer = memo(function ChatComposer({
       <input
         ref={fileInput}
         type="file"
-        accept={`image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime${allowCatalogPdf ? ",application/pdf" : ""}`}
+        accept={`image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime${allowCatalogPdf || pdfRead ? ",application/pdf" : ""}${sheetImport ? `,${SHEET_ACCEPT}` : ""}${sheetPhotos ? ",.zip" : ""}`}
         multiple
         tabIndex={-1}
         aria-hidden="true"
@@ -594,6 +623,7 @@ export const ChatComposer = memo(function ChatComposer({
           )}
         </div>
       </div>
+      {signedIn && <VoiceQuotaOffer onSend={onDraftChange} />}
       <p
         id="composer-hint"
         role="status"

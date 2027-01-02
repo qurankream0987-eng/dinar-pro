@@ -782,7 +782,7 @@ export interface BusinessPublicView {
   area?: string | null;
   openingHours?: BusinessPublicViewOpeningHoursItem[];
   servicePreferences?: BusinessPublicViewServicePreferences;
-  verified: true;
+  verified: boolean;
   verifiedLabel: string;
 }
 
@@ -1079,7 +1079,7 @@ export interface BusinessStorefront {
   operatingMode: BusinessStorefrontOperatingMode;
   marketId: string;
   currency: string;
-  verified: true;
+  verified: boolean;
   verificationStatus: BusinessStorefrontVerificationStatus;
   profile: BusinessStorefrontProfile;
   /** @maxItems 48 */
@@ -1258,6 +1258,18 @@ export const ReadinessStatusChecksPremiumAds = {
   unchecked: 'unchecked',
 } as const;
 
+/**
+ * Informational only, present together with premiumAds; over_cap = an Arab market other than Jordan may spend more on the model than the owner's monthly cap. Never affects readiness.
+ */
+export type ReadinessStatusChecksMarketSpend = typeof ReadinessStatusChecksMarketSpend[keyof typeof ReadinessStatusChecksMarketSpend];
+
+
+export const ReadinessStatusChecksMarketSpend = {
+  capped: 'capped',
+  over_cap: 'over_cap',
+  unchecked: 'unchecked',
+} as const;
+
 export type ReadinessStatusChecks = {
   database: ReadinessStatusChecksDatabase;
   migrations: ReadinessStatusChecksMigrations;
@@ -1268,6 +1280,8 @@ export type ReadinessStatusChecks = {
   push?: ReadinessStatusChecksPush;
   /** Informational only, present only while DINAR_PREMIUM_ADS_GATE is on; no_plan_available = the gate is on and an open market sells no active Jassim Go or Jassim Pro plan. Never affects readiness. */
   premiumAds?: ReadinessStatusChecksPremiumAds;
+  /** Informational only, present together with premiumAds; over_cap = an Arab market other than Jordan may spend more on the model than the owner's monthly cap. Never affects readiness. */
+  marketSpend?: ReadinessStatusChecksMarketSpend;
 };
 
 export interface ReadinessStatus {
@@ -2770,6 +2784,12 @@ export interface AiTurnInput {
   /** The answer will be read aloud in a call. It changes the wording only. */
   spoken?: boolean;
   /**
+     * Id of the message whose card button sent these words. Display only: the answer's card is drawn in its place.
+     * @minLength 1
+     * @maxLength 64
+     */
+  fromCard?: string;
+  /**
      * @maxItems 4
      * @items.minLength 1
      * @items.maxLength 500
@@ -3468,6 +3488,8 @@ export type ConnectUniversalCardsPayloadCardsItem = {
   title: string;
   /** @maxLength 700 */
   description?: string;
+  /** @pattern ^\/api\/connect\/store-photo\/(?:public|offer)\/[A-Za-z0-9_-]{1,80}\/[0-9a-f]{24}$ */
+  photo?: string;
   /**
      * @minLength 1
      * @maxLength 200
@@ -3527,6 +3549,11 @@ export const AiUiBlockPayloadMemoryView = {
  * The Jassim Ads seller-builder card (AdsSellerCard): campaign type, subject, slot, days, the catalog price, wallet status, eligibility, missing fields, the task stage (never above CAMPAIGN_READY), lifecycle state and allowed actions. Server-built from the stored task snapshot; the client never invents a stage.
  */
 export type AiUiBlockPayloadAdsCampaign = { [key: string]: unknown };
+
+/**
+ * Conversational Jassim Ads cards rendered inside PromotionSurface (ADS_PREFERENCES, ADS_OPTIONS, ADS_SHELF, ADS_GO_SELL). Rebuilt or refreshed from server state on read.
+ */
+export type AiUiBlockPayloadAdsCard = { [key: string]: unknown };
 
 export type AiUiBlockPayloadDraft = { [key: string]: unknown };
 
@@ -3684,6 +3711,8 @@ export type AiUiBlockPayloadCommerce = { [key: string]: unknown };
 export type AiUiBlockPayload = {
   /** The Jassim Ads seller-builder card (AdsSellerCard): campaign type, subject, slot, days, the catalog price, wallet status, eligibility, missing fields, the task stage (never above CAMPAIGN_READY), lifecycle state and allowed actions. Server-built from the stored task snapshot; the client never invents a stage. */
   adsCampaign?: AiUiBlockPayloadAdsCampaign;
+  /** Conversational Jassim Ads cards rendered inside PromotionSurface (ADS_PREFERENCES, ADS_OPTIONS, ADS_SHELF, ADS_GO_SELL). Rebuilt or refreshed from server state on read. */
+  adsCard?: AiUiBlockPayloadAdsCard;
   draft?: AiUiBlockPayloadDraft;
   draftStep?: string;
   /** Typed seller draft review built by the server: each value with its provenance (USER_DECLARED, IMAGE_INFERRED, DINAR_DERIVED, SERVER_FACT, UNKNOWN), image guesses marked as needing confirmation, every missing required field, and the allowed actions (PUBLISH only when nothing is missing, EDIT, CANCEL). */
@@ -3791,6 +3820,18 @@ export interface AiGuestHandoffMessage {
   body: string;
 }
 
+export type AiGuestHandoffInputCardsItem = {
+  messageId: string;
+  /**
+     * @minItems 1
+     * @maxItems 24
+     * @items.minLength 1
+     * @items.maxLength 200
+     */
+  resourceIds: string[];
+  searchState?: AiSearchState;
+};
+
 export type AiGuestHandoffInputDraftDraft = { [key: string]: unknown };
 
 /**
@@ -3833,6 +3874,11 @@ export interface AiGuestHandoffInput {
   /** @maxItems 12 */
   messages: AiGuestHandoffMessage[];
   continuation?: AiGuestHandoffContinuation;
+  /**
+     * The search cards of the transferred replies. Only listing ids move: every listing is read again from the account's market, and a card with nothing left there is not restored.
+     * @maxItems 6
+     */
+  cards?: AiGuestHandoffInputCardsItem[];
   /** Guest-first: the guest's listing draft in progress. Re-validated server-side (guest draftable fields only, no images or phone, provenance at most user-declared), given a fresh draft id and restored for the seller's own review; never published by the handoff. */
   draft?: AiGuestHandoffInputDraft;
 }
@@ -3953,6 +3999,8 @@ export interface AiMessage {
   turnStatus?: AiMessageTurnStatus;
   /** The user message answered by this server-persisted assistant message. */
   replyToMessageId?: string;
+  /** The message whose card button sent this user message. Display only. */
+  fromCard?: string;
   blocks: AiUiBlock[];
   /**
      * The commercial actions this turn opened or moved, as recorded by DINAR's action ledger and re-read on every response: the status is the ledger's current one, never the assistant's text. Only the viewer's own actions in this conversation appear.
@@ -6368,6 +6416,41 @@ export type ConnectCatalogImportInputItemsItemOptionsItem = {
   values: string[];
 };
 
+export type ConnectCatalogImportInputItemsItemTradeTiersItem = {
+  /**
+     * @minimum 2
+     * @maximum 1000000
+     */
+  minQuantity: number;
+  /** @pattern ^\d{1,9}(?:\.\d{1,3})?$ */
+  unitPrice: string;
+};
+
+export type ConnectCatalogImportInputItemsItemTrade = {
+  /** @pattern ^\d{8,14}$ */
+  barcode?: string;
+  /**
+     * @minLength 1
+     * @maxLength 60
+     */
+  sku?: string;
+  /**
+     * @minimum 0
+     * @maximum 1000000
+     */
+  stock?: number;
+  /**
+     * @minimum 1
+     * @maximum 1000000
+     */
+  minOrder?: number;
+  /**
+     * @minItems 1
+     * @maxItems 5
+     */
+  tiers?: ConnectCatalogImportInputItemsItemTradeTiersItem[];
+};
+
 export type ConnectCatalogImportInputItemsItemDealRegularPrice = {
   /**
      * @minimum 0
@@ -6422,6 +6505,12 @@ export type ConnectCatalogImportInputItemsItem = {
   attributes: ConnectCatalogImportInputItemsItemAttributesItem[];
   /** @maxItems 4 */
   options?: ConnectCatalogImportInputItemsItemOptionsItem[];
+  /**
+     * @maxLength 1000
+     * @pattern ^https:\/\/[^\s"'<>\\]+$
+     */
+  imageUrl?: string;
+  trade?: ConnectCatalogImportInputItemsItemTrade;
   deal?: ConnectCatalogImportInputItemsItemDeal;
 };
 
@@ -7099,6 +7188,29 @@ export interface ConnectOAuthStatus {
   grantedScopes?: string[];
 }
 
+export type ConnectCatalogReceiptPrices = {
+  /**
+     * @minimum 0
+     * @maximum 9007199254740991
+     */
+  updated: number;
+  /**
+     * @minimum 0
+     * @maximum 9007199254740991
+     */
+  unchanged: number;
+  /**
+     * @minimum 0
+     * @maximum 9007199254740991
+     */
+  held: number;
+  /**
+     * @minimum 0
+     * @maximum 9007199254740991
+     */
+  unknown: number;
+};
+
 export type ConnectCatalogReceiptWebsiteStatus = typeof ConnectCatalogReceiptWebsiteStatus[keyof typeof ConnectCatalogReceiptWebsiteStatus];
 
 
@@ -7117,6 +7229,7 @@ export interface ConnectCatalogReceipt {
   accepted: number;
   duplicate: boolean;
   internalListingsCreated: 0;
+  prices?: ConnectCatalogReceiptPrices;
   source?: 'WEBSITE';
   websiteStatus?: ConnectCatalogReceiptWebsiteStatus;
   /**

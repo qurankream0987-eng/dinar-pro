@@ -5,10 +5,13 @@
  *
  *   «استورد منتجات موقعي» / «أبي أبيع منتجات متجري عندك» → the connected catalog with each
  *       product's import readiness (verified price, currency, freshness, mode). Nothing is
- *       imported from chat: each import is confirmed on the Connect page with the owner's own
+ *       imported from words: the owner confirms each product in the card, with their own photo,
  *       stock and location (connect/catalog-import.ts).
  *   «خل الشراء من موقعي» → the current mode and what external purchase still needs. The mode is
- *       changed only on the Connect page (an explicit owner action), never from model text.
+ *       changed only by the owner's save in the card, never from model text.
+ *   «كتالوج كونكت», «وضع المشاركة», «اتفاقيات كونكت», «تقارير كونكت», «فريق كونكت» → the business
+ *       card on that section. The message holds the section's name only; the card reads the
+ *       signed-in account's own records live.
  *
  *   «روّج منتجات موقعي» / «روّج بطاقة موقعي 2» → the business's Connect cards that may be promoted
  *       (PR-4b, option A: they stay external), then the existing placement plan card for one of them.
@@ -22,9 +25,9 @@
  */
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq } from "drizzle-orm";
-import { businessProfiles, connectOffers, connectPartners, db } from "@workspace/db";
+import { businessProfiles, connectOffers, connectPartners, connectSites, db } from "@workspace/db";
 import { CONNECT_EXTERNAL_PURCHASE_MODES, CONNECT_INTERNAL_SALE_MODES, type ConnectParticipationMode } from "@workspace/api-zod/connect-platform";
-import { linkFlowReady, linkIntroSurface } from "../connect/link-flow";
+import { linkFlowReady, linkIntroSurface, serviceIntroSurface } from "../connect/link-flow";
 import { partnerView } from "../connect/partners";
 import { connectAccess, connectEnabled, CONNECT_TRIAL_ENDED_MESSAGE, markConnectTrialEndedNotice, startConnectTrial } from "../connect/access-gate";
 import { previewConnectImport } from "../connect/catalog-import";
@@ -46,11 +49,53 @@ const PROMOTE = new RegExp(String.raw`^(?:جاسم\s+)?(?:(?:ابي|ابغى|ا�
 const CONNECT_NAME = /(?:كونكت|كونيكت|connect)/iu;
 const JOIN_VERB = /(?:^|\s)(?:اريد|ابي|ابغي|ابغى|بدي|ودي|فعل|فعلي|شغل|شغلي|اطلب|اربط|اربطني|جرب|جربني|ابدا|ابدأ|اشترك|اشتراك|افتح لي|اعطني|عطني)(?:\s|$)/u;
 
+/** «عندي شركة توصيل وأريد أربطها»: linking a company's system. «سجّل شركة توصيل باسم …» stays with driver-turn.ts. */
+const SERVICE_COMPANY = /(?:^|\s)(?:ل|ب)?(?:شرك[هة]|شركتي|مكتب|مكتبي)\s+(?:(?:لل|ال)?(?:توصيل|شحن|نقل|طرود|خدمات)|لتوصيل|لشحن)/u;
+const SERVICE_VERB = /(?:^|\s)و?(?:ا?ربط|اربطها|نربطها?|ربطها?)(?:\s|$)/u;
+/** «خدمات شركتي», «أضف خدمة لشركتي»: the company's own services card (its key, its tools, what it opens to customers). */
+const SERVICES = /^(?:جاسم\s+)?(?:(?:اريد|ابي|ابغي|ابغى|بدي)\s+)?(?:(?:اعرض|افتح|ادر|ادار[هة]|اربط|وريني)\s+(?:لي\s+)?)?(?:(?:خدمات|نظام|ادوات)\s+(?:شركتي|مكتبي)|(?:اضف|اضاف[هة]|ضيف)\s+خدم[هة]\s+(?:ل|الى\s+)(?:شركتي|مكتبي))(?:\s+(?:في|على|ب|مع)\s*(?:جاسم|كونكت|جاسم كونكت))?$/u;
+export function connectServiceIntent(message: string): boolean {
+  const text = normalizeSearch(message).replace(/[؟?!.،,]/gu, " ").replace(/\s+/g, " ").trim();
+  return SERVICES.test(text) || text.length < 90 && SERVICE_COMPANY.test(text) && SERVICE_VERB.test(text) && !/سا[يئ]ق/u.test(text);
+}
+
+/** «اربط متجري», «أريد ربط متجري»: the owner's own store without its address yet; with an address it is a link to read. */
+const LINK_OWN = /^(?:جاسم\s+)?(?:(?:اريد|ابي|ابغي|ابغى|بدي|ودي|حاب|كيف)\s+(?:ان\s+)?)?(?:ا?ربط|اربطلي|اوصل|وصل)\s+(?:لي\s+)?(?:متجري|موقعي|محلي|نشاطي)(?:\s+(?:الالكتروني|عندك|عندكم|معك|معكم|بجاسم|مع جاسم|في جاسم))*$/u;
+
 /** «أريد جاسم كونكت», «فعّل لي كونكت», «اربط نشاطي بكونكت»: the account asks Jassim for Connect. */
 export function connectJoinIntent(message: string): boolean {
   const text = normalizeSearch(message).replace(/[؟?!.،,]/gu, " ").replace(/\s+/g, " ").trim();
+  if (connectServiceIntent(message) || LINK_OWN.test(text)) return true;
   return CONNECT_NAME.test(text) && JOIN_VERB.test(text) && !/(?:ما هو|شو هو|ايش هو|وش هو|ماذا|كيف يعمل|ما الفرق)/u.test(text);
 }
+
+/** The business card's sections and the words that open each. */
+const NAMED_STORE = String.raw`(?:كونكت|كونيكت|connect|متجري|موقعي|نشاطي|شركتي)`;
+const OPEN_VERB = String.raw`^(?:جاسم\s+)?(?:(?:اريد|ابي|ابغي|ابغى|بدي)\s+)?(?:(?:اعرض|افتح|وريني|ادر|ادار[هة]|شوف|هات)\s+(?:لي\s+)?)?`;
+const STORE_SECTIONS: [RegExp, ConnectStoreSection][] = [
+  [new RegExp(String.raw`${OPEN_VERB}(?:(?:اربط|زامن|حدث)\s+)?كتالوج\s+${NAMED_STORE}$`, "iu"), "CATALOG"],
+  [new RegExp(String.raw`${OPEN_VERB}(?:(?:غير|تغيير|بدل|اختر)\s+)?(?:وضع|طريق[هة])\s+(?:ال)?مشارك[هة](?:\s+(?:في\s+)?${NAMED_STORE})?$`, "iu"), "MODE"],
+  [new RegExp(String.raw`${OPEN_VERB}(?:اتفاقيات|اتفاقات|اتفاقي[هة]|اتفاق)\s+(?:العمول[هة]\s+)?(?:كونكت|كونيكت|connect)$|${OPEN_VERB}(?:اتفاقيات|اتفاقي[هة])\s+العمول[هة]$`, "iu"), "AGREEMENTS"],
+  [new RegExp(String.raw`${OPEN_VERB}(?:تقارير|تقرير)\s+(?:كونكت|كونيكت|connect)$`, "iu"), "REPORTS"],
+  [new RegExp(String.raw`${OPEN_VERB}(?:صلاحيات\s+)?فريق\s+${NAMED_STORE}$`, "iu"), "TEAM"],
+];
+export type ConnectStoreSection = "CATALOG" | "MODE" | "AGREEMENTS" | "REPORTS" | "TEAM";
+export function connectStoreSection(message: string): ConnectStoreSection | undefined {
+  const text = normalizeSearch(message).replace(/[؟?!.،,]/gu, " ").replace(/\s+/g, " ").trim();
+  return STORE_SECTIONS.find(([pattern]) => pattern.test(text))?.[1];
+}
+const SECTION_PROMPT: Record<ConnectStoreSection, string> = {
+  CATALOG: "هذا كتالوج متجرك: انشر منه ما تريد بيعه داخل جاسم، أو أضف مصدرًا يُقرأ منه.",
+  MODE: "هنا تختار أين يشتري زبائنك: من موقعك، أو داخل جاسم، أو كليهما.",
+  AGREEMENTS: "هذه اتفاقيات العمولة المعروضة على نشاطك. لا تسري نسخة قبل قبولك لها.",
+  REPORTS: "هذه تقارير نشاطك من جاسم كونكت.",
+  TEAM: "هنا تحدد ما يراه فريقك من كونكت، للقراءة فقط.",
+};
+/** The answer carries the card, opened on one section. */
+const withStoreCard = (turn: Turn, section: ConnectStoreSection): Turn => {
+  const result = turn.result as Turn["result"] & { advice?: object };
+  return { ...turn, result: { ...result, advice: { ...result.advice, connectStore: section } } as ToolResult };
+};
 
 const PROFILE = /(?:ملف\s+(?:ال)?قدرات|قدرات\s+نشاطي|(?:وش|ايش|ماذا|شو)\s+يقدم\s+نشاطي)/u;
 const KIND_SET = /^(?:جاسم\s+)?(?:نوع|تصنيف)\s+نشاطي\s+(?:هو\s+)?(.+)$/u;
@@ -80,28 +125,47 @@ export function connectMerchantIntent(message: string): "IMPORT" | "EXTERNAL" | 
   if (PROMOTE.test(text)) return "PROMOTE";
   if (IMPORT.test(text)) return "IMPORT";
   if (EXTERNAL.test(text)) return "EXTERNAL";
-  if (connectJoinIntent(message)) return "JOIN";
+  // «اربط متجري» from an account is the store-connection review (provider-turn), a command of its own.
+  if (connectJoinIntent(message) && !(LINK_OWN.test(text) && /متجري|محلي/u.test(text))) return "JOIN";
   return undefined;
 }
 
 const dayLabel = (date: Date) => date.toLocaleDateString("ar-u-nu-latn", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+
+/** The account owns a business here with a site whose ownership is proven now. */
+async function ownsProvenSite(actorId: string, marketId: string): Promise<boolean> {
+  const [row] = await db.select({ id: connectSites.id }).from(connectSites)
+    .innerJoin(connectPartners, eq(connectPartners.id, connectSites.partnerId))
+    .innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId))
+    .where(and(eq(businessProfiles.ownerUserId, actorId), eq(connectPartners.marketId, marketId), eq(connectSites.status, "VERIFIED"))).limit(1);
+  return Boolean(row);
+}
 
 /**
  * The account asks Jassim for Connect (owner decision 2026-12-22): a signed-in account without
  * Go/Pro gets its one three-day trial now; a guest is asked to register; a finished trial is told
  * to subscribe. The trial is written once per account; nothing else is created or charged.
  */
-export async function connectJoinTurn(input: { actorId?: string; market: Market }): Promise<Turn> {
-  const inChat = linkFlowReady();
+export async function connectJoinTurn(input: { actorId?: string; market: Market; message?: string }): Promise<Turn> {
+  const service = Boolean(input.message && connectServiceIntent(input.message));
+  const proven = service && Boolean(input.actorId) && (await ownsProvenSite(input.actorId!, input.market.id));
+  const inChat = !service && linkFlowReady();
   // The card with the link field comes with the answer. A bare link sent next is read as that link; any other message is ordinary talk.
   const withLinkCard = (turn: Turn): Turn => {
+    if (service) {
+      const result = turn.result as Turn["result"] & { advice?: object };
+      // A company whose site is proven works in the services card; before that its first step is the site's link.
+      return { ...turn, result: { ...result, ...(proven
+        ? { advice: { ...result.advice, connectServices: true } }
+        : { advice: { ...result.advice, ...(linkFlowReady() ? { linkAwaitingUrl: true } : {}) }, displaySurface: serviceIntroSurface() }) } as ToolResult };
+    }
     if (!inChat) return turn;
     const result = turn.result as Turn["result"] & { advice?: object };
     return { ...turn, result: { ...result, advice: { ...result.advice, linkAwaitingUrl: true }, displaySurface: linkIntroSurface() } as ToolResult };
   };
   if (!input.actorId) return advice("سجّل حسابًا في جاسم أولًا، ثم اطلب مني جاسم كونكت لتحصل على تجربة مجانية ثلاثة أيام. لم يُنشأ شيء.");
   const before = await connectAccess(input.actorId, input.market);
-  const open = inChat ? "ضع رابط متجرك في البطاقة لأفحصه، أو أكمل حديثك معي في أي شيء." : "افتح صفحة «جاسم كونكت» لتضيف نشاطك وتربط نظامك.";
+  const open = proven ? "من هذه البطاقة تضيف خدمات شركتك، وتحفظ مفتاح نظامك، وتختار ما تفتحه للزبائن." : service ? "ابدأ برابط موقع شركتك، وبعد موافقتك واعتمادها يقترحها جاسم على من يحتاج خدمتها." : inChat ? "ضع رابط متجرك في البطاقة لأفحصه، أو أكمل حديثك معي في أي شيء." : "افتح صفحة «جاسم كونكت» لتضيف نشاطك وتربط نظامك.";
   if (before.via === "GATE_OFF") return withLinkCard(advice(`جاسم كونكت مفتوح لحسابك الآن. ${open}`));
   if (before.via === "PLAN") return withLinkCard(advice(`اشتراكك في جاسم جو أو جاسم برو يشمل جاسم كونكت. ${open}`));
   if (before.via === "TRIAL") return withLinkCard(advice(`تجربتك المجانية لجاسم كونكت مستمرة حتى ${dayLabel(before.endsAt)}. ${open}`));
@@ -132,7 +196,7 @@ async function profileTurn(partnerId: string, lead?: string): Promise<Turn> {
         const inputs = offer.inputs.length ? ` — يحتاج: ${offer.inputs.map((slot) => `${SLOT_LABELS[slot]}${offer.requiredInputs.includes(slot) ? "" : " (اختياري)"}`).join("، ")}` : "";
         return `${index + 1}. ${offer.label}${via}${inputs}`;
       })
-    : ["لا يقدّم نشاطك شيئًا عبر جاسم كونكت بعد: اعتمد أدوات موصلك وامنحها الصلاحيات من صفحة جاسم كونكت."];
+    : ["لا يقدّم نشاطك شيئًا عبر جاسم كونكت بعد: اكتب «خدمات شركتي» لتربط نظامك وتفتح خدماته."];
   const hint = profile.kindHint;
   const hintLine = hint.source === "OWNER" ? `نوع نشاطك: «${hint.label}» (ثبّتّه أنت).` : `أقترح أن نوع نشاطك «${hint.label}». أكّده أو غيّره.`;
   const options = [
@@ -148,6 +212,8 @@ async function profileTurn(partnerId: string, lead?: string): Promise<Turn> {
 const NO_PARTNER = "متجرك غير مربوط بجاسم كونكت بعد. الربط مجاني: افتح صفحة «جاسم كونكت»، أضف نشاطك وموقعك، وأثبت ملكية النطاق بسجل DNS — رابط الموقع وحده ليس إثباتًا للملكية، ولن أطلب منك كلمة مرور متجرك أبدًا.";
 
 export async function executeConnectMerchantTurn(input: { actorId?: string; market: Market; message: string }): Promise<Turn | null> {
+  const section = connectStoreSection(input.message);
+  if (section) return input.actorId ? withStoreCard(advice(SECTION_PROMPT[section]), section) : advice("سجّل الدخول أولًا لأعرض لك نشاطك.");
   const intent = connectMerchantIntent(input.message);
   if (!intent) return null;
   if (intent === "JOIN") return connectEnabled() ? connectJoinTurn(input) : null;
@@ -207,23 +273,23 @@ export async function executeConnectMerchantTurn(input: { actorId?: string; mark
     const external = view.participation.externalPurchase;
     const included = CONNECT_EXTERNAL_PURCHASE_MODES.includes(mode);
     const state = !included
-      ? "وضعك الحالي «البيع داخل جاسم» لا يشمل الشراء من موقعك. غيّر الوضع إلى «الشراء من موقع التاجر» أو «المختلط» من صفحة جاسم كونكت."
+      ? "وضعك الحالي «البيع داخل جاسم» لا يشمل الشراء من موقعك. غيّر الوضع من هذه البطاقة."
       : external.enabled
         ? "الشراء من موقعك مفعّل: بطاقات منتجاتك تفتح صفحة المنتج في موقعك الموثّق، والدفع يتم هناك."
         : `اخترت الشراء من موقعك، لكنه غير مفعّل بعد: ${external.requirements.join(" ")}`;
-    return advice(`${state} فتح الرابط وحده ليس بيعًا، ولا تُستحق عليه عمولة إلا باتفاق مقبول وتحويل موثّق.`);
+    return withStoreCard(advice(`${state} فتح الرابط وحده ليس بيعًا، ولا تُستحق عليه عمولة إلا باتفاق مقبول وتحويل موثّق.`), "MODE");
   }
 
-  // IMPORT: read-only readiness per product; the import itself is confirmed on the Connect page.
+  // IMPORT: read-only readiness per product; the owner confirms each import in the card.
   if (!CONNECT_INTERNAL_SALE_MODES.includes(mode))
-    return advice("وضعك الحالي «الشراء من موقع التاجر» لا يشمل البيع داخل جاسم. لبيع منتجات متجرك هنا اختر «البيع داخل جاسم» أو «المختلط» من صفحة جاسم كونكت، ثم استورد كل منتج بتأكيدك.");
+    return withStoreCard(advice("وضعك الحالي «الشراء من موقع التاجر» لا يشمل البيع داخل جاسم. لبيع منتجات متجرك هنا اختر من البطاقة البيع داخل جاسم أو الوضعين معًا، ثم استورد كل منتج بتأكيدك."), "MODE");
   const catalog = await db
     .select({ id: connectOffers.id })
     .from(connectOffers)
     .where(and(eq(connectOffers.partnerId, own.id), eq(connectOffers.status, "PUBLISHED")))
     .orderBy(desc(connectOffers.sourceCheckedAt))
     .limit(5);
-  if (!catalog.length) return advice("لم أقرأ أي منتج من متجرك بعد. اربط مصدر الكتالوج (ملف المنتجات أو الواجهة أو صفحة المنتج) من صفحة جاسم كونكت ثم حدّثه.");
+  if (!catalog.length) return withStoreCard(advice("لم أقرأ أي منتج من متجرك بعد. أضف مصدر الكتالوج (ملف المنتجات أو الواجهة أو صفحة المنتج) من هذه البطاقة، ثم زامنه بعد اعتماده."), "CATALOG");
   const lines: string[] = [];
   for (const [index, row] of catalog.entries()) {
     const preview = await previewConnectImport({ actorId: input.actorId, market: input.market, partnerId: own.id, offerId: row.id });
@@ -231,7 +297,7 @@ export async function executeConnectMerchantTurn(input: { actorId?: string; mark
     const status = preview.alreadyImportedListingId ? "مستورد مسبقًا" : preview.canImport ? "جاهز للاستيراد" : preview.blockers[0]?.message ?? "غير جاهز";
     lines.push(`${index + 1}. «${preview.title.slice(0, 60)}» — ${price} — ${status}`);
   }
-  return advice(
-    `منتجات متجرك المقروءة عبر جاسم كونكت:\n${lines.join("\n")}\nالاستيراد مجاني ويتم لكل منتج من صفحة جاسم كونكت بتأكيدك: السعر من متجرك الموثّق، أما الكمية والموقع وطريقة التسليم فتحددها أنت. لا أنشر شيئًا من المحادثة دون تأكيدك.`,
-  );
+  return withStoreCard(advice(
+    `منتجات متجرك المقروءة عبر جاسم كونكت:\n${lines.join("\n")}\nالاستيراد مجاني ويتم لكل منتج من هذه البطاقة بتأكيدك: السعر من متجرك الموثّق، أما الصورة والكمية والموقع وطريقة التسليم فتحددها أنت. لا أنشر شيئًا دون تأكيدك.`,
+  ), "CATALOG");
 }

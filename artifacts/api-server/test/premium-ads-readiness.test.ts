@@ -13,12 +13,13 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { businessSubscriptions, commercialPolicies, db, markets, pool, promotionProducts } from "@workspace/db";
-import { account, request, server } from "./ads-harness";
+import { birdCampaigns, promotionCampaigns, businessSubscriptions, commercialPolicies, db, markets, pool, promotionProducts } from "@workspace/db";
+import { account, conversation, publish, request, server, turn } from "./ads-harness";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { DEFAULT_SUBSCRIPTION_PLANS_POLICY } from "../src/lib/subscription-plans";
-import { premiumAdsAllowed, premiumAdsReadiness, PREMIUM_ADS_REFUSAL } from "../src/lib/premium-ads-gate";
+import { BIRD_ONCE_USED_REFUSAL, birdCampaignAllowed, premiumAdsAllowed, premiumAdsReadiness, PREMIUM_ADS_REFUSAL } from "../src/lib/premium-ads-gate";
 import { serveAutomaticBird } from "../src/lib/ads/jassim-bird";
+import { wantsJassimPlan } from "../src/ai/intent";
 import { marketFor } from "../src/lib/markets";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
@@ -96,4 +97,45 @@ test("PR8-04 Free is refused with the plan text, Go passes, playing the Bird sta
   } finally {
     gate(false);
   }
+});
+
+test("PR8-05 a registered account without a plan buys ONE Bird campaign; the second asks for a plan (DINAR_BIRD_ONCE_FOR_REGISTERED)", async () => {
+  gate(true);
+  try {
+    const free = await account("pr8-once");
+    delete process.env.DINAR_BIRD_ONCE_FOR_REGISTERED;
+    assert.equal((await birdCampaignAllowed(free.id, market)).allowed, false, "flag off: Go/Pro only, as before");
+    process.env.DINAR_BIRD_ONCE_FOR_REGISTERED = "true";
+    assert.deepEqual(await birdCampaignAllowed(free.id, market), { allowed: true, once: true });
+    const listingId = await publish(free, `PR8 طائر ${randomUUID().slice(0, 4)}`, "5");
+    const row = (status: string) => ({ id: randomUUID(), sellerId: free.id, marketId: "JO", listingId, status });
+    const cancelled = row("CANCELLED");
+    await db.insert(birdCampaigns).values(cancelled as any);
+    assert.equal((await birdCampaignAllowed(free.id, market)).allowed, true, "a cancelled draft is not the one campaign");
+    // A paid (live) campaign carries its promotion campaign, dates, price and reward (bird_campaigns_live_paid).
+    const campaignId = randomUUID();
+    await db.insert(promotionCampaigns).values({ id: campaignId, sellerId: free.id, marketId: "JO", subjectKind: "LISTING", listingId, currencyCode: "JOD", totalMinor: 500, itemsCount: 1, idempotencyKey: `pr8-once-${randomUUID()}` } as any);
+    const first = { ...row("ACTIVE"), campaignId, startsAt: new Date(), endsAt: new Date(Date.now() + 3 * 86_400_000), priceMinor: 500, priceCurrency: "JOD", rewardKind: "COUPON", inventoryTotal: 3 };
+    await db.insert(birdCampaigns).values(first as any);
+    assert.deepEqual(await birdCampaignAllowed(free.id, market, first.id), { allowed: true, once: true }, "the one campaign itself is not counted against itself");
+    assert.deepEqual(await birdCampaignAllowed(free.id, market), { allowed: false, message: BIRD_ONCE_USED_REFUSAL });
+    // In the conversation: buying a second one shows the plans card with the plain reason.
+    const chat = await conversation(free);
+    const second = await turn(free, chat, "جاسم اشتري لي حملة جاسم الطائر");
+    assert.match(JSON.stringify(second), /استخدمت حملة جاسم الطائر/);
+    // A new registered account without a plan gets its one campaign's draft from the same words.
+    const fresh = await account("pr8-once-first");
+    await publish(fresh, `PR8 أول ${randomUUID().slice(0, 4)}`, "5");
+    const draft = await turn(fresh, await conversation(fresh), "جاسم اشتري لي حملة جاسم الطائر");
+    assert.doesNotMatch(JSON.stringify(draft), /متاح لمشتركي جاسم جو|استخدمت حملة/, JSON.stringify(draft).slice(0, 600));
+    assert.equal((await db.select({ id: birdCampaigns.id }).from(birdCampaigns).where(and(eq(birdCampaigns.sellerId, fresh.id), eq(birdCampaigns.status, "DRAFT")))).length, 1, "its draft waits for the card's confirmation and payment");
+  } finally {
+    delete process.env.DINAR_BIRD_ONCE_FOR_REGISTERED;
+    gate(false);
+  }
+});
+
+test("PR8-06 «جاسم ادفع لي الاشتراك» asks for the plans card, whose buttons confirm each price", () => {
+  for (const said of ["جاسم ادفع لي الاشتراك", "ادفع اشتراك جو", "جاسم جدد اشتراكي"]) assert.equal(wantsJassimPlan(said), true, said);
+  for (const said of ["جاسم ادفع لي", "ادفع للبائع", "ما بدي اشترك"]) assert.equal(wantsJassimPlan(said), false, said);
 });

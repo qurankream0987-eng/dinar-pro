@@ -6,6 +6,7 @@ import { ConnectNetwork } from "./network";
 import { connectError, validateExternalUrl } from "./provider-registry";
 import { connectOfferDestination, connectDigest } from "./partners";
 import { parseBoundedConnectProviderJson } from "./catalog-document";
+import { storePhotoUrl } from "./store-photo";
 import { WebsiteCatalogCandidate, WebsiteObservationSchema, type WebsiteObservation } from "./website-observation";
 type ObjectValue = Record<string, unknown>;
 const object = (value: unknown): ObjectValue | null => value !== null && typeof value === "object" && !Array.isArray(value) ? value as ObjectValue : null;
@@ -26,6 +27,19 @@ function availability(value: unknown): "AVAILABLE" | "UNAVAILABLE" | "UNKNOWN" {
   if (term(value, "InStock")) return "AVAILABLE";
   if (term(value, "OutOfStock") || term(value, "SoldOut")) return "UNAVAILABLE";
   return "UNKNOWN";
+}
+/** One offer per variant (as Shopify themes print them): one shared price is the product's price, else it stays unknown. */
+function sharedOffer(list: unknown[]): Record<string, unknown> | null {
+  const offers = list.slice(0, 250).map(object);
+  const first = offers[0];
+  if (offers.length === 1) return first ?? null;
+  if (!first || list.length > 250 || !offers.every((offer) => offer && offer.price !== undefined && String(offer.price) === String(first.price) && offer.priceCurrency === first.priceCurrency && offer["@type"] === first["@type"])) return null;
+  return offers.find((offer) => availability(offer!.availability) === "AVAILABLE") ?? first;
+}
+/** A price range whose two ends are equal is one price. */
+function oneOffer(offer: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (!offer || !term(offer["@type"], "AggregateOffer") || offer.lowPrice === undefined || String(offer.lowPrice) !== String(offer.highPrice)) return offer;
+  return { ...offer, "@type": "Offer", price: offer.lowPrice };
 }
 /** Pure HTML/JSON-LD inspection: parse5 never fetches resources or executes JS. */
 export function inspectWebsiteCatalog(html: string, policy: { hostname: string; allowedPathPrefixes: string[]; categoryId: string }): Pick<WebsiteObservation, "items" | "skipped"> {
@@ -50,7 +64,7 @@ export function inspectWebsiteCatalog(html: string, policy: { hostname: string; 
     }
     if ("childNodes" in node) for (const child of node.childNodes) stack.push({ node: child, depth: depth + 1 });
   }
-  const byId = new Map<string, WebsiteObservation["items"][number]>(), ambiguous = new Set<string>(); let skipped = 0;
+  const byId = new Map<string, WebsiteObservation["items"][number]>(), ambiguous = new Set<string>(), photos = new Map<string, string>(); let skipped = 0;
   const safePath = (raw: unknown): string | null => {
     if (typeof raw !== "string") return null;
     try {
@@ -60,11 +74,13 @@ export function inspectWebsiteCatalog(html: string, policy: { hostname: string; 
       return url.pathname;
     } catch { return null; }
   };
+  // A variant's own address is its product's page with the choice in the query («?Size=M»): the price is this product's.
+  const variantOf = (raw: unknown, targetPath: string) => typeof raw === "string" && /^[^?#]+\?[^#]*$/u.test(raw) && safePath(raw.split("?")[0]) === targetPath;
   for (const script of scripts) {
     let root: unknown;
     try {
       root = parseBoundedConnectProviderJson(script, (key, value, primitive) =>
-        key === "price" && typeof value === "number" ? primitive?.source ?? null : value);
+        ["price", "lowPrice", "highPrice"].includes(key) && typeof value === "number" ? primitive?.source ?? null : value);
     } catch { skipped++; continue; }
     const pending: { value: unknown; knownContext: boolean }[] = [{ value: root, knownContext: false }];
     while (pending.length) {
@@ -85,14 +101,14 @@ export function inspectWebsiteCatalog(html: string, policy: { hostname: string; 
       const product = !!group || types.some(type => term(type, "Product")), service = !group && types.some(type => term(type, "Service"));
       if (product || service) {
         const title = text(node.name, 180);
-        const rawOffer = group ? groupOffer : Array.isArray(node.offers) ? (node.offers.length === 1 ? object(node.offers[0]) : null) : object(node.offers);
+        const rawOffer = group ? groupOffer : Array.isArray(node.offers) ? sharedOffer(node.offers) : oneOffer(object(node.offers));
         const offer = rawOffer && (rawOffer["@type"] === undefined || term(rawOffer["@type"], "Offer")) ? rawOffer : null;
         const targetPath = safePath(node.url) ?? safePath(offer?.url) ?? (group ? safePath(variants[0]?.url)?.split("?")[0] : undefined);
         if (!knownContext || product === service || !title || title.length < 2 || !targetPath) { skipped++; }
         else {
           const externalId = "web." + createHash("sha256").update(`https://${policy.hostname}${targetPath}`).digest("hex");
           if (ambiguous.has(externalId)) { skipped++; continue; }
-          const sourceOffer = offer && (!Object.hasOwn(offer, "@context") || context(offer["@context"])) && (!Object.hasOwn(offer, "url") || safePath(offer.url)) ? offer : null;
+          const sourceOffer = offer && (!Object.hasOwn(offer, "@context") || context(offer["@context"])) && (!Object.hasOwn(offer, "url") || safePath(offer.url) || variantOf(offer.url, targetPath)) ? offer : null;
           const brandObject = object(node.brand);
           const brand = text(node.brand, 300) ?? (brandObject && (!Object.hasOwn(brandObject, "@context") || context(brandObject["@context"])) ? text(brandObject.name, 300) : null);
           const candidate = WebsiteCatalogCandidate.safeParse({ externalId, kind: product ? "PRODUCT" : "SERVICE", title,
@@ -102,6 +118,8 @@ export function inspectWebsiteCatalog(html: string, policy: { hostname: string; 
             attributes: [{ label: "رمز المزوّد", value: text(node.sku ?? node.productGroupID, 300) }, { label: "العلامة", value: brand }],
             ...(groupOptions ? { options: groupOptions } : {}),
           });
+          const photo = storePhotoUrl(node.image ?? variants[0]?.image, policy.hostname);
+          if (photo && !photos.has(externalId)) photos.set(externalId, photo);
           if (!candidate.success) skipped++;
           else {
             const prior = byId.get(externalId);
@@ -115,7 +133,8 @@ export function inspectWebsiteCatalog(html: string, policy: { hostname: string; 
       for (const [key, value] of Object.entries(node)) if (key !== "@context" && !(group && key === "hasVariant")) pending.push({ value, knownContext });
     }
   }
-  return { items: [...byId.values()], skipped };
+  // Beside the item, never part of telling two items apart.
+  return { items: [...byId.values()].map(item => (photos.has(item.externalId) ? { ...item, imageUrl: photos.get(item.externalId)! } : item)), skipped };
 }
 /**
  * Pure, Connect buy window (DINAR_CONNECT_BUY_WINDOW): on a Shopify page, the variant number of each

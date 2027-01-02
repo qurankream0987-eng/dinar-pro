@@ -9,6 +9,7 @@
  * simulated (TEST_NO_TRANSFER) payment adapter. The payload is rebuilt from live server
  * state on every read; the client only renders it.
  */
+import { readyOffer } from "./quick-promote";
 import { refreshBirdPayload } from "./jassim-bird-turn";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, gt, sql } from "drizzle-orm";
@@ -373,6 +374,9 @@ async function promotionSentenceOnSurface(input: PromotionTurnInput & { actorId:
     return adsNoticeTurn(input.actorId, "الترويج المدفوع غير مفعّل في هذه البيئة. لم يتغير شيء.", "DISABLED");
   const outcome = await adsCampaignConversationTurn({ conversationId: input.conversationId, actorId: input.actorId, market: input.market, message: input.message, forced });
   if (!outcome) return null;
+  // The same ready offer as on the Ads path, whichever way the sentence was worded.
+  const ready = forced.kind === "OPEN" ? await readyOffer(outcome, input) : null;
+  if (ready) return ready;
   // A stop request rides beside the same assistant message, exactly as on the Ads path itself.
   return outcome.pendingStop
     ? { ...outcome.turn, result: { ...outcome.turn.result, query: { ...outcome.turn.result.query, adsPendingStop: outcome.pendingStop } } }

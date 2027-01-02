@@ -94,13 +94,14 @@ async function deliver(type: string, data: Record<string, unknown>, opts: { id?:
   const r = await fetch(`${base}/billing/whop/webhook`, { method: "POST", headers: { "content-type": "application/json", "webhook-id": id, "webhook-timestamp": timestamp, "webhook-signature": `v1,${signature}` }, body: raw });
   return { id, status: r.status, body: await r.json() };
 }
-const jod = (amount: string) => ({ amount, currency: "jod", decimals: 3 });
+/** The provider takes no dinars: 5.000 JOD is charged as 7.05 dollars. */
+const usd = (amount: string) => ({ amount, currency: "usd", decimals: 2 });
 function pay(promotionId: string, userId: string, opts: { amount?: string; status?: string; currency?: string; kind?: string } = {}) {
   const id = `pay_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
-  const amount = opts.amount ?? "5.000";
+  const amount = opts.amount ?? "7.05";
   payments.set(id, {
     id, status: opts.status ?? "paid", billing_reason: "one_time", membership_id: null, account_id: ACCOUNT,
-    subtotal: { ...jod(amount), currency: opts.currency ?? "jod" }, total: { ...jod(amount), currency: opts.currency ?? "jod" }, refunded_amount: jod("0.000"),
+    subtotal: { ...usd(amount), currency: opts.currency ?? "usd" }, total: { ...usd(amount), currency: opts.currency ?? "usd" }, refunded_amount: usd("0.00"),
     metadata: { kind: opts.kind ?? "JASSIM_PROMOTION", jassim_promotion_id: promotionId, jassim_user_id: userId },
   });
   return id;
@@ -139,7 +140,7 @@ test("AP-02 every gate must be open: provider, market policy, currency, legal ap
   uninstall = installWhopBilling({ environment: "sandbox", apiKey: "test-key-not-real", webhookSecret: SECRET, accountId: ACCOUNT, plans: {} }, transport);
   assert.equal(((await whopPromotionAvailability(JO)) as any).code, "POLICY_DISABLED", "default policy is DISABLED");
   await appendCommercialPolicy({ marketId: "JO", policy: { advertisingBillingActivation: "PROVIDER_DIRECT" }, actorId: admin.id });
-  assert.deepEqual(await whopPromotionAvailability(JO), { available: true, providerKey: "whop", displayName: "Whop" });
+  assert.deepEqual(await whopPromotionAvailability(JO), { available: true, providerKey: "whop", displayName: "مزوّد الدفع" });
   for (const unsupported of ["IQD", "SYP", "LBP", "YER"])
     assert.equal(((await whopPromotionAvailability({ ...JO, currencyCode: unsupported })) as any).code, "CURRENCY_UNSUPPORTED", unsupported);
   // A deployed environment enforces the legal gate: without an approved legal file, payments stay closed.
@@ -172,9 +173,9 @@ test("AP-03 checkout: server price snapshot, inline one-time plan, idempotent, o
   assert.equal(sent.idempotencyKey, `jassim-promotion-${pending}`);
   assert.deepEqual(sent.body.metadata, { kind: "JASSIM_PROMOTION", jassim_promotion_id: pending, jassim_user_id: seller.id });
   assert.equal(sent.body.plan.company_id, ACCOUNT);
-  assert.equal(sent.body.plan.currency, "jod");
+  assert.equal(sent.body.plan.currency, "usd");
   assert.equal(sent.body.plan.plan_type, "one_time");
-  assert.equal(sent.body.plan.initial_price, 5, "5.000 JOD from the server snapshot");
+  assert.equal(sent.body.plan.initial_price, 7.05, "5.000 JOD in dollars, from the server snapshot");
   checkoutId = (await row(pending)).paymentReference!;
   const stored = await row(pending);
   assert.deepEqual([stored.status, stored.paymentMode, stored.paymentStatus, stored.paymentSource, stored.priceMinorSnapshot, stored.currencyCodeSnapshot], ["PENDING_PAYMENT", "PROVIDER_LIVE", "PROVIDER_PENDING", "PROVIDER_DIRECT", 5_000, "JOD"]);
@@ -191,9 +192,9 @@ test("AP-03 checkout: server price snapshot, inline one-time plan, idempotent, o
 test("AP-04 a signed payment activates only after Whop's own state matches; forged, mismatched and duplicate events change nothing", async () => {
   const forged = await deliver("payment.succeeded", { id: pay(pending, seller.id) }, { secret: `ws_${"ee".repeat(32)}` });
   assert.equal(forged.status, 401);
-  const wrongAmount = await deliver("payment.succeeded", { id: pay(pending, seller.id, { amount: "1.000" }) });
+  const wrongAmount = await deliver("payment.succeeded", { id: pay(pending, seller.id, { amount: "5.00" }) });
   assert.equal(wrongAmount.body.failureCode, "AMOUNT_MISMATCH_REVIEW");
-  const wrongCurrency = await deliver("payment.succeeded", { id: pay(pending, seller.id, { currency: "usd" }) });
+  const wrongCurrency = await deliver("payment.succeeded", { id: pay(pending, seller.id, { currency: "jod" }) });
   assert.equal(wrongCurrency.body.failureCode, "AMOUNT_MISMATCH_REVIEW");
   const wrongOwner = await deliver("payment.succeeded", { id: pay(pending, stranger.id) });
   assert.equal(wrongOwner.body.failureCode, "OWNER_MISMATCH");
@@ -232,10 +233,10 @@ test("AP-05 dispute pauses, a partial refund changes nothing, a full refund ends
   assert.equal(disputed.body.outcome, "APPLIED");
   assert.deepEqual([(await row(pending)).status, (await row(pending)).paymentStatus], ["PAUSED", "PROVIDER_DISPUTED"]);
   assert.ok(!(await heroIds()).includes(phone), "disputed money never serves");
-  payments.set(good, { ...payments.get(good)!, refunded_amount: jod("2.000") });
+  payments.set(good, { ...payments.get(good)!, refunded_amount: usd("2.00") });
   const partial = await deliver("refund.updated", { id: `rfd_a${run}`, status: "succeeded", payment: { id: good } });
   assert.equal(partial.body.failureCode, "PARTIAL_REFUND_FOR_REVIEW");
-  payments.set(good, { ...payments.get(good)!, refunded_amount: jod("5.000") });
+  payments.set(good, { ...payments.get(good)!, refunded_amount: usd("7.05") });
   const full = await deliver("refund.updated", { id: `rfd_b${run}`, status: "succeeded", payment: { id: good } });
   assert.equal(full.body.outcome, "APPLIED");
   const ended = await row(pending);
@@ -249,7 +250,7 @@ test("AP-06 a payment for a cancelled checkout is never served and is flagged fo
   const cancelled = await request(`/promotions/${id}/actions`, "POST", { action: "CANCEL" }, seller.cookie);
   assert.ok([200, 409].includes(cancelled.status), cancelled.raw);
   if (cancelled.status !== 200) await db.update(listingPromotions).set({ status: "CANCELLED", endedAt: new Date() }).where(eq(listingPromotions.id, id));
-  const late = await deliver("payment.succeeded", { id: pay(id, seller.id, { amount: "3.000" }) });
+  const late = await deliver("payment.succeeded", { id: pay(id, seller.id, { amount: "4.23" }) });
   assert.equal(late.body.failureCode, "PAID_AFTER_CANCEL_REFUND_REVIEW");
   assert.equal((await row(id)).status, "CANCELLED");
   const unrelated = await deliver("payment.succeeded", { id: pay(randomUUID(), seller.id, { kind: "OTHER" }) });
@@ -268,7 +269,7 @@ test("AP-06 a payment for a cancelled checkout is never served and is flagged fo
   const early2 = await request("/commercial/promotion-payments/checkouts", "POST", { productId: vip, listingId: laptop, idempotencyKey: `k-${randomUUID()}` }, seller.cookie);
   const early2Id = early2.data.promotion.id;
   const early2Pay = pay(early2Id, seller.id);
-  payments.set(early2Pay, { ...payments.get(early2Pay)!, refunded_amount: jod("5.000") });
+  payments.set(early2Pay, { ...payments.get(early2Pay)!, refunded_amount: usd("7.05") });
   const refundedFirst = await deliver("refund.updated", { id: `rfd_early${run}`, status: "succeeded", payment: { id: early2Pay } });
   assert.equal(refundedFirst.body.outcome, "APPLIED");
   const delayed2 = await deliver("payment.succeeded", { id: early2Pay });
@@ -310,6 +311,40 @@ test("AP-07 conversation: the review says real payment via Whop and «نعم» r
   assert.deepEqual([created.status, created.paymentSource, created.listingId], ["PENDING_PAYMENT", "PROVIDER_DIRECT", laptop]);
   const balance = await request("/commercial/balance", "GET", undefined, seller.cookie);
   assert.equal(balance.data.spentMinor ?? 0, 0, "the test balance is never charged for a Whop promotion");
+
+  // Left without paying: every way back reaches the same payment, and nothing new is created.
+  const reopened = async (message: string) => {
+    const again = await turn(message);
+    assert.equal(again.commerce.promotionCheckout?.promotionId, created.id, `${message}: ${again.body}`);
+    assert.equal(again.commerce.promotionCheckout.url, confirmed.commerce.promotionCheckout.url, message);
+    assert.match(again.body, /لم يُخصم شيء/);
+  };
+  await turn("مرحبا");
+  await reopened("أكمل دفع الترويج");
+  await reopened("كمّل دفع الاعلان المميز");
+  await reopened("أكمل الدفع");
+  await turn("مرحبا");
+  t = await turn("أريد إعلان مميز");
+  for (let i = 0; i < 4 && !t.commerce.review && !t.commerce.promotionCheckout; i++) {
+    const titles = (t.commerce.listings ?? []).map((l: any) => l.title as string);
+    t = await turn(titles.length ? `الإعلان رقم ${titles.findIndex((title: string) => title.includes("ماك بوك")) + 1}` : "الخيار 1");
+  }
+  assert.equal(t.commerce.promotionCheckout?.promotionId, created.id, `asking again continues the same payment: ${t.body}`);
+  const listed = await turn("حملاتي");
+  assert.match(listed.body, /ماك بوك/);
+  assert.match(listed.body, /بانتظار الدفع/);
+  assert.match(listed.body, /أكمل دفع الترويج/);
+
+  // Another seller sees none of it.
+  const other = await account("بائع آخر");
+  const { unpaidPromotions } = await import("../src/lib/unpaid-promotions");
+  assert.deepEqual(await unpaidPromotions(other.id, JO), []);
+  assert.equal((await unpaidPromotions(seller.id, JO)).filter((item) => item.id === created.id).length, 1);
+
+  const cancelled = await turn("ألغِ الترويج غير المدفوع");
+  assert.match(cancelled.body, /ألغيت الترويج غير المدفوع/);
+  assert.equal((await row(created.id)).status, "CANCELLED");
+  assert.match((await turn("أكمل دفع الترويج")).body, /لا يوجد ترويج بانتظار الدفع/);
 });
 
 test("AP-08 fail-closed configuration: missing or malformed variables keep every real-payment gate shut", async () => {

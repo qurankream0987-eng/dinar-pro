@@ -205,6 +205,13 @@ test("narrow VIP, sponsored relevance, and natural-language entry probes", async
   assert.equal((vipState?.query as any)?.productType, "VIP_LISTING");
   assert.equal((vipState?.query as any)?.listingId, ownShirt, "the natural-language promotion remains bound to the seller's first listing");
   assert.equal((await db.select().from(listingPromotions).where(eq(listingPromotions.listingId, ownShirt))).length, 0, "review does not create a campaign before confirmation");
+  // Two listings: the one named is the one taken, however its last letter is written.
+  const ownTable = await publish(seller, "طاولة خشبية", "fashion", "أزياء");
+  for (const said of ["بدي VIP للطاولة", "بدي VIP للطاوله"]) {
+    const table = await turn(seller.cookie, await conversation(seller.cookie), said);
+    const [state] = await db.select().from(aiResultSets).where(eq(aiResultSets.id, table.payload.resultSetId));
+    assert.equal((state?.query as any)?.listingId, ownTable, `${said} → ${table.body}`);
+  }
 
   const buyerConv = await conversation(buyer.cookie);
   const search = await turn(buyer.cookie, buyerConv, `أبي ملابس ${runId}`);

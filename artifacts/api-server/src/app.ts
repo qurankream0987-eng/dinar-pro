@@ -1,10 +1,13 @@
 import { liveConnectOrigins } from "./lib/live-call";
+import { pdfReadEnabled } from "./lib/pdf-read/flag";
 import { noteOpsSignal } from "./lib/ops-watch";
 import { additionalAppOrigins } from "./lib/deployment-configuration";
-import { catalogImportEnabled } from "./lib/catalog-import/flag";
+import { SHEET_IMPORT_TYPES } from "@workspace/api-zod/catalog-import";
+import { PHOTO_TYPES, ZIP_TYPE } from "./lib/catalog-import/photos";
+import { catalogImportEnabled, sheetImportEnabled, sheetPhotosEnabled } from "./lib/catalog-import/flag";
 import { acceptanceGate } from "./lib/acceptance-gate";
 import express, { type Express, type Request } from "express";
-import { installWhopBillingFromEnv, whopWebhookHandler } from "./lib/billing/whop";
+import { installWhopBillingFromEnv, testWhopWebhookHandler, whopWebhookHandler } from "./lib/billing/whop";
 import cookieParser from "cookie-parser";
 import { randomUUID } from "node:crypto";
 import { sessionMiddleware } from "./lib/auth";
@@ -14,10 +17,15 @@ import health from "./routes/health";
 import { logger, serializeSafeError } from "./lib/logger";
 import { reportServerError } from "./lib/monitoring";
 import { createDevelopmentListingPhotoSuggestionProvider } from "./ai/groq-listing-photo-provider";
+import { createSlotListingPhotoSuggestionProvider } from "./ai/quick-sell";
 import { ListingImagePolicyReviewError } from "./ai/listing-image-policy-review";
 import { createWebFrontend } from "./lib/web-frontend";
+import { publicLinks, sharePage } from "./lib/share-pages";
 import { googleClientId } from "./lib/google-identity";
+import { uploadBucketUrl } from "./lib/s3ObjectStorage";
+import { UPLOAD_RELAY_PATH, UPLOAD_RELAY_TYPES } from "./lib/upload-relay";
 import { driverLocationSharingEnabled, firstPartyTrackingProvider } from "./lib/driver-location";
+import { testPaymentsUntil } from "./lib/test-payments";
 import { receiveWhopWebhook } from "./lib/whop/webhooks";
 import { CONNECT_WEBHOOK_PATH, receiveConnectWebhook } from "./connect/webhook-receiver";
 import { registerSemanticSearch } from "./ai/semantic-embeddings";
@@ -25,7 +33,7 @@ import { registerSemanticSearch } from "./ai/semantic-embeddings";
 const app: Express = express();
 registerSemanticSearch();
 const listingPhotoSuggestionProvider =
-  createDevelopmentListingPhotoSuggestionProvider();
+  createSlotListingPhotoSuggestionProvider() ?? createDevelopmentListingPhotoSuggestionProvider();
 if (listingPhotoSuggestionProvider)
   app.locals.listingPhotoSuggestionProvider = listingPhotoSuggestionProvider;
 // Live courier position comes from the assigned driver's own device, only while that driver has
@@ -160,6 +168,8 @@ function browserConnectOrigins() {
   if (process.env.OBJECT_STORAGE_PROVIDER === "s3") {
     const origin = normalizeOrigin(process.env.OBJECT_STORAGE_S3_ENDPOINT);
     if (origin) origins.add(origin);
+    const bucket = uploadBucketUrl();
+    if (bucket) origins.add(bucket.origin);
   }
   for (const origin of liveConnectOrigins()) origins.add(origin);
   return ["'self'", ...origins].join(" ");
@@ -172,21 +182,31 @@ function withGoogleIdentity(directive: string) {
   if (directive.startsWith("style-src ")) return `${directive} ${GOOGLE_IDENTITY_ORIGIN}/gsi/style`;
   return directive;
 }
+/** The payment form inside a chat card, allowed only where subscription billing is on. Card data stays in the provider's frame. */
+function paymentFormOrigins() {
+  const billing = process.env.DINAR_WHOP_BILLING_ENABLED?.trim().toLowerCase() === "true";
+  const test = Boolean(testPaymentsUntil());
+  if (!billing && !test) return undefined;
+  const real = billing && process.env.DINAR_WHOP_ENVIRONMENT === "production";
+  return { form: " https://cdn.whop.com", api: `${real ? " https://api.whop.com" : ""}${!real || test ? " https://sandbox-api.whop.com" : ""}` };
+}
 function contentSecurityPolicy() {
+  const payment = paymentFormOrigins();
+  const google = googleClientId() ? ` ${GOOGLE_IDENTITY_ORIGIN}/gsi/` : "";
   return [
-    ...CONTENT_SECURITY_POLICY_DIRECTIVES.map(withGoogleIdentity).map((directive) =>
+    ...CONTENT_SECURITY_POLICY_DIRECTIVES.map(withGoogleIdentity).map((directive) => payment && directive.startsWith("script-src ") ? `${directive}${payment.form}` : directive).map((directive) =>
       directive.startsWith("frame-ancestors ") && (
         (process.env.NODE_ENV !== "development" && process.env.NODE_ENV !== "test") ||
         process.env.REPLIT_DEPLOYMENT !== undefined ||
         !["", "development", "test"].includes(process.env.DINAR_DEPLOYMENT_ENV?.trim().toLowerCase() ?? "")
       ) ? "frame-ancestors 'self'" : directive,
     ),
-    `connect-src ${browserConnectOrigins()}${googleClientId() ? ` ${GOOGLE_IDENTITY_ORIGIN}/gsi/` : ""}`,
+    `connect-src ${browserConnectOrigins()}${google}${payment?.api ?? ""}`,
     // In-chat checkout (DINAR_CONNECT_INLINE_CHECKOUT): a store's own https page may be framed in a
     // card; which store is decided per tap from that store's own headers. Off: as before.
     ...(process.env.DINAR_CONNECT_INLINE_CHECKOUT?.trim().toLowerCase() === "true"
       ? ["frame-src 'self' https:"]
-      : googleClientId() ? [`frame-src ${GOOGLE_IDENTITY_ORIGIN}/gsi/`] : []),
+      : google || payment ? [`frame-src${google}${payment?.form ?? ""}`] : []),
   ].join("; ");
 }
 const PERMISSIONS_POLICY = [
@@ -231,8 +251,16 @@ app.use((req, res, next) => {
     // bounds the size and the catalog parser validates the file.
     const catalogPdfUpload =
       req.method === "POST" &&
-      contentType === "application/pdf" &&
-      ((catalogImportEnabled() && req.path === "/api/catalog-imports") || req.path === "/api/catalog/documents");
+      (contentType === "application/pdf" || (sheetImportEnabled() && req.path === "/api/catalog-imports" && SHEET_IMPORT_TYPES.some((type) => type === contentType))) &&
+      ((catalogImportEnabled() && req.path === "/api/catalog-imports") || req.path === "/api/catalog/documents" ||
+        // «جاسم يقرأ PDF»: a PDF read into the user's own conversation (DINAR_PDF_READ).
+        (pdfReadEnabled() && /^\/api\/ai\/conversations\/[^/]+\/documents$/u.test(req.path)));
+    // Photos for a file under review, alone or in a ZIP; the route bounds and checks them (DINAR_SHEET_PHOTOS).
+    const catalogPhotoUpload =
+      req.method === "POST" && sheetPhotosEnabled() &&
+      (contentType === ZIP_TYPE ? /^\/api\/catalog-imports(?:\/[^/]+\/photos)?$/u.test(req.path) : Object.hasOwn(PHOTO_TYPES, contentType ?? "") && /^\/api\/catalog-imports\/[^/]+\/photos$/u.test(req.path));
+    // The file itself, on its way to its signed storage URL (lib/upload-relay.ts bounds it).
+    const relayedUpload = req.method === "PUT" && req.path === UPLOAD_RELAY_PATH && UPLOAD_RELAY_TYPES.has(contentType ?? "");
     // RFC 8058 unsubscribe POSTs carry a signed token in the URL. The signature is
     // bound to the account's current email and the route accepts only the one-click body.
     const emailUnsubscribePost =
@@ -241,13 +269,13 @@ app.use((req, res, next) => {
       contentType === "application/x-www-form-urlencoded";
     // A provider webhook is authenticated by its signature, not by a browser origin or
     // cookie; its raw bytes must still reach the verifier unparsed.
-    const signedWebhook = req.path === "/api/whop/webhooks" || req.path === "/api/billing/whop/webhook" || CONNECT_WEBHOOK_PATH.test(req.path);
+    const signedWebhook = req.path === "/api/whop/webhooks" || req.path === "/api/billing/whop/webhook" || req.path === "/api/billing/whop-test/webhook" || CONNECT_WEBHOOK_PATH.test(req.path);
     if (
       (origin &&
         (!normalizedOrigin || !allowedOrigins.has(normalizedOrigin)) &&
         !emailUnsubscribePost) ||
       (req.headers["sec-fetch-site"] === "cross-site" && !emailUnsubscribePost) ||
-      (!req.is("application/json") && !voiceTranscriptionUpload && !catalogPdfUpload && !emailUnsubscribePost && !signedWebhook)
+      (!req.is("application/json") && !voiceTranscriptionUpload && !catalogPdfUpload && !catalogPhotoUpload && !relayedUpload && !emailUnsubscribePost && !signedWebhook)
     ) {
       res.status(403).json({ error: "طلب غير مسموح" });
       return;
@@ -257,6 +285,7 @@ app.use((req, res, next) => {
 });
 // Whop signs the exact bytes it sends, so its webhook keeps a raw body (same 128 KB bound).
 app.post("/api/billing/whop/webhook", express.raw({ type: "*/*", limit: "128kb" }), whopWebhookHandler);
+app.post("/api/billing/whop-test/webhook", express.raw({ type: "*/*", limit: "128kb" }), testWhopWebhookHandler);
 installWhopBillingFromEnv();
 // Before the JSON parser: the signature covers the exact bytes and a re-serialized body fails.
 app.post(
@@ -321,7 +350,7 @@ app.use("/api", sessionMiddleware, router);
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "Not found" });
 });
-if (process.env.DINAR_WEB_DIST) app.use(createWebFrontend(process.env.DINAR_WEB_DIST));
+if (process.env.DINAR_WEB_DIST) app.use(createWebFrontend(process.env.DINAR_WEB_DIST, sharePage, publicLinks));
 /** The single API error boundary; exported so its reporting can be exercised in isolation. */
 export function apiErrorHandler(error: any, req: any, res: any, _next: any) {
   const imageReviewError =

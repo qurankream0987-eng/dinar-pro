@@ -1,6 +1,8 @@
+import { EmbeddedPayment } from "./EmbeddedPayment";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import QRCode from "qrcode";
 import { Camera, Check, Download, Gift, Pause, Phone, Play, ScanLine, X } from "lucide-react";
+import { useAccount } from "@/account/Account";
 import { Button } from "@/ui/Button";
 import { Sheet } from "@/ui/Sheet";
 import { api } from "@/account/Account";
@@ -11,8 +13,9 @@ import "./JassimBird.css";
  * Jassim Bird («جاسم الطائر»): a Jassim Ads campaign format. The server decides everything — who
  * sees a bird, when (one automatic bird per account every 3 hours, counted from when it left), the
  * question, whether an answer is right, and every reward. This file only draws what it is given:
- *   - JassimBirdStrip: the automatic bird for signed-in users, in the page flow above the thread, so
- *     it never covers the composer, the messages or any control; reduced motion stops the flight.
+ *   - JassimBirdStrip: the automatic bird for signed-in users. It flies in its own band above the
+ *     thread with a line in a small cloud, so it never covers a message or a control; a tap opens the
+ *     round in its place. Reduced motion stops the flight.
  *   - BirdSurface: the conversation cards (merchant campaign, product pick, manual list, a round,
  *     Reward Passes, merchant verification).
  */
@@ -24,6 +27,8 @@ export type BirdView = {
   expiresAt: string;
   /** Milliseconds left as the server counted them when it answered; the device clock may differ. */
   msLeft?: number;
+  opened: boolean;
+  invite: string;
   sponsoredLabel: string;
   campaign: { id: string; advertiser: string; productTitle: string; listingId: string };
   message: string;
@@ -40,6 +45,7 @@ type MerchantCard = {
   productTitle: string;
   mechanicLabel: string;
   questions: { prompt: string; hint?: string; answersCount: number }[];
+  invite?: { text: string; own: boolean };
   reward: { kindLabel: string | null; label: string | null; valueLabel: string | null };
   winners: { total: number | null; unlimited: boolean; issued: number; remaining: number | null };
   maxAttempts: number;
@@ -61,7 +67,7 @@ type WinnerContact = { rewardRef: string; rewardLabel: string; phone: string; sh
 type Stats = { impressions: number; uniqueViewers: number; manualStarts: number; dismissals: number; expiries: number; correctAnswers: number; wrongAnswers: number; winners: number; remaining: number | null; redeemed: number };
 type ManualCard = { position: number; id: string; advertiser: string; productTitle: string; mechanicLabel: string; rewardLabel: string; remaining: number | null; total: number | null; endsAt: string; message: string };
 type RewardRow = { id: string; kindLabel: string; label: string; valueLabel: string | null; statusLabel: string; status: string; advertiser: string; expiresAt: string };
-type Check_ = { rewardId?: string; status?: string; statusLabel: string; kindLabel: string; label: string; valueLabel: string | null; canRedeem?: boolean; redeemed?: boolean; message?: string };
+type Check_ = { rewardId?: string; status?: string; statusLabel: string; kindLabel: string; label: string; valueLabel: string | null; canRedeem?: boolean; redeemed?: boolean; verifiedCode?: string; message?: string };
 export type BirdCardPayload =
   | { kind: "MERCHANT"; card: MerchantCard; stats: Stats | null }
   | { kind: "PICK_LISTING"; listings: { position: number; id: string; title: string }[] }
@@ -71,6 +77,7 @@ export type BirdCardPayload =
   | { kind: "REWARDS"; rewards: RewardRow[] }
   | { kind: "VERIFY"; result?: Check_ }
   | { kind: "STAFF_STATS"; campaigns: StaffCampaign[] }
+  | { kind: "HUB" }
   | { kind: "NOTICE"; text: string };
 
 const reducedMotion = () => typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
@@ -308,7 +315,10 @@ async function savePassPicture(pass: Pass, qr: string): Promise<"shared" | "canc
   const name = `jassim-bird-${(pass.code ?? pass.id.slice(0, 8)).replace(/[^A-Za-z0-9-]/g, "")}.png`;
   const file = typeof File !== "undefined" ? new File([blob], name, { type: "image/png" }) : null;
   const nav = navigator as Navigator & { canShare?: (data: { files: File[] }) => boolean };
-  if (file && nav.share && nav.canShare?.({ files: [file] })) {
+  const preferShareSheet =
+    Object.hasOwn(nav, "share") ||
+    (typeof window !== "undefined" && Boolean(window.matchMedia?.("(pointer: coarse)").matches));
+  if (preferShareSheet && file && nav.share && nav.canShare?.({ files: [file] })) {
     try {
       await nav.share({ files: [file], title: "جائزة جاسم الطائر" });
       return "shared";
@@ -477,6 +487,43 @@ export function RewardPassSheet({ rewardId, onClose }: { rewardId: string | null
   );
 }
 
+/**
+ * The bird in flight: the falcon and the cloud from its beak are one button. The band takes its own
+ * height, so nothing under it is covered; the hide button stays still while the bird moves.
+ */
+function FlyingBird({ invite, sponsoredLabel, advertiser, leaving, busy, onOpen, onHide, testId, openTestId, hideTestId }: {
+  invite: string;
+  sponsoredLabel: string;
+  advertiser: string;
+  leaving?: boolean;
+  busy?: boolean;
+  onOpen: () => void;
+  onHide: () => void;
+  testId: string;
+  openTestId: string;
+  hideTestId: string;
+}) {
+  return (
+    <aside className={leaving ? "jb-sky is-leaving" : "jb-sky"} aria-label={`جاسم الطائر — إعلان ${sponsoredLabel} من ${advertiser}`} data-testid={testId} data-state="flying">
+      <div className="jb-path">
+        <button type="button" className="jb-flyer" disabled={busy || leaving} onClick={onOpen} data-testid={openTestId}>
+          <span className="jb-flight" aria-hidden>
+            <JassimFalcon size={84} still={reducedMotion()} />
+          </span>
+          <span className="jb-breath" aria-hidden><i /><i /><i /></span>
+          <span className="jb-cloud">
+            <span className="jb-invite" data-testid="jassim-bird-invite">{invite}</span>
+            <span className="jb-tap"><span className="jb-badge" data-testid="jassim-bird-sponsored">{sponsoredLabel}</span> اضغط على الطائر</span>
+          </span>
+        </button>
+      </div>
+      <button type="button" className="jb-close" aria-label="إخفاء جاسم الطائر" onClick={onHide} data-testid={hideTestId}>
+        <X size={16} aria-hidden />
+      </button>
+    </aside>
+  );
+}
+
 // ─── The automatic bird ──────────────────────────────────────────────────────
 
 type Serve = { status: "SHOW"; bird: BirdView } | { status: "NONE"; reason: string; cooldownUntil?: string; cooldownMsLeft?: number };
@@ -488,6 +535,7 @@ export function JassimBirdStrip() {
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [rewardId, setRewardId] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
+  const [opening, setOpening] = useState(false);
   const nextCheck = useRef<number>(0);
   const disabled = useRef(false);
   const timer = useRef<number | undefined>(undefined);
@@ -542,6 +590,7 @@ export function JassimBirdStrip() {
     void check();
   }, [check]);
 
+  const leaveTimer = useRef<number | undefined>(undefined);
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState === "visible" && !disabled.current && Date.now() >= nextCheck.current) void check();
@@ -550,22 +599,30 @@ export function JassimBirdStrip() {
     return () => {
       document.removeEventListener("visibilitychange", onVisible);
       window.clearTimeout(timer.current);
+      window.clearTimeout(leaveTimer.current);
     };
   }, [check]);
 
   const left = useCountdown(bird?.expiresAt, bird?.msLeft);
   // An ignored bird leaves when its 60 seconds are over; the server counts the cooldown from then.
   useEffect(() => {
-    if (bird && !outcome && left <= 0) {
+    if (!bird || outcome || opening || left > 0) return;
+    // Never at once: the next check waits at least a second, so no answer can make a tight loop.
+    const gone = () => {
       setBird(null);
-      // Never at once: the next check waits at least a second, so no answer can make a tight loop.
+      setLeaving(false);
       schedule(Date.now(), () => void check());
-    }
-  }, [bird, outcome, left, check, schedule]);
+    };
+    if (bird.opened || reducedMotion()) return gone();
+    setLeaving(true);
+    window.clearTimeout(leaveTimer.current);
+    leaveTimer.current = window.setTimeout(gone, 1100);
+  }, [bird, outcome, opening, left <= 0, check, schedule]);
 
   const leave = (after: number) => {
     setLeaving(true);
-    window.setTimeout(() => {
+    window.clearTimeout(leaveTimer.current);
+    leaveTimer.current = window.setTimeout(() => {
       setBird(null);
       setOutcome(null);
       setLeaving(false);
@@ -579,6 +636,19 @@ export function JassimBirdStrip() {
     }
     setOutcome(result);
     if (result.outcome !== "WON") leave(reducedMotion() ? 5000 : 4000);
+  };
+  const open = async () => {
+    if (!bird || opening) return;
+    setOpening(true);
+    try {
+      setBird(((await api(`/jassim-bird/exposures/${bird.exposureId}/open`, "POST", {})) as { bird: BirdView }).bird);
+    } catch {
+      // It left before the tap arrived, or the network failed: ask again what flies now.
+      setBird(null);
+      schedule(Date.now(), () => void check());
+    } finally {
+      setOpening(false);
+    }
   };
   const dismiss = async () => {
     if (!bird) return;
@@ -596,7 +666,10 @@ export function JassimBirdStrip() {
   if (!bird && !rewardId) return null;
   return (
     <>
-      {bird && (
+      {bird && !bird.opened && (
+        <FlyingBird invite={bird.invite} sponsoredLabel={bird.sponsoredLabel} advertiser={bird.campaign.advertiser} leaving={leaving} busy={opening} onOpen={() => void open()} onHide={() => void dismiss()} testId="jassim-bird-sky" openTestId="jassim-bird-open" hideTestId="jassim-bird-dismiss" />
+      )}
+      {bird?.opened && (
         <aside className={leaving ? "jb-strip is-leaving" : "jb-strip"} aria-label={`جاسم الطائر — إعلان ${bird.sponsoredLabel} من ${bird.campaign.advertiser}`} data-testid="jassim-bird-strip" data-mode={bird.mode}>
           <div className="jb-flight" aria-hidden>
             <JassimFalcon size={64} still={reducedMotion()} />
@@ -628,32 +701,53 @@ function takeBirdResume(): string | null {
   }
 }
 
-type GuestTeaser = { campaignId: string; advertiser: string; productTitle: string; rewardLabel: string; sponsoredLabel: string; message: string; signupMessage: string };
+/** A visitor chose a round before signing in: it opens without waiting for its turn. */
+export function birdResumeWaiting(): boolean {
+  try {
+    return UUID_RE.test(window.sessionStorage.getItem(BIRD_RESUME_KEY) ?? "");
+  } catch {
+    return false;
+  }
+}
+
+type GuestTeaser = { campaignId: string; advertiser: string; productTitle: string; rewardLabel: string; sponsoredLabel: string; invite: string; message: string; signupMessage: string };
 
 /**
  * Mounted only for a visitor, and only answered when the owner turned DINAR_BIRD_ON_REQUEST on. The
  * server gives the campaign's public face, never a question; tapping opens the sign-up card and no
  * attempt is counted. After sign-up the same campaign opens (JassimBirdStrip reads the stored id).
  */
+const GUEST_BIRD_MS = 60_000;
+/** The visitor's bird keeps flying when the home screen becomes a conversation (the strip is mounted again there). */
+let guestFlight: { teaser: GuestTeaser; until: number; asked: boolean } | null = null;
 export function JassimBirdGuestStrip() {
-  const [teaser, setTeaser] = useState<GuestTeaser | null>(null);
-  const [asked, setAsked] = useState(false);
+  const [flight, setFlight] = useState(() => (guestFlight && (guestFlight.asked || guestFlight.until > Date.now()) ? guestFlight : null));
+  const keep = (next: typeof guestFlight) => { guestFlight = next; setFlight(next); };
+  const teaser = flight?.teaser ?? null;
+  const asked = flight?.asked ?? false;
   useEffect(() => {
+    // One bird at a time; the next is asked for when the server says its three hours are over.
+    if (flight) return;
     let live = true;
-    void (api("/jassim-bird/guest") as Promise<{ status: string; teaser?: GuestTeaser }>)
+    let timer: number | undefined;
+    const ask = () => void (api("/jassim-bird/guest") as Promise<{ status: string; reason?: string; cooldownMsLeft?: number; teaser?: GuestTeaser }>)
       .then((serve) => {
-        if (live && serve.status === "SHOW" && serve.teaser) setTeaser(serve.teaser);
+        if (!live) return;
+        if (serve.status === "SHOW" && serve.teaser) keep({ teaser: serve.teaser, until: Date.now() + GUEST_BIRD_MS, asked: false });
+        else if (serve.reason === "COOLDOWN" && serve.cooldownMsLeft) timer = window.setTimeout(ask, Math.min(MAX_TIMER, serve.cooldownMsLeft + 1000));
       })
       .catch(() => undefined);
+    ask();
     return () => {
       live = false;
+      window.clearTimeout(timer);
     };
-  }, []);
+  }, [!flight]);
   useEffect(() => {
-    if (!teaser || asked) return;
-    const timer = window.setTimeout(() => setTeaser(null), 60_000);
+    if (!flight || flight.asked) return;
+    const timer = window.setTimeout(() => keep(null), Math.max(0, flight.until - Date.now()));
     return () => window.clearTimeout(timer);
-  }, [teaser, asked]);
+  }, [flight]);
   if (!teaser) return null;
   const tap = () => {
     try {
@@ -661,28 +755,24 @@ export function JassimBirdGuestStrip() {
     } catch {
       // Without storage the visitor still signs up; the bird simply does not reopen by itself.
     }
-    setAsked(true);
+    keep(flight && { ...flight, asked: true });
   };
+  if (!asked) {
+    return <FlyingBird invite={teaser.invite} sponsoredLabel={teaser.sponsoredLabel} advertiser={teaser.advertiser} onOpen={tap} onHide={() => keep(null)} testId="jassim-bird-guest" openTestId="jassim-bird-guest-play" hideTestId="jassim-bird-guest-dismiss" />;
+  }
   return (
     <aside className="jb-strip" aria-label={`جاسم الطائر — إعلان ${teaser.sponsoredLabel} من ${teaser.advertiser}`} data-testid="jassim-bird-guest" data-mode="GUEST">
       <div className="jb-flight" aria-hidden>
         <JassimFalcon size={64} still={reducedMotion()} />
       </div>
       <div className="jb-body">
-        {asked ? (
-          <p className="text-sm" data-testid="jassim-bird-guest-signup">
-            {teaser.signupMessage}{" "}
-            <a href="/register" className="font-semibold underline" data-testid="jassim-bird-guest-register">إنشاء حساب مجاني</a>
-          </p>
-        ) : (
-          <button type="button" className="text-start text-sm" onClick={tap} data-testid="jassim-bird-guest-play">
-            <span className="block font-semibold">{teaser.advertiser} — «{teaser.productTitle}»</span>
-            <span className="block">{teaser.rewardLabel}</span>
-            <span className="block text-xs opacity-80">{teaser.sponsoredLabel} · اضغط لتلعب</span>
-          </button>
-        )}
+        <p className="text-sm font-semibold">{teaser.advertiser} — «{teaser.productTitle}»{teaser.rewardLabel ? `: ${teaser.rewardLabel}` : ""}</p>
+        <p className="text-sm" data-testid="jassim-bird-guest-signup">
+          {teaser.signupMessage}{" "}
+          <a href="/register" className="font-semibold underline" data-testid="jassim-bird-guest-register">إنشاء حساب مجاني</a>
+        </p>
       </div>
-      <button type="button" className="jb-close" aria-label="إخفاء جاسم الطائر" onClick={() => setTeaser(null)} data-testid="jassim-bird-guest-dismiss">
+      <button type="button" className="jb-close" aria-label="إخفاء جاسم الطائر" onClick={() => keep(null)} data-testid="jassim-bird-guest-dismiss">
         <X size={16} aria-hidden />
       </button>
     </aside>
@@ -707,9 +797,88 @@ function Shell({ title, children, testId }: { title: string; children: ReactNode
   );
 }
 
+const TERMS = [
+  { id: "question", label: "السؤال والجواب", field: "السؤال الذي يطرحه الطائر على الناس", hint: "اسأل عن شيء يجده المشتري في إعلانك، كاللون أو الماركة.", example: "ما لون الكرسي؟" },
+  { id: "reward", label: "الجائزة", field: "ماذا يأخذ الفائز؟", hint: "اكتب أي جائزة تريدها، أو اختر واحدة. أنت من يسلّمها للفائز.", example: "عشاء لشخصين أو خصم 5 دنانير" },
+  { id: "winners", label: "الفائزون", field: "كم شخصًا يفوز؟", hint: "تتوقف الجوائز عند هذا العدد. كل فائز يأخذ جائزة كاملة.", example: "3" },
+  { id: "days", label: "المدة", field: "كم يومًا تستمر الحملة؟", hint: "السعر في البطاقة يتغير مع المدة.", example: "3" },
+  { id: "cloud", label: "نص السحابة", field: "ماذا يقول الطائر في السحابة؟", hint: "جملة قصيرة تظهر في السحابة من فم الطائر وهو يطير، تدعو الناس للضغط عليه. بلا روابط أو أرقام.", example: "سماعات بنص السعر لأول 3!" },
+] as const;
+/** One tap for the usual prizes; the product itself is the listing this campaign carries. */
+const PRIZES = ["المنتج نفسه مجانًا", "خصم 10%", "خصم 20%", "توصيل مجاني", "هدية مع الطلب"];
+
+/** One term at a time: a tap opens its field, and saving says it in the conversation, where the server reads it. */
+function EditTerms({ card, send }: { card: MerchantCard; send: Send }) {
+  const [open, setOpen] = useState<(typeof TERMS)[number]["id"] | null>(null);
+  const [value, setValue] = useState("");
+  const [answer, setAnswer] = useState("");
+  const pick = (id: (typeof TERMS)[number]["id"]) => {
+    setOpen(open === id ? null : id);
+    setAnswer("");
+    setValue(id === "question" ? card.questions[0]?.prompt ?? "" : id === "reward" ? card.reward.label ?? "" : id === "winners" ? String(card.winners.total ?? 5) : id === "cloud" ? (card.invite?.own ? card.invite.text : "") : "3");
+  };
+  const term = TERMS.find((item) => item.id === open);
+  const said = value.trim();
+  const ready = open === "question" ? Boolean(said && answer.trim()) : open === "winners" || open === "days" ? /^[1-9]\d*$/u.test(said) : Boolean(said);
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    if (!open || !ready) return;
+    send(open === "question" ? `السؤال: ${said} الجواب: ${answer.trim()}` : open === "reward" ? `الجائزة: ${said}` : open === "winners" ? `عدد الفائزين ${said}` : open === "cloud" ? `نص السحابة: ${said}` : `المدة ${said} أيام`);
+    setOpen(null);
+  };
+  return (
+    <div className="jb-terms" data-testid="jassim-bird-terms">
+      <p className="jb-note">عدّل بضغطة:</p>
+      <div className="flex flex-wrap gap-2">
+        {TERMS.map((term) => (
+          <Button key={term.id} size="sm" variant={open === term.id ? "primary" : "secondary"} aria-expanded={open === term.id} onClick={() => pick(term.id)} data-testid={`jassim-bird-edit-${term.id}`}>{term.label}</Button>
+        ))}
+      </div>
+      {open && (
+        <form className="jb-contact-field mt-2" onSubmit={save}>
+          <b>{term!.field}</b>
+          <span className="jb-note" id="jb-edit-hint">{term!.hint}</span>
+          {open === "reward" && (
+            <div className="flex flex-wrap gap-2">
+              {PRIZES.map((prize) => (
+                <Button key={prize} size="sm" variant="secondary" type="button" onClick={() => { send(`الجائزة: ${prize}`); setOpen(null); }} data-testid="jassim-bird-prize">{prize}</Button>
+              ))}
+            </div>
+          )}
+          <label className="jb-contact-field">
+            <input value={value} placeholder={`مثال: ${term!.example}`} aria-label={term!.field} aria-describedby="jb-edit-hint" onChange={(event) => setValue(event.target.value)} maxLength={open === "question" ? 160 : open === "cloud" ? 70 : 80} inputMode={open === "winners" || open === "days" ? "numeric" : undefined} data-testid="jassim-bird-edit-value" />
+          </label>
+          {open === "question" && (
+            <label className="jb-contact-field">
+              <b>الجواب الصحيح</b>
+              <span className="jb-note" id="jb-answer-hint">يفوز من يكتبه. اجعله كلمة أو كلمتين، وإن كانت له صيغ أخرى فاكتب بينها «أو».</span>
+              <input value={answer} placeholder="مثال: أسود أو اسود غامق" aria-describedby="jb-answer-hint" onChange={(event) => setAnswer(event.target.value)} maxLength={60} data-testid="jassim-bird-edit-answer" />
+            </label>
+          )}
+          <Button size="sm" type="submit" disabled={!ready} data-testid="jassim-bird-edit-save">حفظ</Button>
+        </form>
+      )}
+      {!open && <p className="jb-note">أو اكتبها في المحادثة، مثل «الجائزة: المنتج نفسه مجانًا» أو «خلي الفائزين 3» أو «غيّر نص السحابة إلى …».</p>}
+    </div>
+  );
+}
+
+/** The draft «روّج» was just pressed on: its payment opens at once, without a second button to look for. */
+let approvedDraft = "";
+
 function MerchantCardView({ initial, stats: initialStats, send }: { initial: MerchantCard; stats: Stats | null; send?: Send }) {
   const [card, setCard] = useState(initial);
   const [stats, setStats] = useState(initialStats);
+  const [paid, setPaid] = useState(false);
+  const { birdOnRequest } = useAccount();
+  // After «روّج» the payment is brought into view, once; the reply has already scrolled to its own start by then.
+  const showPayment = useCallback((box: HTMLDivElement | null) => {
+    if (!box || approvedDraft !== initial.id) return;
+    window.setTimeout(() => {
+      if (approvedDraft === initial.id) box.scrollIntoView({ block: "center" });
+      approvedDraft = "";
+    }, 900);
+  }, [initial.id]);
   useEffect(() => setCard(initial), [initial]);
   // Newer figures from the conversation replace the ones shown; a card without figures keeps them.
   useEffect(() => {
@@ -722,7 +891,10 @@ function MerchantCardView({ initial, stats: initialStats, send }: { initial: Mer
       api(`/jassim-bird/merchant/campaigns/${initial.id}`)
         .then((data: { card: MerchantCard; stats: Stats | null }) => {
           if (!alive) return;
-          setCard(data.card);
+          // This read carries no payment page. While the same draft waits for its payment, the page the
+          // conversation gave stays; a page no longer payable says so itself.
+          const page = data.card.status === "DRAFT" && data.card.payment?.pending ? initial.payment?.checkoutUrl : null;
+          setCard(page && data.card.payment ? { ...data.card, payment: { ...data.card.payment, checkoutUrl: page } } : data.card);
           if (data.stats) setStats(data.stats);
         })
         .catch(() => undefined);
@@ -734,7 +906,7 @@ function MerchantCardView({ initial, stats: initialStats, send }: { initial: Mer
       alive = false;
       window.clearInterval(timer);
     };
-  }, [initial.id, card.status]);
+  }, [initial.id, initial.payment?.checkoutUrl, card.status, paid]);
   // Winners who chose to share a number (physical prizes). The owner only; the server refuses others.
   const [contacts, setContacts] = useState<WinnerContact[]>([]);
   useEffect(() => {
@@ -754,7 +926,8 @@ function MerchantCardView({ initial, stats: initialStats, send }: { initial: Mer
           ["المنتج", card.productTitle],
           ["الحالة", <span key="s" data-testid="jassim-bird-status" data-status={card.status}>{card.statusLabel}</span>],
           ["النوع", card.mechanicLabel],
-          ["الجائزة", card.reward.label ? `${card.reward.kindLabel ?? ""}: ${card.reward.label}${card.reward.valueLabel ? ` (${card.reward.valueLabel})` : ""}` : "—"],
+          ...(card.invite ? ([["نص السحابة", <span key="c" data-testid="jassim-bird-invite-text">«{card.invite.text}»</span>]] as [string, ReactNode][]) : []),
+          ["الجائزة", card.reward.label ? `${card.reward.label}${card.reward.valueLabel ? ` (${card.reward.valueLabel})` : ""}` : "—"],
           ["الفائزون", card.winners.unlimited ? `غير محدود (${card.winners.issued})` : card.winners.total ? `${card.winners.issued} من ${card.winners.total}` : "—"],
           ["المحاولات", String(card.maxAttempts)],
           ["المدة", card.duration.label],
@@ -824,14 +997,15 @@ function MerchantCardView({ initial, stats: initialStats, send }: { initial: Mer
       )}
       <p className="jb-note">{card.sandboxNote}</p>
       {card.status === "DRAFT" && card.payment?.checkoutUrl && (
-        <a className="mt-2 inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground" href={card.payment.checkoutUrl} rel="noopener noreferrer" data-testid="jassim-bird-checkout-link">
-          الدفع عبر {card.payment.providerName}
-        </a>
+        <div className="mt-2" ref={showPayment}><EmbeddedPayment url={card.payment.checkoutUrl} testId="bird-checkout-link" words={false} start={approvedDraft === card.id} active={Boolean(send)} onPaid={() => setPaid(true)} /></div>
       )}
-      {card.status === "DRAFT" && card.payment?.pending && !card.payment.checkoutUrl && <p className="jb-note">الدفع قيد الإتمام عند {card.payment.providerName}؛ يبدأ الطائر بعد تأكيده.</p>}
+      {card.status === "DRAFT" && card.payment?.pending && !card.payment.checkoutUrl && <p className="jb-note">الدفع قيد الإتمام؛ يبدأ الطائر بعد تأكيده.</p>}
+      {send && birdOnRequest && card.status === "DRAFT" && !card.payment?.checkoutUrl && <EditTerms card={card} send={send} />}
       {send && (
         <div className="mt-2 flex flex-wrap gap-2">
-          {card.canApprove && <Button size="sm" icon={<Check size={16} aria-hidden />} onClick={() => send("موافق")} data-testid="jassim-bird-approve">{card.payment?.mode === "PROVIDER" ? (card.payment.pending ? "فتح صفحة الدفع" : "موافق والدفع") : "موافق واعتماد"}</Button>}
+          {card.canApprove && !(card.status === "DRAFT" && card.payment?.checkoutUrl) && <Button size="sm" icon={<Check size={16} aria-hidden />} onClick={() => { approvedDraft = card.id; send("موافق"); }} data-testid="jassim-bird-approve">{card.payment?.mode === "PROVIDER" ? (card.payment.pending ? "فتح صفحة الدفع" : birdOnRequest ? "روّج" : "موافق والدفع") : birdOnRequest ? "روّج" : "موافق واعتماد"}</Button>}
+          {/* A draft opened before the suggestions: one tap lets Jassim complete it. */}
+          {birdOnRequest && card.status === "DRAFT" && card.missing.length > 0 && <Button size="sm" icon={<Check size={16} aria-hidden />} onClick={() => send(`روّج بالطائر لإعلاني «${card.productTitle}»`)} data-testid="jassim-bird-complete">روّج</Button>}
           {card.canPause && <Button size="sm" variant="secondary" icon={<Pause size={16} aria-hidden />} onClick={() => send("أوقف حملة جاسم الطائر")}>إيقاف مؤقت</Button>}
           {card.canResume && <Button size="sm" variant="secondary" icon={<Play size={16} aria-hidden />} onClick={() => send("استأنف حملة جاسم الطائر")}>استئناف</Button>}
           {card.status !== "DRAFT" && <Button size="sm" variant="ghost" onClick={() => send("إحصائيات حملة جاسم الطائر")}>الإحصائيات</Button>}
@@ -856,12 +1030,22 @@ function ManualList({ campaigns }: { campaigns: ManualCard[] }) {
   const [rewardId, setRewardId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  // A finished round leaves the list: no second «العب», no count from before the win.
+  const [current, setCurrent] = useState("");
+  const [finished, setFinished] = useState<string[]>([]);
+  const left = campaigns.filter((item) => !finished.includes(item.id));
+  const settle = (result: Outcome) => {
+    if (result.outcome === "NEXT_QUESTION" && result.bird) return setPlaying(result.bird);
+    setOutcome(result);
+    if (result.outcome !== "WRONG") setFinished((all) => [...all, current]);
+  };
   const play = async (id: string) => {
     setBusy(id);
     setError("");
     try {
       const data = (await api(`/jassim-bird/campaigns/${id}/play`, "POST", {})) as { bird: BirdView };
       setOutcome(null);
+      setCurrent(id);
       setPlaying(data.bird);
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر بدء الحملة.");
@@ -871,12 +1055,12 @@ function ManualList({ campaigns }: { campaigns: ManualCard[] }) {
   };
   return (
     <Shell title="حملات جاسم الطائر" testId="jassim-bird-manual-list">
-      {playing && !outcome && <PlayPanel bird={playing} testId="jassim-bird-manual-play" onOutcome={(result) => (result.outcome === "NEXT_QUESTION" && result.bird ? setPlaying(result.bird) : setOutcome(result))} />}
+      {playing && !outcome && <PlayPanel bird={playing} testId="jassim-bird-manual-play" onOutcome={settle} />}
       {outcome && <OutcomeLine outcome={outcome} onShowReward={setRewardId} />}
       {/* After a round's outcome the list comes back, so another campaign can be played. */}
-      {(!playing || outcome) && (
+      {(!playing || outcome) && left.length > 0 && (
         <ul className="jb-list">
-          {campaigns.map((item) => (
+          {left.map((item) => (
             <li key={item.id} className="jb-list-item" data-testid={`jassim-bird-campaign-${item.position}`}>
               <p className="jb-sponsor">
                 <span className="jb-badge">مُموَّل</span>
@@ -945,16 +1129,45 @@ function RewardsCard({ rewards }: { rewards: RewardRow[] }) {
 
 type Detector = { detect: (source: CanvasImageSource) => Promise<{ rawValue: string }[]> };
 
+/**
+ * Reads a QR code from the camera's video: the browser's own reader where there is one, else jsQR on
+ * a small canvas copy of the frame (loaded only when needed).
+ */
+async function qrReader(): Promise<Detector> {
+  if ("BarcodeDetector" in window) return new (window as unknown as { BarcodeDetector: new (o: { formats: string[] }) => Detector }).BarcodeDetector({ formats: ["qr_code"] });
+  const { default: jsQR } = await import("jsqr");
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  return {
+    detect: async (image: CanvasImageSource) => {
+      const source = image as HTMLVideoElement;
+      const width = source.videoWidth;
+      const height = source.videoHeight;
+      if (!context || !width || !height) return [];
+      const scale = Math.min(1, 640 / Math.max(width, height));
+      canvas.width = Math.round(width * scale);
+      canvas.height = Math.round(height * scale);
+      context.drawImage(source, 0, 0, canvas.width, canvas.height);
+      const frame = context.getImageData(0, 0, canvas.width, canvas.height);
+      const found = jsQR(frame.data, frame.width, frame.height, { inversionAttempts: "dontInvert" });
+      return found?.data ? [{ rawValue: found.data }] : [];
+    },
+  };
+}
 function VerifyCard({ initial }: { initial?: Check_ }) {
   const [result, setResult] = useState<Check_ | undefined>(initial);
-  const [code, setCode] = useState("");
-  const [input, setInput] = useState<{ token?: string; code?: string } | null>(null);
+  const [code, setCode] = useState(initial?.verifiedCode ?? "");
+  const [input, setInput] = useState<{ token?: string; code?: string } | null>(
+    initial?.verifiedCode ? { code: initial.verifiedCode } : null,
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [scanning, setScanning] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
-  const canScan = typeof window !== "undefined" && "BarcodeDetector" in window && Boolean(navigator.mediaDevices?.getUserMedia);
+  // Any browser with a camera scans: the built-in QR reader where it exists, else jsQR on the frame
+  // (iPhone Safari and Firefox have no built-in reader).
+  const canScan = typeof window !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
 
   const mounted = useRef(true);
   const stop = useCallback(() => {
@@ -971,6 +1184,7 @@ function VerifyCard({ initial }: { initial?: Check_ }) {
   }, [stop]);
 
   const verify = async (body: { token?: string; code?: string }) => {
+    if (stream.current) stop();
     setBusy(true);
     setError("");
     try {
@@ -1013,7 +1227,7 @@ function VerifyCard({ initial }: { initial?: Check_ }) {
       }
       stream.current = media;
       setScanning(true);
-      const detector = new (window as unknown as { BarcodeDetector: new (o: { formats: string[] }) => Detector }).BarcodeDetector({ formats: ["qr_code"] });
+      const detector = await qrReader();
       requestAnimationFrame(async function loop() {
         // Each scan's loop belongs to its own camera stream; one left over from a stopped scan ends here.
         if (stream.current !== media) return;
@@ -1031,6 +1245,11 @@ function VerifyCard({ initial }: { initial?: Check_ }) {
         const value = found[0]?.rawValue;
         if (value) {
           stop();
+          if (!value.startsWith("JASSIM-BIRD:")) {
+            setResult(undefined);
+            setError("هذا الرمز ليس لجائزة جاسم الطائر؛ وجّه الكاميرا إلى بطاقة الجائزة أو اكتب الرمز القصير.");
+            return;
+          }
           void verify({ token: value });
           return;
         }
@@ -1045,10 +1264,14 @@ function VerifyCard({ initial }: { initial?: Check_ }) {
     <Shell title="التحقق من جائزة جاسم الطائر" testId="jassim-bird-verify">
       {scanning && <video ref={video} className="jb-video" muted playsInline aria-label="الكاميرا تبحث عن رمز QR" />}
       <div className="flex flex-wrap gap-2">
-        {canScan && (
+        {canScan ? (
           <Button size="sm" variant="secondary" icon={scanning ? <X size={16} aria-hidden /> : <Camera size={16} aria-hidden />} onClick={scanning ? stop : scan} data-testid="jassim-bird-scan">
             {scanning ? "إيقاف الكاميرا" : "مسح QR بالكاميرا"}
           </Button>
+        ) : (
+          <p className="jb-note" data-testid="jassim-bird-scan-unsupported">
+            المسح المباشر بالكاميرا غير مدعوم في هذا المتصفح؛ اكتب الرمز القصير الظاهر تحت QR.
+          </p>
         )}
       </div>
       <form
@@ -1079,10 +1302,74 @@ function VerifyCard({ initial }: { initial?: Check_ }) {
   );
 }
 
+/** The three ways in, each a sentence the person could have typed. */
+const HUB_WAYS = [
+  { id: "play", label: "العب واربح", hint: "سؤال قصير وجائزة من المتجر", message: "بدي أربح" },
+  { id: "promote", label: "روّج منتجي بالطائر", hint: "سؤال وجائزة من عندك لمن يشاهد منتجك", message: "روّج لمنتجي بالطائر" },
+  { id: "rewards", label: "جوائزي", hint: "جوائزك ورموز استلامها", message: "جوائزي" },
+] as const;
+function BirdHub({ onSend }: { onSend?: Send }) {
+  return (
+    <Shell title="جاسم الطائر" testId="jassim-bird-hub">
+      <ul className="jb-list">
+        {HUB_WAYS.map((way) => (
+          <li key={way.id} className="jb-list-item jb-row">
+            <span className="min-w-0">{way.hint}</span>
+            {onSend && <Button size="sm" variant={way.id === "play" ? "primary" : "secondary"} onClick={() => onSend(way.message)} data-testid={`jassim-bird-hub-${way.id}`}>{way.label}</Button>}
+          </li>
+        ))}
+      </ul>
+    </Shell>
+  );
+}
+
+/** On a seller's own published listing: the bird carries this one. Absent while the switch is off. */
+export function BirdPromoteButton({ title, onSend }: { title: string; onSend?: Send }) {
+  const { birdOnRequest } = useAccount();
+  if (!birdOnRequest || !onSend || !title.trim()) return null;
+  return (
+    <Button size="sm" variant="secondary" onClick={() => onSend(`روّج بالطائر لإعلاني «${title.trim()}»`)} aria-label={`روّج «${title}» بجاسم الطائر`} data-testid="jassim-bird-promote">
+      <JassimFalcon size={18} still />
+      روّج بالطائر
+    </Button>
+  );
+}
+
+/** After an offer starts: the bird carries that listing, for a seller who wants people to hear of it. */
+export function BirdCallButton({ title, onSend }: { title: string; onSend?: (message: string) => unknown }) {
+  const { birdOnRequest } = useAccount();
+  if (!birdOnRequest || !onSend || !title.trim()) return null;
+  return (
+    <button type="button" className="jb-call mt-3" onClick={() => void onSend(`روّج بالطائر لإعلاني «${title.trim()}»`)} aria-label={`روّج «${title}» بجاسم الطائر`} data-testid="offer-bird-button">
+      <JassimFalcon size={24} still />
+      جاسم الطائر
+    </button>
+  );
+}
+
+const EXPLAINS_PROMOTING = /روّ?ج|ترويج/u;
+const NAMES_BIRD = /جاسم\s+(?:ال)?طا[ئيء]ر|بالطا[ئيء]ر/u;
+/** The bird's own cards that already carry the way to promote. */
+const HAS_ITS_BUTTONS = new Set(["MERCHANT", "PICK_LISTING", "MERCHANT_LIST", "HUB", "PLAY"]);
+
+/** Under any reply that explains promoting with the bird: one tap starts it, in this conversation. */
+export function BirdReplyButton({ body, cards, onSend }: { body: string; cards: (string | undefined)[]; onSend?: Send }) {
+  const { birdOnRequest } = useAccount();
+  if (!birdOnRequest || !onSend || !NAMES_BIRD.test(body) || !EXPLAINS_PROMOTING.test(body) || cards.some((kind) => kind && HAS_ITS_BUTTONS.has(kind))) return null;
+  return (
+    <button type="button" className="jb-call" onClick={() => onSend("روّج لي بالطائر")} aria-label="روّج منتجي بجاسم الطائر" data-testid="jassim-bird-reply-button">
+      <JassimFalcon size={24} still />
+      جاسم الطائر
+    </button>
+  );
+}
+
 export function BirdSurface({ card, onSend }: { card: BirdCardPayload; onSend?: Send }) {
   switch (card.kind) {
     case "MERCHANT":
       return <MerchantCardView initial={card.card} stats={card.stats} send={onSend} />;
+    case "HUB":
+      return <BirdHub onSend={onSend} />;
     case "PICK_LISTING":
       return (
         <Shell title="اختر المنتج لحملة جاسم الطائر" testId="jassim-bird-pick-listing">

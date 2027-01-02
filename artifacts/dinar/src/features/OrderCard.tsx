@@ -2,7 +2,7 @@ import { Link } from "wouter";
 import { ChevronLeft, CircleDot, ShoppingBag } from "lucide-react";
 import type { Order } from "@workspace/api-client-react";
 import { money, orderRef, relativeTime, unitsLabel } from "@/lib/format";
-import { nextAction, orderStatus, type Role } from "@/lib/marketplace";
+import { nextAction, orderStatus, receiptRecorded, type Role } from "@/lib/marketplace";
 import { Avatar, SmartImage } from "@/ui/Media";
 import { StatusBadge, Skeleton } from "@/ui/Feedback";
 
@@ -13,8 +13,8 @@ export const roleIn = (order: OrderView, userId?: string): Role =>
 
 export function OrderCard({ order, userId, href }: { order: OrderView; userId?: string; href?: string }) {
   const role = roleIn(order, userId);
-  const status = orderStatus(order.status, role);
-  const todo = nextAction(order.status, role);
+  const status = orderStatus(order.status, role, receiptRecorded(order));
+  const todo = nextAction(order.status, role, receiptRecorded(order));
   const other = role === "seller" ? order.buyerName : order.sellerName;
   const otherAvatarObjectPath =
     role === "seller"
@@ -29,7 +29,7 @@ export function OrderCard({ order, userId, href }: { order: OrderView; userId?: 
     >
       <div className="flex gap-3">
         <div className="h-[68px] w-[68px] shrink-0 overflow-hidden rounded-md">
-          <SmartImage src={order.listingImageUrl} alt="" fallbackIcon={ShoppingBag} />
+          <SmartImage src={order.listingImageUrl} alt="" eager fallbackIcon={ShoppingBag} />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">

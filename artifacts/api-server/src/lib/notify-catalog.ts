@@ -15,7 +15,10 @@ import {
   adsSurfaceLink,
   connectSurfaceLink,
   dealThreadLink,
+  OFFERS_SURFACE_LINK,
   orderSurfaceLink,
+  DELIVERIES_SURFACE_LINK,
+  PUSH_FALLBACK_LINK,
   planSurfaceLink,
   safeDeepLink,
 } from "@workspace/global";
@@ -47,7 +50,16 @@ export type NotifyEventKey =
   | "order.rejected"
   | "order.payment_failed"
   | "order.paid"
+  | "delivery.requested"
+  | "delivery.declined"
   | "delivery.assigned"
+  | "delivery.fare_offered"
+  | "delivery.problem"
+  | "delivery.at_pickup"
+  | "delivery.ready"
+  | "ride.requested"
+  | "ride.update"
+  | "delivery.fare_accepted"
   | "delivery.picked_up"
   | "delivery.delayed"
   | "delivery.arriving"
@@ -86,7 +98,8 @@ export type NotifyEventKey =
   | "admin.webhook_errors"
   | "admin.server_errors"
   | "admin.daily_health"
-  | "admin.report_new";
+  | "admin.report_new"
+  | "admin.waiting";
 
 export type NotifyEventData = {
   inquiryId?: string;
@@ -199,24 +212,24 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     legacyPushCategory: "DEALS",
     channels: ["P", "B"],
     priority: "normal",
-    requiredFlags: ["DINAR_DEAL_THREAD"],
+    requiredFlags: [],
     entityField: "inquiryId",
     tag: dealTag,
     title: () => "عرض سعر جديد",
-    body: () => "وصلك عرض سعر في محادثة صفقة",
-    link: (d) => dealThreadLink(d.inquiryId),
+    body: () => "عرض سعر ينتظر ردك في جاسم",
+    link: () => OFFERS_SURFACE_LINK,
   },
   "deal.offer_answered": {
     category: "deals",
     legacyPushCategory: "DEALS",
     channels: ["P", "B"],
     priority: "normal",
-    requiredFlags: ["DINAR_DEAL_THREAD"],
+    requiredFlags: [],
     entityField: "inquiryId",
     tag: dealTag,
     title: () => "ردّ على عرضك",
-    body: () => "البائع ردّ على عرضك في محادثة صفقة",
-    link: (d) => dealThreadLink(d.inquiryId),
+    body: () => "وصلك ردّ على عرض السعر في جاسم",
+    link: () => OFFERS_SURFACE_LINK,
   },
   "deal.agreement_pending": {
     category: "deals",
@@ -395,6 +408,29 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     body: () => "وصل تأكيد الدفع لطلب جديد",
     link: (d) => orderSurfaceLink(d.orderId),
   },
+  "delivery.requested": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "طلب توصيل جديد",
+    body: () => "افتح جاسم لتقبله أو تعتذر خلال نصف ساعة",
+    // The carrier is not a party to the order: their own deliveries open.
+    link: () => DELIVERIES_SURFACE_LINK,
+  },
+  "delivery.declined": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "اعتذر الموصّل",
+    body: () => "افتح الطلب لتختار غيره",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
   "delivery.assigned": {
     category: "orders",
     legacyPushCategory: "DEALS",
@@ -403,8 +439,84 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
     entityField: "orderId",
     title: () => "تم تعيين سائق",
-    body: () => "سائق استلم طلبك",
+    body: () => "سائق قبل توصيل الطلب",
     link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "delivery.at_pickup": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "السائق وصل ليستلم الطلب",
+    body: () => "جهّز الطلب وسلّمه له",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "ride.requested": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    title: () => "طلب مشوار جديد",
+    body: () => "افتح جاسم لتقبله أو تعتذر خلال 10 دقائق",
+    link: () => PUSH_FALLBACK_LINK,
+  },
+  "ride.update": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    title: () => "تحديث المشوار",
+    body: () => "افتح جاسم لترى ما تغيّر في مشوارك",
+    link: () => PUSH_FALLBACK_LINK,
+  },
+  "delivery.ready": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "طلبك جاهز",
+    body: () => "جهّزه البائع. اطلب من ينقله بضغطة",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "delivery.problem": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "السائق عند العنوان وينتظر",
+    body: () => "افتح الطلب لتتواصل معه أو تقرر ما يفعل",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "delivery.fare_offered": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "عرض السائق أجرته",
+    body: () => "افتح الطلب لتقبل الأجرة أو ترفضها",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "delivery.fare_accepted": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "قُبلت أجرتك",
+    body: () => "التوصيل لك الآن، افتح طلباتك لتبدأ",
+    // The carrier is not a party to the order: their own deliveries open.
+    link: () => DELIVERIES_SURFACE_LINK,
   },
   "delivery.picked_up": {
     category: "orders",
@@ -801,6 +913,18 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     ownerOnly: true,
     title: () => "بلاغات جديدة",
     body: () => "إعلانات مبلّغ عنها بانتظار المراجعة",
+    link: () => adminSurfaceLink(),
+  },
+  // Reports, disputes and passenger transport: the only things a person still decides (DINAR_AUTO_REVIEW).
+  "admin.waiting": {
+    category: "admin",
+    legacyPushCategory: "ACCOUNT",
+    channels: ["P"],
+    priority: "normal",
+    requiredFlags: ["DINAR_PUSH_ADMIN"],
+    ownerOnly: true,
+    title: () => "أمر ينتظر قرارك",
+    body: () => "اكتب لجاسم «ما ينتظرني» لتراه وتقرر",
     link: () => adminSurfaceLink(),
   },
 };

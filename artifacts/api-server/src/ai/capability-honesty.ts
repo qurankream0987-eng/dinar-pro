@@ -13,10 +13,16 @@ export type UnavailableCapability =
   | "LONG_RECORDING_SUMMARY"
   | "PLACES_SEARCH"
   | "DEEP_WEB_SEARCH"
-  | "TWO_IMAGE_COMPARISON";
+  | "TWO_IMAGE_COMPARISON"
+  | "SELLER_RATING";
 
 const IMAGE = "(?:ال)?(?:صور[ةه]|صوره|صور|رسم[ةه]?|شعار|لوجو|logo)";
 const RULES: Array<{ id: UnavailableCapability; pattern: RegExp; answer: string }> = [
+  {
+    id: "SELLER_RATING",
+    pattern: /^(?:(?:بدي|أ?ابي|أبي|اريد|أريد|كيف|وين|ممكن)\s+)?(?:[أا]?قي[ّ]?م|تقييم|[أا]عمل\s+تقييم|[أا]كتب\s+تقييم|[أا]عطي\s+تقييم)\s+(?:(?:لل|ال|هال|على\s+ال)(?:بائع|بايع|تاجر|متجر|محل)|هذا\s+البائع)(?:\s*[؟?.!])?$/u,
+    answer: "تقييم البائع غير متاح بعد في جاسم. إن كانت عندك مشكلة في طلب من هذا البائع فقل «افتح لي شكوى على الطلب»، أو اكتب «طلباتي» لترى طلباتك.",
+  },
   {
     id: "TWO_IMAGE_COMPARISON",
     pattern: /قارن\s+(?:لي\s+)?(?:بين\s+)?(?:ال)?صورت(?:ين|ان)|(?:ال)?فرق\s+بين\s+(?:ال)?صورت(?:ين|ان)|قارن\s+(?:بين\s+)?(?:هذه|هاي|هذي)\s+(?:ال)?صور[ةه]?\s+و|compare\s+(?:the\s+|these\s+)?two\s+(?:images|photos|pictures)/iu,
@@ -24,7 +30,7 @@ const RULES: Array<{ id: UnavailableCapability; pattern: RegExp; answer: string 
   },
   {
     id: "IMAGE_EDITING",
-    pattern: new RegExp(`(?<!\\p{L})[وف]?ت?(?:عد[ّ]?ل|حس[ّ]?ن|نق[ّ]?ي|فلتر|غي[ّ]?ر\\s+لون|لو[ّ]?ن|قص[ّ]?)\\s+(?:لي\\s+)?(?:هذه\\s+|هاي\\s+|هذي\\s+)?${IMAGE}|(?:احذف|أزل|ازل|شيل|امسح)\\s+(?:لي\\s+)?(?:ال)?خلفي[ةه]|(?:remove|edit)\\s+(?:the\\s+)?(?:background|image|photo)`, "iu"),
+    pattern: new RegExp(`(?<!\\p{L})[وف]?ت?(?:عد[ّ]?ل|حس[ّ]?ن|نق[ّ]?ي|فلتر|غي[ّ]?ر\\s+لون|(?<!(?:ما|شو|ايش|إيش|وش|هو|عن|اي|أي|اعرف|أعرف|قديش)\\s+)لو[ّ]?ن|قص[ّ]?)\\s+(?:لي\\s+)?(?:هذه\\s+|هاي\\s+|هذي\\s+)?${IMAGE}|(?:احذف|أزل|ازل|شيل|امسح)\\s+(?:لي\\s+)?(?:ال)?خلفي[ةه]|(?:remove|edit)\\s+(?:the\\s+)?(?:background|image|photo)`, "iu"),
     answer: "تعديل الصور (القص، الخلفية، الألوان) غير متاح بعد. البديل: التقط صورة جديدة بإضاءة جيدة وخلفية بسيطة، وعند نشر الإعلان أراجع الصورة معك قبل النشر.",
   },
   {

@@ -75,11 +75,11 @@ async function grantingSubscription(userId: string, marketId: string) {
 }
 
 /**
- * Jassim Ads (2026-12-16 completion spec): a paid subscriber in this market sees no ads. The check
- * only reads, so serving paths never write; an ended period or an unverified Business plan grants
+ * Jassim Ads: a live paid plan in this market, which lets the viewer turn every ad off with one
+ * switch (owner decision 2026-12-26: subscribers see ads by default). The check only reads, so serving paths never write; an ended period or an unverified Business plan grants
  * nothing here, exactly as for every other entitlement.
  */
-export async function hasAdFreePlan(userId: string | undefined, marketId: string): Promise<boolean> {
+export async function hasPaidPlan(userId: string | undefined, marketId: string): Promise<boolean> {
   if (!userId) return false;
   return Boolean(await grantingSubscription(userId, marketId));
 }
@@ -127,6 +127,16 @@ export function planAiTier(entitlements: readonly string[] | null | undefined): 
   return keys.includes("AI_USAGE_BUSINESS_PRO") ? "BUSINESS_PRO" : keys.includes("AI_USAGE_BUSINESS_GO") ? "BUSINESS_GO" : null;
 }
 
+/** A membership held at the payment provider renews there until it is cancelled; a wallet-paid one never does. */
+export function subscriptionRenewalNote(row: Pick<SubscriptionRow, "status" | "providerKey" | "currentPeriodEnd">): string {
+  const day = row.currentPeriodEnd?.toISOString().slice(0, 10);
+  if (["CANCELLED", "EXPIRED", "PAYMENT_FAILED"].includes(row.status)) return "لا تجديد؛ هذا الاشتراك منتهٍ.";
+  if (row.status === "CANCEL_AT_PERIOD_END") return `أُوقف التجديد؛ تبقى الباقة${day ? ` حتى ${day}` : " حتى نهاية الفترة المدفوعة"} ثم تعود إلى المجاني.`;
+  if (!row.providerKey) return "لا تجديد تلقائي؛ ينتهي الاشتراك بنهاية الفترة ما لم تجدده بنفسك.";
+  if (row.status === "PENDING") return "بعد الدفع يتجدد الاشتراك تلقائيًا في نهاية كل فترة حتى تلغيه.";
+  return `يتجدد تلقائيًا${day ? ` في ${day}` : " في نهاية كل فترة"} حتى تلغيه بقول «ألغِ الاشتراك».`;
+}
+
 export function subscriptionView(row: SubscriptionRow | undefined, market: Market) {
   if (!row) return { status: "FREE" as const, statusLabel: "الحساب المجاني", note: BUSINESS_RANK_NOTE };
   const labels: Record<string, string> = {
@@ -150,8 +160,8 @@ export function subscriptionView(row: SubscriptionRow | undefined, market: Marke
     currentPeriodEnd: row.currentPeriodEnd?.toISOString() ?? null,
     entitlements: row.entitlementsSnapshot,
     entitlementLabels: row.entitlementsSnapshot.map((key) => BUSINESS_ENTITLEMENT_LABELS[key] ?? key),
-    autoRenew: false as const,
-    renewalNote: "لا تجديد تلقائي؛ ينتهي الاشتراك بنهاية الفترة ما لم تجدده بنفسك.",
+    autoRenew: Boolean(row.providerKey) && ["ACTIVE", "PAST_DUE"].includes(row.status),
+    renewalNote: subscriptionRenewalNote(row),
     paymentMode: "TEST_NO_TRANSFER" as const,
     note: BUSINESS_RANK_NOTE,
   };
@@ -203,6 +213,20 @@ export async function reviewBusinessSubscription(input: { actorId: string; marke
     rankNote: BUSINESS_RANK_NOTE,
     paymentMode: "TEST_NO_TRANSFER" as const,
     autoRenew: false as const,
+  };
+}
+
+/** The same review when a payment provider collects the money: no wallet is read and any plan currency is allowed. */
+export async function reviewProviderSubscription(input: { actorId: string; market: Market; planId: string; businessId?: string; providerName: string }) {
+  const plan = (await businessPlans(input.market)).find((item) => item.id === input.planId);
+  if (!plan) throw fail(404, "هذه الخطة غير متاحة في سوقك", "PRODUCT_DISABLED");
+  await assertPlanEligibility({ actorId: input.actorId, market: input.market, planCode: plan.planCode, businessId: input.businessId });
+  return {
+    plan,
+    amountLabel: plan.priceLabel,
+    sufficient: true,
+    renewalNote: `يتجدد عبر ${input.providerName} في نهاية كل فترة حتى تلغيه، وتبقى الباقة حتى نهاية الفترة المدفوعة.`,
+    rankNote: BUSINESS_RANK_NOTE,
   };
 }
 

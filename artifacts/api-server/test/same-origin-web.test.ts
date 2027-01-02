@@ -143,6 +143,24 @@ await test("staging sends server-side noindex headers without weakening API auth
   }
 });
 
+await test("the payment form's origins are allowed only while subscription billing is on, and only for its environment", async () => {
+  const names = ["DINAR_WHOP_BILLING_ENABLED", "DINAR_WHOP_ENVIRONMENT"] as const;
+  const previous = names.map((name) => process.env[name]);
+  const policy = async () => (await fetch(`${origin}/`)).headers.get("content-security-policy") ?? "";
+  try {
+    for (const name of names) delete process.env[name];
+    assert.doesNotMatch(await policy(), /whop/);
+    Object.assign(process.env, { DINAR_WHOP_BILLING_ENABLED: "true", DINAR_WHOP_ENVIRONMENT: "sandbox" });
+    const csp = await policy();
+    assert.match(csp, /script-src 'self'[^;]* https:\/\/cdn\.whop\.com(;|$| )/);
+    assert.match(csp, /frame-src [^;]*https:/);
+    assert.match(csp, /connect-src [^;]*https:\/\/sandbox-api\.whop\.com/);
+    assert.doesNotMatch(csp, /https:\/\/api\.whop\.com/);
+  } finally {
+    names.forEach((name, index) => { if (previous[index] === undefined) delete process.env[name]; else process.env[name] = previous[index]; });
+  }
+});
+
 await test("the shell and API carry the browser security policy", async () => {
   const shell = await fetch(`${origin}/`, { headers: { Accept: "text/html" } });
   const csp = shell.headers.get("content-security-policy") ?? "";

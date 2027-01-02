@@ -7,6 +7,7 @@
  */
 import { z } from "zod";
 import { proposeThroughGateway, type ConversationModelGateway, type ModelToolDefinition } from "./model-gateway";
+import { logger } from "../lib/logger";
 import { normalizeSearch } from "./search-context";
 
 /** Turns a seller message and their numbered listings into the model's unvalidated proposal. */
@@ -85,6 +86,8 @@ const Proposal = z
 /** The configured model, through the one counted gateway, with a short deadline. */
 export function modelListingEditExtractor(gateway: ConversationModelGateway): ListingEditExtractor {
   return async ({ message, listings }) => {
+    const started = Date.now();
+    let outcome = "SUCCESS";
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), EXTRACTION_TIMEOUT_MS);
     try {
@@ -108,9 +111,11 @@ export function modelListingEditExtractor(gateway: ConversationModelGateway): Li
       if (call.name !== EDIT_TOOL.name || call.arguments.length > 6000) return null;
       return JSON.parse(call.arguments) as unknown;
     } catch {
+      outcome = controller.signal.aborted ? "TIMEOUT" : "FAILED";
       return null;
     } finally {
       clearTimeout(timer);
+      logger.info({ event: "jassim_listing_edit_extraction", outcome, latencyMs: Date.now() - started }, "Listing edit extraction");
     }
   };
 }

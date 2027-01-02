@@ -7,6 +7,7 @@
  */
 import type { ReadinessStatusChecksConfiguration } from './readinessStatusChecksConfiguration';
 import type { ReadinessStatusChecksDatabase } from './readinessStatusChecksDatabase';
+import type { ReadinessStatusChecksMarketSpend } from './readinessStatusChecksMarketSpend';
 import type { ReadinessStatusChecksMigrations } from './readinessStatusChecksMigrations';
 import type { ReadinessStatusChecksPhoneVerification } from './readinessStatusChecksPhoneVerification';
 import type { ReadinessStatusChecksPremiumAds } from './readinessStatusChecksPremiumAds';
@@ -22,4 +23,6 @@ export type ReadinessStatusChecks = {
   push?: ReadinessStatusChecksPush;
   /** Informational only, present only while DINAR_PREMIUM_ADS_GATE is on; no_plan_available = the gate is on and an open market sells no active Jassim Go or Jassim Pro plan. Never affects readiness. */
   premiumAds?: ReadinessStatusChecksPremiumAds;
+  /** Informational only, present together with premiumAds; over_cap = an Arab market other than Jordan may spend more on the model than the owner's monthly cap. Never affects readiness. */
+  marketSpend?: ReadinessStatusChecksMarketSpend;
 };

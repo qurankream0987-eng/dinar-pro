@@ -3,7 +3,7 @@
  * Additive only: four new tables, no change to an existing row.
  */
 import { sql } from "drizzle-orm";
-import { pgTable, text, integer, boolean, timestamp, date, uniqueIndex, index, check, primaryKey, doublePrecision, bigint } from "drizzle-orm/pg-core";
+import { pgTable, text, integer, boolean, timestamp, date, uniqueIndex, index, check, primaryKey, doublePrecision, bigint, jsonb, smallint } from "drizzle-orm/pg-core";
 import { markets, offers, users } from "./index";
 
 /**
@@ -234,7 +234,7 @@ export const accountExtraPurchases = pgTable(
   },
   (t) => [
     index("account_extra_purchases_user_idx").on(t.userId, t.product, t.status),
-    check("account_extra_purchases_product_valid", sql`${t.product} IN ('VOICE_TOPUP','EXTRA_LISTINGS')`),
+    check("account_extra_purchases_product_valid", sql`${t.product} IN ('VOICE_TOPUP','EXTRA_LISTINGS','SALES_STORE_WEEK','SALES_STORE_MONTH')`),
     check("account_extra_purchases_status_valid", sql`${t.status} IN ('PENDING','PAID','REFUNDED','DISPUTED')`),
     check("account_extra_purchases_price_valid", sql`${t.priceMinor} > 0 AND ${t.minorUnitScale} BETWEEN 0 AND 3`),
   ],
@@ -256,5 +256,109 @@ export const accountExtraGrants = pgTable(
     index("account_extra_grants_user_idx").on(t.userId, t.kind, t.validUntil),
     check("account_extra_grants_kind_valid", sql`${t.kind} IN ('CALL_SECONDS','VOICE_MESSAGES','READ_ALOUD_CHARS','WEB_SEARCHES','LISTINGS')`),
     check("account_extra_grants_counts_valid", sql`${t.units} >= 0 AND ${t.used} >= 0 AND ${t.used} <= ${t.units}`),
+  ],
+);
+
+/** Direct orders (0134): details an account chose to keep for its next order, and a seller's standing choice to accept automatically. */
+export const accountOrderPreferences = pgTable(
+  "account_order_preferences",
+  {
+    userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+    city: text("city"),
+    area: text("area"),
+    details: text("details"),
+    phone: text("phone"),
+    paymentMethod: text("payment_method"),
+    buyerSavedAt: timestamp("buyer_saved_at", { withTimezone: true }),
+    autoAccept: boolean("auto_accept").default(false).notNull(),
+    autoAcceptAt: timestamp("auto_accept_at", { withTimezone: true }),
+    /** 0146: a store's fixed driver (driver_profiles.id) and hours, minutes of the market day; suggested first then. */
+    fixedDriverId: text("fixed_driver_id"),
+    fixedFrom: smallint("fixed_from"),
+    fixedTo: smallint("fixed_to"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    check("account_order_preferences_method_valid", sql`${t.paymentMethod} IS NULL OR ${t.paymentMethod} IN ('CASH_IN_PERSON','CLIQ')`),
+    check("account_order_preferences_fixed_hours_valid", sql`${t.fixedDriverId} IS NULL OR (${t.fixedFrom} BETWEEN 0 AND 1439 AND ${t.fixedTo} BETWEEN 0 AND 1439 AND ${t.fixedFrom} <> ${t.fixedTo})`),
+  ],
+);
+
+/** «جاسم ادفع» (0133): the provider's reference to the one card an account saved; never a card number. Without a payment method the saving was not finished. */
+export const accountSavedCards = pgTable(
+  "account_saved_cards",
+  {
+    userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+    providerKey: text("provider_key").notNull(),
+    setupCheckoutId: text("setup_checkout_id").notNull(),
+    memberId: text("member_id"),
+    paymentMethodId: text("payment_method_id"),
+    brand: text("brand"),
+    last4: text("last4"),
+    savedAt: timestamp("saved_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    check("account_saved_cards_complete", sql`(${t.paymentMethodId} IS NULL) = (${t.memberId} IS NULL) AND (${t.paymentMethodId} IS NULL) = (${t.savedAt} IS NULL)`),
+    check("account_saved_cards_last4_valid", sql`${t.last4} IS NULL OR ${t.last4} ~ '^[0-9]{4}$'`),
+  ],
+);
+
+/** One row per checkout charged to a saved card, written before the provider is asked, so a purchase is never charged twice. */
+export const accountCardCharges = pgTable(
+  "account_card_charges",
+  {
+    checkoutId: text("checkout_id").primaryKey(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    providerKey: text("provider_key").notNull(),
+    paymentMethodId: text("payment_method_id").notNull(),
+    paymentId: text("payment_id"),
+    metadata: jsonb("metadata").$type<Record<string, string>>().notNull(),
+    state: text("state").default("SENT").notNull(),
+    attempt: integer("attempt").default(1).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("account_card_charges_payment_idx").on(t.paymentId),
+    index("account_card_charges_user_idx").on(t.userId),
+    check("account_card_charges_state_valid", sql`${t.state} IN ('SENT','DECLINED')`),
+  ],
+);
+
+/** The one place an account chose to save, about 1 km precise, no history (migration 0132, lib/my-place.ts). */
+export const accountPlaces = pgTable(
+  "account_places",
+  {
+    userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+    lat: doublePrecision("lat").notNull(),
+    lng: doublePrecision("lng").notNull(),
+    area: text("area").default("").notNull(),
+    city: text("city").default("").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [check("account_places_point_valid", sql`${t.lat} BETWEEN -90 AND 90 AND ${t.lng} BETWEEN -180 AND 180`)],
+);
+
+/**
+ * Learned search rewrites (migration 0140, DINAR_SEARCH_REWRITES_DB): what the model once restated for a
+ * request that found nothing, and that then found listings, kept per market so it is not asked again after a
+ * deploy or on another replica. The key is the normalized request words only (no figures, at most 80
+ * characters, no account); a row older than seven days is not used.
+ */
+export const searchRewrites = pgTable(
+  "search_rewrites",
+  {
+    marketId: text("market_id").notNull(),
+    messageKey: text("message_key").notNull(),
+    rewrite: text("rewrite").notNull(),
+    hits: integer("hits").default(0).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "search_rewrites_pk", columns: [t.marketId, t.messageKey] }),
+    index("search_rewrites_updated_idx").on(t.updatedAt),
+    check("search_rewrites_lengths_valid", sql`char_length(${t.messageKey}) BETWEEN 1 AND 200 AND char_length(${t.rewrite}) BETWEEN 1 AND 160 AND ${t.hits} >= 0`),
   ],
 );

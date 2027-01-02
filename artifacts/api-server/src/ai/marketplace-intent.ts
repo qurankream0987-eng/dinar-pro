@@ -97,6 +97,8 @@ const WANT_GOAL =
  * «أريد هدية لأخي», «ارني تجار الجملة المناسبين لمطعمي»: a recipient or a kind of supplier is no
  * product name. Jassim's brain works out what is needed and uses the market and supplier tools.
  */
+/** A question for advice, not a search: «بتنصحني», «شو الأفضل», «أيهم أحسن». */
+export const ASKS_ADVICE = /(?:نصح|نصيح|رأيك|رايك|ترشح|بترشح)|(?:شو|ايش|وش|ما|اي|أي|أيهم|ايهم|أيهما|ايهما)\s+(?:هو\s+|هي\s+)?(?:ال)?(?:أفضل|افضل|أحسن|احسن|أنسب|انسب)/u;
 const OPINION_QUESTION = /(?:^|\s)(?:ما|شو|وش|ايش|إيش)\s+(?:رايك|رأيك)(?:\s|$)|^(?:رايك|رأيك)(?:\s|$)|(?:^|\s)هل\s+(?:تنصح|تنصحني|يستحق|يستاهل)(?:\s|$)/u;
 const NOT_AN_ITEM =
   /(?:^|\s)(?:هدي[هة]|هدايا|تجار|موردين|مورد|موزعين|بالجمل[هة]|الجمل[هة]|جمل[هة])(?=\s|$)/u;
@@ -117,7 +119,7 @@ export function hasExplicitMarketplaceSearchIntent(message: string): boolean {
   const normalized = normalizeMarketplaceText(stripCorrectionPrefix(message));
   if (/(?:رصيد(?:ي|\s+حسابي)|(?:باقي|متبقي)\s+(?:ب|في\s+)?حسابي)/u.test(normalized)) return false;
   // «ابحث في الإنترنت / في جوجل …»: a web request, never a marketplace search.
-  if (/(?:^|\s)(?:في|على|علي|ب|من)\s*(?:ال)?(?:انترنت|نت|ويب|قوقل|جوجل|google|web|internet)(?:\s|$)/iu.test(normalized)) return false;
+  if (/(?:^|\s)(?:في|على|علي|ب|من)\s*(?:ال)?(?:انترنت|نت|ويب|قوقل|جوجل|google|web|internet)(?![\p{L}\p{N}])/iu.test(normalized)) return false;
   // «لا قصدي للكويت تحديدًا», «في عمّان بالذات»: a place qualifying what was just discussed, not an
   // item to search for (results on screen are narrowed by the display floor; otherwise the model answers).
   if (/^(?:لل|ل|في\s+|ب)(?:ال)?[^\s\d]{2,24}(?:\s+(?:تحديدا|بالذات|فقط|بس|خصوصا))?$/u.test(normalized.replace(/[ًٌٍَُِّْ]/gu, ""))) return false;

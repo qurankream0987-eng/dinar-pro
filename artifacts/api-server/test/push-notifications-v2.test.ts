@@ -92,6 +92,8 @@ test("push-links.js used by push-sw.js matches @workspace/global safeDeepLink ex
     `${ORDERS_SURFACE_LINK}&orderId=${SAMPLE_UUID}`,
     `${ADS_SURFACE_LINK}&adId=${SAMPLE_UUID}`,
     PLAN_SURFACE_LINK,
+    "/ai?openSurface=deliveries",
+    "/ai?openSurface=deliveries&x=1",
     `${CONNECT_SURFACE_LINK}&integrationId=${SAMPLE_UUID}`,
     ADMIN_SURFACE_LINK,
     "/account",

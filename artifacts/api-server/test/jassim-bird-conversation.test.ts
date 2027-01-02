@@ -31,7 +31,7 @@ import { uploadListingPhoto } from "./listing-photo-fixture";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { createTopupIntent, reconcileAccount, simulateTopupCapture } from "../src/lib/commercial-ledger";
 import { marketFor } from "../src/lib/markets";
-import { BIRD_ALREADY_REDEEMED, BIRD_WRONG_MESSAGE, rewardCode, rewardToken } from "../src/lib/ads/jassim-bird";
+import { BIRD_ALREADY_REDEEMED, BIRD_WRONG_MESSAGE, birdInvite, rewardCode, rewardToken } from "../src/lib/ads/jassim-bird";
 import { parseBirdFields, statsOrNone, withStage } from "../src/ai/jassim-bird-turn";
 import { BirdError } from "../src/lib/ads/jassim-bird";
 
@@ -174,6 +174,13 @@ test("JBC-01 one merchant sentence becomes draft fields", () => {
   assert.equal(cash.patch.rewardKind, "CASH");
   assert.equal(cash.patch.rewardValueMinor, 5000);
   assert.equal(parseBirdFields("الجائزة سماعة بلوتوث").patch.rewardKind, "PHYSICAL");
+  // A special price for the winner: the price before «بدل», read as a coupon with an amount.
+  const special = parseBirdFields("الجائزة: المنتج بدينار بدل دينارين");
+  assert.equal(special.patch.rewardKind, "COUPON");
+  assert.equal(special.patch.specialPriceMinor, 1000);
+  assert.equal(special.patch.rewardValueMinor, null, "the cash amount stays empty");
+  assert.equal(parseBirdFields("الجائزة: يشتري المنتج بـ 1.5 دينار بدل 3").patch.specialPriceMinor, 1500);
+  assert.equal(parseBirdFields("الجائزة: كوبون خصم 20%").patch.specialPriceMinor, undefined, "a plain coupon carries no price");
   assert.equal(parseBirdFields("الجميع يفوز").patch.mechanic, "EVERYONE_WINS");
   assert.equal(parseBirdFields("السؤال الثاني: كم سنة ضمان؟ والإجابة: سنتين").stage?.index, 1);
   assert.deepEqual(parseBirdFields("مرحبا كيف حالك").patch, {}, "nothing is invented");
@@ -280,7 +287,8 @@ test("JBC-03 a user asks Jassim for Bird campaigns, picks one and plays", async 
 
   const convB = await conversation(playerB);
   assert.equal((await turn(playerB, convB, "هل يوجد حملات جاسم الطائر؟")).bird?.kind, "MANUAL_LIST");
-  await turn(playerB, convB, "اختار الأولى");
+  // «العب» on the card starts the round outside the chat; the typed answer still belongs to it.
+  assert.equal((await request(`/jassim-bird/campaigns/${campaignId}/play`, "POST", {}, playerB.cookie)).status, 200);
   const won = await turn(playerB, convB, "أسود");
   assert.equal(won.bird?.outcome?.outcome, "WON", won.raw);
   const [reward] = await db.select().from(birdRewards).where(eq(birdRewards.userId, playerB.id));
@@ -389,4 +397,67 @@ test("JBC-11 a decimal cash amount keeps its decimal point", () => {
   assert.equal(parseBirdFields("الجائزة نقداً 2.5 دينار").patch.rewardValueMinor, 2_500, "2.5 JOD, not 5");
   assert.equal(parseBirdFields("الجائزة: 1٫25 دينار نقدا").patch.rewardValueMinor, 1_250, "the Arabic decimal separator too");
   assert.equal(parseBirdFields("الجائزة نقدا 4.75").patch.rewardValueMinor, 4_750, "a single decimal number with no currency word");
+});
+
+test("JBC-12 the cloud line is the seller's own words, never a prize, a count or a duration", () => {
+  assert.deepEqual(parseBirdFields("نص السحابة: سماعات بنص السعر لأول 3 أيام!").patch, { invite: "سماعات بنص السعر لأول 3 أيام!" });
+  assert.deepEqual(parseBirdFields("غيّر نص السحابة إلى «تعال اربح معنا»").patch, { invite: "تعال اربح معنا" });
+  assert.deepEqual(parseBirdFields("خلي كلام الغيمة هو: الطائر جاب لك هدية").patch, { invite: "الطائر جاب لك هدية" });
+  const both = parseBirdFields("عدد الفائزين 2 ونص السحابة: جرّب حظك");
+  assert.equal(both.patch.inventoryTotal, 2, "a field said before the cloud line is still read");
+  assert.equal(both.patch.invite, "جرّب حظك");
+  assert.deepEqual(parseBirdFields("رجّع نص السحابة الأصلي").patch, { invite: null });
+  assert.equal(birdInvite({ advertiser: "متجر سارة" }, { stages: [], invite: "تعال اربح" }), "تعال اربح", "the flying bird says the seller's line");
+  assert.equal(birdInvite({ advertiser: "متجر سارة" }, { stages: [] }), "متجر سارة يحضّر لك مفاجأة!");
+});
+
+test("JBC-13 the seller sets the cloud line in conversation; the card and the bird show it; the questions keep their version", async () => {
+  await publish(seller, "مصباح السحابة");
+  const conv = await conversation(seller);
+  const asked0 = await turn(seller, conv, "أنشئ حملة جاسم الطائر لمنتجي");
+  const created = asked0.bird?.kind === "PICK_LISTING" ? await turn(seller, conv, String(asked0.bird.listings.find((item: any) => item.title === "مصباح السحابة").position)) : asked0;
+  assert.equal(created.bird?.kind, "MERCHANT", created.raw);
+  const id = created.bird.card.id;
+  assert.equal(created.bird.card.invite.own, false);
+  assert.match(created.bird.card.invite.text, /يحضّر لك مفاجأة/u, "the default line before the seller writes one");
+  const set = await turn(seller, conv, "غيّر نص السحابة إلى مصباح بنص السعر للفائزين!");
+  assert.equal(set.bird?.kind, "MERCHANT", set.raw);
+  assert.deepEqual(set.bird.card.invite, { text: "مصباح بنص السعر للفائزين!", own: true });
+  const [before] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, id));
+  const asked = await turn(seller, conv, "السؤال: ما لون المصباح؟ الجواب: أبيض");
+  assert.equal(asked.bird.card.invite.text, "مصباح بنص السعر للفائزين!", "a new question keeps the cloud line");
+  const [after] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, id));
+  assert.equal(after?.rulesVersion, before?.rulesVersion, "a draft's question edit and the cloud line bump no version");
+  const refused = await turn(seller, conv, "نص السحابة: كلمني على 0791234567");
+  assert.equal(refused.bird.card.invite.text, "مصباح بنص السعر للفائزين!", "a contact number is refused, the line stays");
+  process.env.DINAR_BIRD_CLOUD_CHECK = "on";
+  const insult = await turn(seller, conv, "نص السحابة: يلا يا ابن الكلب اربح");
+  assert.equal(insult.bird.card.invite.text, "مصباح بنص السعر للفائزين!", "an insult is refused in code, the line stays");
+  assert.match(insult.raw, /كلمة لا تصلح لإعلان/u);
+  const unsure = await turn(seller, conv, "نص السحابة: طعام كلاب ببلاش");
+  assert.equal(unsure.bird.card.invite.text, "مصباح بنص السعر للفائزين!", "with no model to ask, a doubtful line is not taken");
+  const fine = await turn(seller, conv, "نص السحابة: تعال اربح مصباحًا معنا");
+  assert.equal(fine.bird.card.invite.text, "تعال اربح مصباحًا معنا");
+  delete process.env.DINAR_BIRD_CLOUD_CHECK;
+  const reset = await turn(seller, conv, "رجّع نص السحابة الأصلي");
+  assert.equal(reset.bird.card.invite.own, false);
+});
+
+test("JBC-14 the cloud line check: code for the clear ones, the model only for a doubtful word", async () => {
+  const { cloudLineRefusal, judgeCloudLine } = await import("../src/lib/ads/bird-cloud-check");
+  for (const line of ["تعال اربح معنا", "عطر الكرز بنص السعر", "دمية هدية لكل فائز", "كسوة العيد وصلت", "زبدة بلدية طازجة", "أدمن على قهوتنا", "نيكون كاميرا لأول فائز", "مخدة قطن هدية"]) assert.equal(judgeCloudLine(line), "FINE", line);
+  for (const line of ["يا ابن الكلب", "ش ر م و ط", "شررررموطة", "يلعن ابوك", "fuck you", "مسدس حقيقي هدية"]) assert.equal(judgeCloudLine(line), "REFUSED", line);
+  for (const line of ["طعام كلاب مجاني", "مين الغبي اللي ما بيشارك", "لحم بقرة طازج"]) assert.equal(judgeCloudLine(line), "DOUBTFUL", line);
+  const asked: string[] = [];
+  const check = (text: string, answer: boolean | null) => cloudLineRefusal({ text, marketId: "JO", actorId: seller.id }, async (said) => { asked.push(said); return answer; });
+  assert.equal(await check("طعام كلاب مجاني", false), null, "off: as before");
+  process.env.DINAR_BIRD_CLOUD_CHECK = "on";
+  assert.equal(await check("تعال اربح معنا", false), null);
+  assert.ok(await check("يا ابن الكلب", true));
+  assert.deepEqual(asked, [], "a clear line costs no call");
+  assert.equal(await check("طعام كلاب مجاني", true), null);
+  assert.ok(await check("مين الغبي اللي ما بيشارك", false));
+  assert.ok(await check("طعام كلاب مجاني", null));
+  assert.equal(asked.length, 3);
+  delete process.env.DINAR_BIRD_CLOUD_CHECK;
 });

@@ -132,6 +132,26 @@ await test("PC-04 repeating the card acceptance adds no duplicate evidence", asy
   assert.equal((await events(cardUser.id)).length, before);
 });
 
+await test("PC-05 no account without the agreement; a new one stores each version with its time, and an older version is asked for again", async () => {
+  const body = { displayName: "بلا موافقة", phoneCountryCode: "+962", phoneNumber: `78${String(Date.now()).slice(-7)}`, accountCountry: "JO", password: "integration-consent-1", confirmPassword: "integration-consent-1" };
+  for (const acceptTerms of [undefined, false]) assert.equal((await request("/auth/register", "POST", { ...body, acceptTerms })).status, 400);
+  const user = await register("مسجل قديم");
+  const signup = await events(user.id, "SIGNUP");
+  for (const { document, version } of required) {
+    const row = signup.find((item) => item.policyKey === document.key)!;
+    assert.equal(row.policyVersion, version, document.key);
+    assert.ok(Math.abs(Date.now() - row.createdAt.getTime()) < 60_000, "stored with the time of agreement");
+  }
+  assert.ok((await w09Required(user.cookie)).every((row) => row.status === "ACCEPTED"));
+  // The same account as it stood before these versions.
+  await db.update(policyAcceptances).set({ policyVersion: "2026-10-02" }).where(eq(policyAcceptances.userId, user.id));
+  const asked = (await request("/account/policy-acceptances", "GET", undefined, user.cookie)).data as Array<{ key: string; status: string }>;
+  assert.deepEqual(asked.filter((row) => row.status === "PENDING").map((row) => row.key).sort(), ["disputes-refunds", "privacy", "terms"]);
+  assert.equal((await request("/listings", "POST", listing(), user.cookie)).data.code, "POLICY_REACCEPTANCE_REQUIRED");
+  for (const { document, version } of required) assert.equal((await request("/account/policy-acceptances", "POST", { key: document.key, version }, user.cookie)).status, 201);
+  assert.equal((await request("/listings", "POST", listing(), user.cookie)).status, 201);
+});
+
 after(async () => {
   server.close();
   await pool.end();

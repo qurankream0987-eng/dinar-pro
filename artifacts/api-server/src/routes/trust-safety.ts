@@ -2,9 +2,12 @@ import { randomUUID } from "node:crypto";
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import { deleteUnpaidExtras } from "../lib/paid-extras";
+import { forgetCard } from "../lib/saved-card";
 import { and, asc, desc, eq, gte, ilike, or, sql } from "drizzle-orm";
 import {
   accountMediaUsageDaily,
+  accountOrderPreferences,
+  accountPlaces,
   accountVoicePreferences,
   db,
   conversations,
@@ -31,6 +34,7 @@ import {
 import {
   currentPolicies,
   currentPolicy,
+  withPolicyContact,
   DATA_RETENTION_POLICY,
 } from "../lib/policies";
 import {
@@ -40,12 +44,14 @@ import {
   recordPolicyDecision,
 } from "../lib/policy-lifecycle";
 import { PLATFORM_FEE_BASIS_POINTS } from "../lib/market-pricing";
+import { commerceMode } from "../lib/commerce-mode";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { deleteVisualSearchImagesForOwner } from "../lib/visual-search-images";
 import { deleteDealPhotosForOwner } from "../lib/deal-photos";
 import { deletePlanAdvisorStateForUser } from "../lib/plan-advisor";
 import { deleteChatVideosForOwner } from "../lib/chat-video";
 import { deleteCatalogImportFilesForOwner, deleteCatalogImportRecordsForOwner } from "../lib/catalog-import/retention";
+import { settleWithdrawal, tellOwnerSomethingWaits, withdrawReportedListing } from "../lib/auto-review";
 import { logger } from "../lib/logger";
 import { recordPrivacyRequest } from "../lib/privacy-rights";
 import { notifyUserAfterDecision } from "../lib/notifications";
@@ -77,7 +83,8 @@ router.get("/policies", async (_req, res) => {
   res.json({
     policies,
     fees: {
-      commissionRateBps: PLATFORM_FEE_BASIS_POINTS,
+      // Direct orders carry no commission; only the dormant checkout records one.
+      commissionRateBps: commerceMode() === "CHECKOUT" ? PLATFORM_FEE_BASIS_POINTS : 0,
       payer: "SELLER",
       buyerFeeBps: 0,
     },
@@ -89,7 +96,7 @@ router.get("/policies/:key", async (req, res) => {
   if (!policy) throw fail(404, "السياسة غير موجودة");
   const registered = await policyLifecycleFor(policy.key, policy.version);
   res.json({
-    ...policy,
+    ...withPolicyContact(policy),
     contentSha256: policyContentSha256(policy),
     lifecycle: registered?.lifecycle ?? "NOT_REGISTERED",
   });
@@ -315,8 +322,10 @@ router.post("/reports", requireAuth, async (req, res) => {
         note: body.note?.trim() ?? "",
       })
       .returning();
+    await withdrawReportedListing(tx, row!);
     return { duplicate: false as const, row };
   });
+  if (!result.duplicate) tellOwnerSomethingWaits();
   res
     .status(result.duplicate ? 200 : 201)
     .json({ report: reportView(result.row), duplicate: result.duplicate });
@@ -354,6 +363,8 @@ router.post("/account/deletion", requireAuth, deletionLimit, async (req, res) =>
     await deletePlanAdvisorStateForUser(tx, req.actor!.id);
     await deleteUnpaidExtras(tx, req.actor!.id);
     await tx.delete(accountMediaUsageDaily).where(eq(accountMediaUsageDaily.userId, req.actor!.id));
+    await tx.delete(accountOrderPreferences).where(eq(accountOrderPreferences.userId, req.actor!.id));
+    await tx.delete(accountPlaces).where(eq(accountPlaces.userId, req.actor!.id));
     await tx.delete(accountVoicePreferences).where(eq(accountVoicePreferences.userId, req.actor!.id));
     // Tracked like every privacy right; required records are kept per DATA_RETENTION_POLICY.
     await recordPrivacyRequest(
@@ -368,6 +379,7 @@ router.post("/account/deletion", requireAuth, deletionLimit, async (req, res) =>
     );
     return outcome;
   });
+  await forgetCard(req.actor!.id).catch((error) => logger.warn({ err: error }, "Closed account saved card could not be removed"));
   try {
     const removed = await deleteVisualSearchImagesForOwner(req.actor!.id);
     if (removed > 0) logger.info({ count: removed }, "Closed account visual-search photos removed");
@@ -602,13 +614,15 @@ router.post("/admin/reports/:id/resolve", async (req, res) => {
       } else if (body.action === "HIDE_LISTING" || body.action === "REMOVE_LISTING") {
         if (row.targetType !== "LISTING")
           throw fail(400, "هذا الإجراء يخص بلاغات العروض فقط");
-        await moderateListing(tx, {
-          actor,
-          listingId: row.targetId,
-          action: body.action === "HIDE_LISTING" ? "HIDE" : "REMOVE",
-          reason: body.reason,
-          reportId: row.id,
-        });
+        // Already withdrawn when the report arrived: hiding it only records who decided.
+        if (body.action !== "HIDE_LISTING" || !(await settleWithdrawal(tx, { actor, report: row, outcome: "KEEP", reason: body.reason })))
+          await moderateListing(tx, {
+            actor,
+            listingId: row.targetId,
+            action: body.action === "HIDE_LISTING" ? "HIDE" : "REMOVE",
+            reason: body.reason,
+            reportId: row.id,
+          });
       } else {
         let subject: string;
         if (row.targetType === "USER") subject = row.targetId;
@@ -648,6 +662,7 @@ router.post("/admin/reports/:id/resolve", async (req, res) => {
         });
       }
     }
+    if (body.decision === "DISMISS") await settleWithdrawal(tx, { actor, report: row, outcome: "RESTORE", reason: body.reason });
     const now = new Date();
     const status = body.decision === "DISMISS" ? "DISMISSED" : "ACTIONED";
     const [updated] = await tx

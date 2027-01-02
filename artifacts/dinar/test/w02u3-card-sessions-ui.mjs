@@ -78,7 +78,7 @@ async function openHistory() {
     await toggle.waitFor({ state: "visible", timeout: 15_000 });
     await toggle.click();
   }
-  await page.getByTestId("input-conversation-search").waitFor({ timeout: 15_000 });
+  await page.getByTestId("button-sidebar-search").waitFor({ timeout: 15_000 });
 }
 
 async function closeHistory() {

@@ -11,8 +11,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CatalogImportView } from "@workspace/api-zod/catalog-import";
 import { normalizeMessage } from "../src/features/ai/ai-api";
 import { CatalogImportCard } from "../src/features/ai/catalog-import/CatalogImportCard";
-import { catalogPdfProblem, isCatalogPdf } from "../src/features/ai/catalog-import/upload";
-import { BLOCKER_TEXT, NOTE_TEXT, baseAmount, defaultSelection, normalizeAmountInput, previewOffer, priceText, publishConfirmText, readyItems, reportText, savableSelection } from "../src/features/ai/catalog-import/catalog-import-model";
+import { catalogPdfProblem, isCatalogPdf, isPriceSheet } from "../src/features/ai/catalog-import/upload";
+import { BLOCKER_TEXT, NOTE_TEXT, baseAmount, defaultSelection, normalizeAmountInput, previewOffer, priceText, publishConfirmText, readyItems, reportText, safeUpdate, savableSelection, tradeText, updateItems, updateText } from "../src/features/ai/catalog-import/catalog-import-model";
 
 const item = (id: string, extra: Record<string, unknown> = {}) => ({
   id,
@@ -162,4 +162,32 @@ test("PDF-UI-9 publication needs what a listing needs; refusals carry the listin
   const text = reportText({ published: [], saved: [], skipped: [{ itemId: "a", name: "برغر", reasons: ["PUBLISH_REFUSED"], message: "أكمل خصائص العرض المطلوبة: الحالة" }] });
   assert.match(text, /«برغر» \(رُفض النشر، أكمل خصائص العرض المطلوبة: الحالة\)/);
   assert.doesNotMatch(text, /PUBLISH_REFUSED/);
+});
+
+test("a price-list file: recognised by name, and the supplier's terms are written out", () => {
+  assert.ok(isPriceSheet(new File(["x"], "أسعار.XLSX")));
+  assert.ok(isPriceSheet(new File(["x"], "list.csv", { type: "application/vnd.ms-excel" })));
+  assert.ok(!isPriceSheet(new File(["x"], "menu.pdf")));
+  assert.equal(tradeText({ tiers: [{ minQuantity: 10, unitPrice: "2.9" }], minOrder: 5, stock: 200 }), "10+ بسعر 2.9 · أقل طلب 5 · المتوفر 200");
+  assert.equal(tradeText(undefined), "");
+});
+
+test("a price-update file: before and after in words; a large jump or a problem is not in «update all»", () => {
+  const updates = CatalogImportView.parse({
+    ...view,
+    items: [
+      item("a", { update: { title: "مياه", price: { from: "3.100", to: "3.300" }, stock: { from: null, to: 150 } } }),
+      item("b", { update: { title: "شاي", price: { from: "3.100", to: "33.000" }, large: true } }),
+      item("c", { update: { title: "قهوة", problem: "CURRENCY_UNCLEAR", price: { from: "1.000", to: "1.100" } } }),
+      item("d", { state: "UPDATED", update: { title: "عصير", stock: { from: 4, to: 0 } } }),
+      item("new"),
+    ],
+  });
+  assert.deepEqual(updateItems(updates).filter(safeUpdate).map((one) => one.id), ["a"]);
+  assert.deepEqual(readyItems(updates).map((one) => one.id), ["new"], "an update is never offered as a new product");
+  assert.equal(updateText(updates.items[0]!.update!, "JOD"), "السعر من 3.100 إلى 3.300 JOD · المخزون من غير محدد إلى 150");
+  assert.equal(updateText(updates.items[3]!.update!, "JOD"), "نفد: سيتوقف عرضه");
+  const text = reportText({ updated: [{ itemId: "a", listingId: "l", title: "مياه" }], skipped: [{ itemId: "b", name: "شاي", reasons: ["LARGE_CHANGE"] }] });
+  assert.match(text, /^حُدّث 1 منتج/);
+  assert.match(text, /بقي دون تحديث 1: «شاي»/);
 });

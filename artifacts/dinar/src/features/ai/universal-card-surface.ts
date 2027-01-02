@@ -6,8 +6,15 @@ function money(value: UniversalCard["price"]): string {
   const minor = BigInt(value.amountMinor), base = 10n ** BigInt(value.minorUnitScale);
   return `${minor / base}${value.minorUnitScale ? "." + (minor % base).toString().padStart(value.minorUnitScale, "0") : ""} ${value.currency}`;
 }
-/** pickPosition: the card's 1-based place in its result set, when the chat offers «اختر هذا» (DINAR_CONNECT_PICK). */
-export function universalCardSurface(card: UniversalCard, resultSetId: string, pickPosition?: number): ComposedSurfaceInput {
+/** The surface refuses a name with other characters, and the whole card with it («public:<id>» of an unverified store). */
+const nameOf = (raw: string) => raw.replace(/[^A-Za-z0-9_-]/gu, "-").slice(0, 64);
+/**
+ * pickPosition: the card's 1-based place in its result set, when the chat offers «اختر هذا» (DINAR_CONNECT_PICK).
+ * storePosition (DINAR_CONNECT_STORE_CARD): «اشترِ من الموقع» first opens the store's own card in the chat,
+ * where each product's button opens its purchase page on the store's site.
+ */
+export function universalCardSurface(card: UniversalCard, resultSetId: string, pickPosition?: number, storePosition?: number): ComposedSurfaceInput {
+  const storeCard = storePosition !== undefined && card.externalActions.length === 1 && !card.domain;
   const domain = card.domain;
   const description = (card.description ?? "").trim();
   const facts = card.facts.filter(fact => fact.label.trim());
@@ -22,6 +29,7 @@ export function universalCardSurface(card: UniversalCard, resultSetId: string, p
   const sections: SurfaceSection[] = [
     { type: "header", title: card.title.slice(0,120), ...(description && description.length <= 240 ? { subtitle: description } : {}), source: card.sourceLabel.slice(0,80), badge: { label: "خارج جاسم", tone: "INFO" }, icon: "INFO" },
     ...(description.length > 240 ? [{ type: "text" as const, text: description }] : []),
+    ...(card.photo ? [{ type: "gallery" as const, label: `صورة ${card.title}`.slice(0, 60), items: [{ src: card.photo, alt: card.title.slice(0, 120) }] }] : []),
     { type: "facts", rows },
     ...longFacts.map(fact => ({ type: "text" as const, text: `${fact.label}: ${fact.value}` })),
     ...(domain && domain.providerMode === "SANDBOX" ? [{ type: "notice" as const, tone: "WARNING" as const, text: "بيانات بيئة اختبار للمزوّد (Sandbox)، وليست عرض تسجيل حيًا." }] : []),
@@ -29,8 +37,10 @@ export function universalCardSurface(card: UniversalCard, resultSetId: string, p
     { type: "notice", tone: "INFO", text: card.disclosure ?? "الشراء لدى المزوّد خارج جاسم." },
     { type: "actions", items: [
       ...(pickPosition ? [{ kind: "SEND" as const, label: "اختر هذا", message: `اختر رقم ${pickPosition}`, emphasis: "PRIMARY" as const, testId: `connect-pick-${pickPosition}` }] : []),
-      ...card.externalActions.map((action,index) => ({ kind: "EXTERNAL_LINK" as const, label: action.label.slice(0,80), providerId: action.providerId, resultSetId, cardId: card.id, actionId: "EXTERNAL_LINK" as const, emphasis: "SECONDARY" as const, testId: `connect-external-${card.providerId}-${index}` })),
+      ...(storeCard
+        ? [{ kind: "SEND" as const, label: "اشترِ من الموقع", message: `اشترِ من الموقع رقم ${storePosition}`, emphasis: "SECONDARY" as const, testId: nameOf(`connect-external-${card.providerId}-0`) }]
+        : card.externalActions.map((action,index) => ({ kind: "EXTERNAL_LINK" as const, label: action.label.slice(0,80), providerId: action.providerId, resultSetId, cardId: card.id, actionId: "EXTERNAL_LINK" as const, emphasis: "SECONDARY" as const, testId: nameOf(`connect-external-${card.providerId}-${index}`) }))),
     ] },
   ];
-  return { version: 1, label: "عرض مزوّد خارجي", size: "MEDIUM", state: "READY", testId: `connect-card-${card.providerId}`, sections };
+  return { version: 1, label: "عرض مزوّد خارجي", size: "MEDIUM", state: "READY", testId: nameOf(`connect-card-${card.providerId}`), sections };
 }

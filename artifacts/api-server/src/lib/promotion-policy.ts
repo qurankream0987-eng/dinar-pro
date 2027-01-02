@@ -1,3 +1,4 @@
+import { sandboxPaymentsEnabled } from "./sandbox-payments";
 export type PromotionCampaignSnapshot = {
   marketId: string;
   categoryIdSnapshot: string;
@@ -27,7 +28,7 @@ const SERVING_PAYMENT_STATUSES: readonly string[] = [...SIMULATED_SERVING_STATUS
  * simulation switch.
  */
 export function isPaidAdsPaymentsEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return env.BDINAR_PROMOTIONS_ENABLED === "true" && env.DINAR_JASSIM_ADS_PAYMENTS?.trim().toLowerCase() === "true";
+  return env.BDINAR_PROMOTIONS_ENABLED === "true" && (env.DINAR_JASSIM_ADS_PAYMENTS?.trim().toLowerCase() === "true" || sandboxPaymentsEnabled(env));
 }
 
 /** Payment modes whose campaigns may serve right now: simulation in development/test, a provider when live. */

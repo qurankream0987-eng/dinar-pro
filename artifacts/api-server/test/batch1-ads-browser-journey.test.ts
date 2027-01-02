@@ -11,9 +11,10 @@ import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { readFile, unlink } from "node:fs/promises";
-import { eq } from "drizzle-orm";
-import { db, listingPromotions, markets, offers, pool, promotionProducts } from "@workspace/db";
+import { and, eq } from "drizzle-orm";
+import { db, listingPromotions, markets, offers, pool, promotionAttributions, promotionProducts } from "@workspace/db";
 import app from "../src/app";
+import { actorKey } from "../src/lib/commercial-policy";
 import { marketFor } from "../src/lib/markets";
 import { searchMarketplaceListingsSplit } from "../src/lib/marketplace-listings";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
@@ -48,7 +49,7 @@ async function register(label: string) {
   return { cookie: u.cookie, id: u.data.user.id as string };
 }
 
-test("BATCH1 browser: organic page then a separate labelled ad unit (P2); TOP_BAR card in the conversation (P5) — 390 and 1440, RTL", async () => {
+test("BATCH1 browser: organic page then a separate labelled ad unit (P2), and no strip above results that carry an ad; TOP_BAR card in a conversation without one (P5) — 390 and 1440, RTL", async () => {
   await db.update(markets).set({ isActive: true, status: "ACTIVE" }).where(eq(markets.id, "JO"));
   // P5 fixture: one running TOP_BAR campaign (no payment: a simulation-captured row, as in top-bar-placement).
   await db.insert(promotionProducts).values({
@@ -58,7 +59,7 @@ test("BATCH1 browser: organic page then a separate labelled ad unit (P2); TOP_BA
   const topBarListing = idOf("هاتف سامسونج جالكسي A55");
   const [offer] = await db.select({ sellerId: offers.sellerId }).from(offers).where(eq(offers.id, topBarListing));
   await db.insert(listingPromotions).values({
-    id: `b1-tb-${randomUUID().slice(0, 6)}`, listingId: topBarListing, sellerId: offer!.sellerId, marketId: "JO", productId: "b1-tb-product", productNameSnapshot: "B1 TB fixture",
+    id: randomUUID(), listingId: topBarListing, sellerId: offer!.sellerId, marketId: "JO", productId: "b1-tb-product", productNameSnapshot: "B1 TB fixture",
     categoryIdSnapshot: "electronics", priceMinorSnapshot: 6_000, currencyCodeSnapshot: "JOD", placementSnapshot: "TOP_BAR",
     durationDaysSnapshot: 7, status: "ACTIVE", paymentStatus: "SIMULATION_CAPTURED",
     startsAt: new Date(Date.now() - 86_400_000), expiresAt: new Date(Date.now() + 6 * 86_400_000),
@@ -91,6 +92,9 @@ test("BATCH1 browser: organic page then a separate labelled ad unit (P2); TOP_BA
   assert.ok(listingsPayload.slice(-turnAds.length).every((id: string) => id.endsWith("*")), "the ad unit trails the organic results");
   assert.ok(listingsPayload.length <= 24, "one stored result set");
   assert.match(complete.assistantMessage.body, new RegExp(`وجدت ${listingsPayload.length - turnAds.length} (?:عروض|عرضًا) `), "the reply counts organic results only");
+  // An ad counts as viewed when it is seen on the screen, never when the server only sends it (2026-12-28).
+  const views = async () => (await db.select().from(promotionAttributions).where(and(eq(promotionAttributions.viewerKey, actorKey(viewer.id)), eq(promotionAttributions.eventType, "IMPRESSION")))).map((row) => row.listingId);
+  assert.deepEqual(await views(), [], "results that were only sent are not views");
   const web = await startDinarBrowserTestWeb(origin);
   const reportPath = `/tmp/dinar-batch1-${randomUUID()}.json`;
   let runError: unknown;
@@ -107,6 +111,10 @@ test("BATCH1 browser: organic page then a separate labelled ad unit (P2); TOP_BA
   if (!report) throw runError ?? new Error("no browser report");
   assert.equal(report.failure, undefined, report.failure);
   assert.deepEqual(report.pageErrors, []);
+  const seen = await views();
+  assert.ok(seen.includes(topBarListing), "the line above the conversation was seen");
+  assert.ok(turnAds.some((id: string) => seen.includes(id)), "a paid result was seen");
+  assert.equal(new Set(seen).size <= turnAds.length + 1, true, JSON.stringify(seen));
   assert.deepEqual(report.consoleErrors, []);
   assert.deepEqual(report.externalRequests, []);
   assert.ok(report.checks.length >= 16, JSON.stringify(report.checks));

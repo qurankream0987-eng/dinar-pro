@@ -9,6 +9,8 @@
  * same transaction. Every later step is a Block D transition or the shared order
  * handoff. There is no driver location, tracking, history or earnings here.
  */
+import { autoReviewOn } from "./auto-review";
+import { publicPhoneOf } from "./publication-requirements";
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
@@ -46,24 +48,59 @@ export const DRIVER_STATUS_LABELS: Record<string, string> = {
 export const VEHICLE_TYPES = ["CAR", "MOTORCYCLE", "BICYCLE"] as const;
 export type VehicleType = (typeof VEHICLE_TYPES)[number];
 export const VEHICLE_LABELS: Record<VehicleType, string> = { CAR: "سيارة", MOTORCYCLE: "دراجة نارية", BICYCLE: "دراجة هوائية" };
-export const DRIVER_FIELD_LABELS: Record<string, string> = { vehicleType: "نوع المركبة", serviceCity: "مدينة العمل" };
+export const DRIVER_FIELD_LABELS: Record<string, string> = { vehicleType: "نوع المركبة", serviceCity: "مدينة العمل", companyName: "اسم الشركة", documentsDeclaredAt: "إقرار الرخصة والتأمين" };
 
 /**
  * The market's driver policy boundary. DINAR has no regulated checks yet (licence,
  * insurance, identity, background): a market administrator reviews each request, and
  * real verification belongs to the legal rollout. Only the account's existing phone
  * verification is read; nothing here sends an SMS.
+ *
+ * DINAR_DRIVER_UNVERIFIED_PHONE=true (off by default; owner decision 2026-12-24, temporary) lets the
+ * administrator approve an account whose phone is not verified, after calling it. The account still
+ * needs a real phone number.
  */
 export function driverPolicy(_market: Pick<Market, "id">) {
   return {
     requiredFields: ["vehicleType", "serviceCity"] as const,
-    requiresVerifiedPhone: true,
+    requiresVerifiedPhone: process.env.DINAR_DRIVER_UNVERIFIED_PHONE?.trim().toLowerCase() !== "true",
     approval: "ADMIN_REVIEW" as const,
   };
 }
 
-export function missingDriverFields(profile: Pick<DriverProfileRow, "vehicleType" | "serviceCity"> | undefined, market: Pick<Market, "id">): string[] {
-  return driverPolicy(market).requiredFields.filter((field) => !profile?.[field]);
+export function missingDriverFields(profile: (Pick<DriverProfileRow, "vehicleType" | "serviceCity"> & { companyName?: string | null; documentsDeclaredAt?: Date | null }) | undefined, market: Pick<Market, "id">): string[] {
+  // A company has many vehicles: only an individual names one.
+  const missing: string[] = driverPolicy(market).requiredFields.filter((field) => !profile?.[field] && !(field === "vehicleType" && profile?.companyName));
+  // An individual states they hold a valid licence and insurance (a company gave its licence number).
+  if (driverWorkOn() && !profile?.companyName && !profile?.documentsDeclaredAt) missing.push("documentsDeclaredAt");
+  return missing;
+}
+
+/** How a driver works, by their own words (item 7, DINAR_DRIVER_WORK). */
+export const driverWorkOn = (env: NodeJS.ProcessEnv = process.env) => env.DINAR_DRIVER_WORK?.trim().toLowerCase() === "true";
+export type DriverWorkPatch = { serviceAreas?: string[]; workingHoursNote?: string; shipmentTypes?: string[]; zoneOnly?: boolean; heading?: { area: string; until: Date } | null; documentsDeclared?: true };
+export async function setDriverWork(input: { userId: string; market: Market; patch: DriverWorkPatch }): Promise<DriverProfileRow> {
+  if (!driverWorkOn()) throw fail(404, "غير متاح.", "DRIVER_WORK_OFF");
+  return db.transaction(async (tx) => {
+    const [profile] = await tx.select().from(driverProfiles).where(and(eq(driverProfiles.userId, input.userId), eq(driverProfiles.marketId, input.market.id))).for("update");
+    if (!profile) throw fail(404, "لست مسجلًا كسائق في هذا السوق. قل «سجلني سائق» لتبدأ.", "NO_PROFILE");
+    // A restricted account or a suspended driver cannot change how they work.
+    await activeUser(tx, input.userId);
+    if (profile.status === "SUSPENDED") throw fail(409, "حساب السائق موقوف؛ لا يمكن تغيير أوقات العمل أو مناطقه الآن.", "DRIVER_SUSPENDED");
+    const { patch } = input;
+    const set = {
+      ...(patch.serviceAreas ? { serviceAreas: [...new Set(patch.serviceAreas.map((area) => area.trim().slice(0, 40)).filter((area) => area.length >= 2))].slice(0, 15) } : {}),
+      ...(patch.workingHoursNote !== undefined ? { workingHoursNote: patch.workingHoursNote.trim().slice(0, 120) || null } : {}),
+      ...(patch.shipmentTypes ? { shipmentTypes: [...new Set(patch.shipmentTypes)].slice(0, 10) } : {}),
+      ...(patch.zoneOnly !== undefined ? { zoneOnly: patch.zoneOnly } : {}),
+      ...(patch.heading !== undefined ? { headingArea: patch.heading?.area.trim().slice(0, 40) ?? null, headingUntil: patch.heading?.until ?? null } : {}),
+      ...(patch.documentsDeclared ? { documentsDeclaredAt: new Date() } : {}),
+    };
+    if (!Object.keys(set).length) return profile;
+    const [updated] = await tx.update(driverProfiles).set({ ...set, version: profile.version + 1, updatedAt: new Date() }).where(eq(driverProfiles.id, profile.id)).returning();
+    await audit(tx, profile.marketId, input.userId, "DRIVER_WORK_SET", { driverProfileId: profile.id, fields: Object.keys(set) });
+    return updated!;
+  });
 }
 
 async function audit(tx: any, marketId: string, actorId: string, action: string, data: Record<string, unknown>) {
@@ -94,6 +131,8 @@ export async function ensureDriverDraft(input: {
   market: Market;
   vehicleType?: VehicleType;
   serviceCity?: string;
+  companyName?: string;
+  companyLicence?: string;
 }): Promise<{ profile: DriverProfileRow; created: boolean }> {
   return db.transaction(async (tx) => {
     const user = await activeUser(tx, input.userId);
@@ -107,6 +146,8 @@ export async function ensureDriverDraft(input: {
         status: "DRAFT",
         vehicleType: input.vehicleType ?? null,
         serviceCity: input.serviceCity ?? null,
+        companyName: input.companyName ?? null,
+        companyLicence: input.companyLicence ?? null,
       })
       .onConflictDoNothing({ target: [driverProfiles.userId, driverProfiles.marketId] })
       .returning();
@@ -122,6 +163,8 @@ export async function ensureDriverDraft(input: {
     const changes = {
       ...(input.vehicleType && input.vehicleType !== current!.vehicleType ? { vehicleType: input.vehicleType } : {}),
       ...(input.serviceCity && input.serviceCity !== current!.serviceCity ? { serviceCity: input.serviceCity } : {}),
+      ...(input.companyName && input.companyName !== current!.companyName ? { companyName: input.companyName } : {}),
+      ...(input.companyLicence && input.companyLicence !== current!.companyLicence ? { companyLicence: input.companyLicence } : {}),
     };
     if (!["DRAFT", "PENDING_VERIFICATION"].includes(current!.status) || !Object.keys(changes).length) return { profile: current!, created: false };
     const [updated] = await tx
@@ -148,8 +191,38 @@ export async function submitDriverProfile(input: { userId: string; market: Marke
       .where(eq(driverProfiles.id, profile.id))
       .returning();
     await audit(tx, profile.marketId, input.userId, "DRIVER_PROFILE_SUBMITTED", { driverProfileId: profile.id });
-    return updated!;
+    return (await approveByCode(tx, updated!)) ?? updated!;
   });
+}
+
+/** A request sent before approval by code was switched on, or before its phone was fixed, is decided when its driver asks. */
+export async function decideWaitingDriver(userId: string, marketId: string): Promise<void> {
+  if (!autoReviewOn()) return;
+  await db.transaction(async (tx) => {
+    const [profile] = await tx.select().from(driverProfiles).where(and(eq(driverProfiles.userId, userId), eq(driverProfiles.marketId, marketId))).for("update");
+    const [owner] = await tx.select({ status: users.status }).from(users).where(eq(users.id, userId));
+    if (profile?.status === "PENDING_VERIFICATION" && owner?.status === "ACTIVE" && !missingDriverFields(profile, { id: marketId }).length) await approveByCode(tx, profile);
+  });
+}
+
+async function approveByCode(tx: any, profile: DriverProfileRow): Promise<DriverProfileRow | undefined> {
+  if (!autoReviewOn() || (await driverPhoneProblem(tx, profile))) return undefined;
+  // Parcels only: passenger transport has its own review (partner-registry.ts) and stays with a person.
+  const [approved] = await tx
+    .update(driverProfiles)
+    .set({ status: "APPROVED", version: profile.version + 1, updatedAt: new Date() })
+    .where(eq(driverProfiles.id, profile.id))
+    .returning();
+  await audit(tx, profile.marketId, profile.userId, "DRIVER_PROFILE_APPROVED", { driverProfileId: profile.id, from: "PENDING_VERIFICATION", by: "AUTO_REVIEW" });
+  return approved;
+}
+
+/** Why the account's phone does not allow an approval, or undefined. */
+async function driverPhoneProblem(tx: any, profile: DriverProfileRow): Promise<readonly [string, string] | undefined> {
+  const [owner] = await tx.select({ phoneVerified: users.phoneVerified, phone: users.normalizedPhone }).from(users).where(eq(users.id, profile.userId));
+  if (driverPolicy({ id: profile.marketId }).requiresVerifiedPhone && !owner?.phoneVerified) return ["رقم هاتف الحساب غير موثق", "PHONE_UNVERIFIED"];
+  if (!owner?.phoneVerified && !publicPhoneOf(owner?.phone, profile.marketId)) return ["لا يوجد رقم هاتف صالح في الحساب", "PHONE_MISSING"];
+  return undefined;
 }
 
 /**
@@ -166,9 +239,8 @@ export async function reviewDriverProfile(input: { adminId: string; profileId: s
     if (input.decision === "APPROVE") {
       if (!["PENDING_VERIFICATION", "SUSPENDED"].includes(profile.status)) throw fail(409, "لا يمكن اعتماد الملف في حالته الحالية", "INVALID_STATUS");
       if (missingDriverFields(profile, { id: profile.marketId }).length) throw fail(409, "الملف ناقص", "MISSING_FIELDS");
-      const [owner] = await tx.select({ phoneVerified: users.phoneVerified, status: users.status }).from(users).where(eq(users.id, profile.userId));
-      if (driverPolicy({ id: profile.marketId }).requiresVerifiedPhone && !owner?.phoneVerified)
-        throw fail(409, "رقم هاتف الحساب غير موثق", "PHONE_UNVERIFIED");
+      const problem = await driverPhoneProblem(tx, profile);
+      if (problem) throw fail(409, problem[0], problem[1]);
       next = { status: "APPROVED" };
     } else {
       if (!["PENDING_VERIFICATION", "APPROVED"].includes(profile.status)) throw fail(409, "لا يمكن إيقاف الملف في حالته الحالية", "INVALID_STATUS");

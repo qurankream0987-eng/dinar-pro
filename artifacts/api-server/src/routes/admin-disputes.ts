@@ -1,3 +1,4 @@
+import { tellCompaniesInBackground } from "../lib/order-delivery";
 import { announceOrderChange } from "../lib/order-events";
 import { randomUUID } from "node:crypto";
 import { Router } from "express";
@@ -263,6 +264,7 @@ router.post("/admin/disputes/:orderId/resolve", async (req, res) => {
     return;
   }
   announceOrderChange("DISPUTED", { id: result.response.orderId, status: result.response.orderStatus });
+  tellCompaniesInBackground({ id: result.response.orderId, status: result.response.orderStatus });
   res.json(ResolveAdminDisputeResponse.parse(result.response));
 });
 

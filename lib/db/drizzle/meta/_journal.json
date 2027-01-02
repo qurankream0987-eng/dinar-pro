@@ -918,6 +918,132 @@
       "when": 1797929000000,
       "tag": "0130_account_voice_preferences",
       "breakpoints": true
+    },
+    {
+      "idx": 131,
+      "version": "7",
+      "when": 1797929100000,
+      "tag": "0131_partner_model_price",
+      "breakpoints": true
+    },
+    {
+      "idx": 132,
+      "version": "7",
+      "when": 1797929200000,
+      "tag": "0132_account_places",
+      "breakpoints": true
+    },
+    {
+      "idx": 133,
+      "version": "7",
+      "when": 1798102000000,
+      "tag": "0133_saved_cards",
+      "breakpoints": true
+    },
+    {
+      "idx": 134,
+      "version": "7",
+      "when": 1798103000000,
+      "tag": "0134_order_preferences",
+      "breakpoints": true
+    },
+    {
+      "idx": 135,
+      "version": "7",
+      "when": 1798104000000,
+      "tag": "0135_order_deliveries",
+      "breakpoints": true
+    },
+    {
+      "idx": 136,
+      "version": "7",
+      "when": 1798190400000,
+      "tag": "0136_sales_agent",
+      "breakpoints": true
+    },
+    {
+      "idx": 137,
+      "version": "7",
+      "when": 1798276800000,
+      "tag": "0137_sales_store_package",
+      "breakpoints": true
+    },
+    {
+      "idx": 138,
+      "version": "7",
+      "when": 1798449600000,
+      "tag": "0138_store_ad_orders",
+      "breakpoints": true
+    },
+    {
+      "idx": 139,
+      "version": "7",
+      "when": 1798453200000,
+      "tag": "0139_connect_offer_photo",
+      "breakpoints": true
+    },
+    {
+      "idx": 140,
+      "version": "7",
+      "when": 1798539600000,
+      "tag": "0140_search_rewrites",
+      "breakpoints": true
+    },
+    {
+      "idx": 141,
+      "version": "7",
+      "when": 1798626000000,
+      "tag": "0141_partner_registry",
+      "breakpoints": true
+    },
+    {
+      "idx": 142,
+      "version": "7",
+      "when": 1798712400000,
+      "tag": "0142_delivery_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 143,
+      "version": "7",
+      "when": 1798798800000,
+      "tag": "0143_delivery_fare",
+      "breakpoints": true
+    },
+    {
+      "idx": 144,
+      "version": "7",
+      "when": 1798802400000,
+      "tag": "0144_delivery_own",
+      "breakpoints": true
+    },
+    {
+      "idx": 145,
+      "version": "7",
+      "when": 1798806000000,
+      "tag": "0145_driver_work",
+      "breakpoints": true
+    },
+    {
+      "idx": 146,
+      "version": "7",
+      "when": 1798809600000,
+      "tag": "0146_fixed_driver",
+      "breakpoints": true
+    },
+    {
+      "idx": 147,
+      "version": "7",
+      "when": 1798813200000,
+      "tag": "0147_ride_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 148,
+      "version": "7",
+      "when": 1798816800000,
+      "tag": "0148_candidate_contact_email",
+      "breakpoints": true
     }
   ]
 }

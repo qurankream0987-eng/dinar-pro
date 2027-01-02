@@ -206,6 +206,41 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   { tag: "0129_paid_extras", sha256: "1c981d40b2f758d7588e79cdd35b784ef11e97432066d451162bc498fdedd5bb" },
   // 0130 (2026-12-24, voice profiles): account_voice_preferences, the voice an account chose; additive.
   { tag: "0130_account_voice_preferences", sha256: "ce572896b942d64c51c9e59e2207df98eaac742e313f49c1badab55e74f23b53" },
+  // 0131 (2026-12-24, partner model): one published price row for DeepSeek V4.1 Flash; data only, keeps an existing price.
+  { tag: "0131_partner_model_price", sha256: "78493196daa74297ed2c775ee2b8eee0e741fb7d705b45b88957592c0e16695b" },
+  // 0132 (2026-12-24, my place): account_places, one consented coarse place per account, and driver_profiles.company_name; additive.
+  { tag: "0132_account_places", sha256: "731be0b967ddfe5ca430d750e713b0b1bbdfa6e696c7d48e411445aae3009860" },
+  // 0133 (2026-12-26, «جاسم ادفع»): account_saved_cards (the provider's card reference) and account_card_charges; additive.
+  { tag: "0133_saved_cards", sha256: "a759f51269817c871243961c86cae88e82b41611996d92c21c1acf507e5afb41" },
+  // 0134 (2026-12-26, direct orders): account_order_preferences, saved order details and a seller's automatic acceptance; additive.
+  { tag: "0134_order_preferences", sha256: "cb397687712ef6f9596f5a83e7e8da3e7de9c60ffd0c9dc9aa760ea0eaa2c39c" },
+  // 0135 (2026-12-26, direct orders): order_deliveries and driver_profiles.company_licence; additive.
+  { tag: "0135_order_deliveries", sha256: "f55679880f2cf902cccc35c90fe4c4b3419ee1df4ed640c61fb875941d67021c" },
+  // 0136 (2026-12-26, «روح بِع لي»): listing_sales_rules and sales_agent_events; additive.
+  { tag: "0136_sales_agent", sha256: "3cf7d405a7f089e4d7fcf42e87abffdf1ef8205f0fc70fa472eec94f2eecf5d0" },
+  // 0137 (2026-12-26, store package): two more products in the account_extra_purchases check.
+  { tag: "0137_sales_store_package", sha256: "16dbdaa5ead1c39d2a714e140893f715dccf083d926567c24062653f71d4eabe" },
+  // 0138 (2026-12-28, orders from store ads): one nullable column and two more event types; additive.
+  { tag: "0138_store_ad_orders", sha256: "c300f62c97abc7588371261ea3533a1c3efca85155206b0e3ab1c2dcfe55a775" },
+  // 0139 (2026-12-28, connected stores' photos): one nullable column; additive.
+  { tag: "0139_connect_offer_photo", sha256: "bf5a2908469efa4cd5d392bd6817b38731ce33f5cc05b669430229eb94c21276" },
+  // 0140 (2026-12-31, learned search rewrites): one new table; additive.
+  { tag: "0140_search_rewrites", sha256: "944f1e2dd4da140202bacf78ec4066c54044d5d8b6de475ea194c8e45124e931" },
+  // 0141 (2026-12-31, Jassim Partner Network registry): one new table; additive.
+  { tag: "0141_partner_registry", sha256: "73595e5822e84cf0dc763864e90f669ced2d20ffbb3faee0588e41cb00cec8d1" },  // 0142 (2026-12-31, delivery standard): delivery event log; additive.
+  { tag: "0142_delivery_events", sha256: "a2a35b213d803c2d9bca90ff81210febaeb1311cd172bc2aca273f70ee6d80da" },
+  // 0143 (2027-01-01, per-order driver fare): two nullable columns and a check; additive.
+  { tag: "0143_delivery_fare", sha256: "829af8f93ff99bbc26f5c2a8771a820fbee8ed09a573f54a3d040cba2bb48da0" },
+  // 0144 (2027-01-01, store's own delivery): widens the delivery kind check; additive.
+  { tag: "0144_delivery_own", sha256: "58397ed409fed5129686875d837aa9e42c6a0aa059a46d7a8b6abbb731dfd55d" },
+  // 0145 (2027-01-01, how a driver works): five driver_profiles columns with defaults; additive.
+  { tag: "0145_driver_work", sha256: "10dac19570bc9197c4cebc6fddf2d8b6ae07f5286071db760f1b0d4f4c75dfd6" },
+  // 0146 (2027-01-01, a store's fixed driver): three nullable columns and a check; additive.
+  { tag: "0146_fixed_driver", sha256: "976396626b9d18f33b6bd7dfbb793b1fdab031fafb65b13cd717378b645b18e5" },
+  // 0147 (2027-01-01, Jassim Ride inside Connect): one new table; additive.
+  { tag: "0147_ride_requests", sha256: "74a4ce567fc581f0ed5357cd666eb3ef1b5ca9a74626d55590c0705fd9ef15c7" },
+  // 0148 (2027-01-01, CV contact): one nullable column with a shape check; additive.
+  { tag: "0148_candidate_contact_email", sha256: "804bc67f8df466c0d17e065ba318a6fa69392d6097492887e4cd068fde8c153a" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

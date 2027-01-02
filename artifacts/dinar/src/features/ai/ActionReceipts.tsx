@@ -5,6 +5,7 @@
  */
 import { AlertTriangle, CheckCircle2, Clock, HelpCircle } from "lucide-react";
 import { orderRef } from "@/lib/format";
+import { BirdPromoteButton } from "./JassimBird";
 import type { AiActionReceipt } from "./ai-api";
 
 const STATUS: Record<AiActionReceipt["lifecycle"], { label: string; tone: string; Icon: typeof Clock }> = {
@@ -27,7 +28,7 @@ const PAYMENT_STATE: Record<NonNullable<AiActionReceipt["paymentState"]>, string
   CAPTURED: "تم استلام الدفع.",
 };
 
-export function ActionReceiptList({ receipts }: { receipts: AiActionReceipt[] }) {
+export function ActionReceiptList({ receipts, onSend }: { receipts: AiActionReceipt[]; onSend?: (text: string) => void }) {
   if (!receipts.length) return null;
   return (
     <section className="ai-surface mt-3 max-w-xl space-y-2" aria-label="حالة الإجراءات في سجل جاسم" data-testid="action-receipts">
@@ -62,6 +63,9 @@ export function ActionReceiptList({ receipts }: { receipts: AiActionReceipt[] })
             )}
             {receipt.paymentState && <p className="mt-1">{PAYMENT_STATE[receipt.paymentState]}</p>}
             {receipt.failure && <p className="mt-1 break-words text-rose-700 dark:text-rose-300">{receipt.failure}</p>}
+            {receipt.action === "PUBLISH_LISTING" && receipt.lifecycle === "SUCCEEDED" && receipt.resource && (
+              <div className="mt-2"><BirdPromoteButton title={receipt.resource} onSend={onSend} /></div>
+            )}
             {receipt.nextStep && <p className="mt-1 break-words text-muted-foreground">{receipt.nextStep}</p>}
           </div>
         );

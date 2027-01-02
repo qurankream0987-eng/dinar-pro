@@ -78,6 +78,8 @@ const PreviewQuery = z
     /** The seller's words, so a stale confirmation can be re-reviewed with current values. */
     request: z.string().max(2000).optional(),
     reason: z.enum(["SOLD"]).optional(),
+    /** What a temporary offer was asked with, so its length or price can be changed on the open review. */
+    offer: z.object({ price: z.string().max(20).optional(), percent: z.number().positive().max(99).optional(), durationMs: z.number().int().positive() }).strict().optional(),
   })
   .strict();
 
@@ -97,6 +99,7 @@ export type ListingManagementPreview = {
   beforeValue: string;
   afterValue: string;
   status: "PENDING" | "CONFIRMED" | "CANCELLED" | "EXPIRED";
+  offer?: { durationMs: number; note?: string };
 };
 
 export function parseListingManagementPreview(
@@ -374,13 +377,13 @@ function openListingPhrase(message: string) {
 }
 
 function isConfirmPhrase(message: string) {
-  return /^(?:(?:تمام|طيب|اوكي|خلاص)\s+)?(?:نعم|اكيد|اكد|تأكيد|تاكيد|موافق|أكد|أكد التعديل|تأكيد التعديل|نعم اكد|نعم تأكيد|نفذ|نفذه|نفذ التعديل|تمام)[!.؟]?$/i.test(
+  return /^(?:(?:تمام|طيب|اوكي|خلاص)\s+)?(?:نعم|اكيد|اكد|تأكيد|تاكيد|موافق|أكد|أكد التعديل|تأكيد التعديل|نعم اكد|نعم تأكيد|نفذ|نفذه|نفذ التعديل|فعله|فعل العرض|تمام)[!.؟]?$/i.test(
     normalizeSearch(message).trim(),
   );
 }
 
 function isCancelPhrase(message: string) {
-  return /^(?:الغاء|الغي|إلغاء|لا|الغاء التعديل|إلغاء التعديل|تراجع)[!.؟]?$/i.test(
+  return /^(?:الغاء|الغ|الغي|الغه|الغها|كنسل|إلغاء|لا|الغاء التعديل|إلغاء التعديل|تراجع)[!.؟]?$/i.test(
     normalizeSearch(message).trim(),
   );
 }
@@ -614,9 +617,11 @@ async function createListingPreview(
   operation: "UPDATE" | "PAUSE" | "RESUME" | "ARCHIVE",
   message: string,
   /** A change already read from the conversation (context-intent.ts), instead of parsing `message`. */
-  explicit?: { field: "unitPrice"; value: string },
+  explicit?: { field: "unitPrice"; value: string } | { field: "temporaryOffer"; price?: string; percent?: number; durationMs: number },
   /** Listing photos attached to the same message (owner-checked by the turn route). */
   photos: readonly string[] = [],
+  /** quick-offer.ts: what the seller should notice on an offer's review. */
+  note = "",
 ): Promise<SurfaceTurn> {
   const row = await ownedListingRow(
     listingId,
@@ -635,6 +640,8 @@ async function createListingPreview(
   let beforeValue = row.status === "PUBLISHED" ? "منشور" : "متوقف";
   let afterValue = "";
   let updateBody: Record<string, unknown> | undefined;
+  /** With DINAR_QUICK_OFFER, a temporary offer reviewed on its own can be edited on its card. */
+  let offerTerms: { price?: string; percent?: number; durationMs: number } | undefined;
 
   const photo = operation === "UPDATE" && !explicit ? photoEditRequest(message) : undefined;
   if (photo) {
@@ -899,6 +906,8 @@ async function createListingPreview(
       befores.push(beforeValue);
       afters.push(afterValue);
     }
+    const only = requestedList.length === 1 ? requestedList[0] : undefined;
+    if (only?.field === "temporaryOffer" && !("clear" in only) && process.env.DINAR_QUICK_OFFER?.trim().toLowerCase() === "true") offerTerms = only;
     if (requestedList.length > 1) {
       const clip = (value: string) => (value.length > 110 ? `${value.slice(0, 109)}…` : value);
       const joined = labels.join("، ");
@@ -923,8 +932,10 @@ async function createListingPreview(
   }
 
   const previewId = randomUUID();
+  const offer = offerTerms && { ...(offerTerms.price !== undefined ? { price: offerTerms.price } : { percent: offerTerms.percent }), durationMs: offerTerms.durationMs };
   const query = {
     kind: "LISTING_PREVIEW",
+    ...(offer ? { offer } : {}),
     ownerId: context.actorId,
     listingId: row.id,
     operation,
@@ -958,9 +969,11 @@ async function createListingPreview(
         beforeValue,
         afterValue,
         status: "PENDING",
+        ...(offer ? { offer: { durationMs: offer.durationMs, ...(note ? { note } : {}) } } : {}),
       },
-      prompt:
-        operation === "ARCHIVE"
+      prompt: offer
+        ? `جهّزت العرض ولم يتغير الإعلان بعد. ${note ? `${note} ` : ""}اضغط «فعّل العرض» إن كان مناسبًا.`
+        : operation === "ARCHIVE"
           ? "راجع الأرشفة قبل التأكيد. لا تُحذف الطلبات أو السجلات التاريخية."
           : "هذه معاينة فقط؛ لم يتغير الإعلان. أكّد أو ألغِ.",
     },
@@ -977,6 +990,31 @@ export async function reviewListingPriceChange(
   amount: number,
 ): Promise<SurfaceTurn> {
   return createListingPreview(context, listingId, "UPDATE", "", { field: "unitPrice", value: String(amount) });
+}
+
+/** The review of a temporary offer whose terms are already read (quick-offer.ts); nothing changes until it is confirmed. */
+export async function reviewTemporaryOffer(
+  context: { conversationId: string; market: Market; actorId: string },
+  listingId: string,
+  terms: { price?: string; percent?: number; durationMs: number },
+  note: string,
+): Promise<SurfaceTurn> {
+  return createListingPreview(context, listingId, "UPDATE", "", { field: "temporaryOffer", ...terms }, [], note);
+}
+
+/** The open offer review of this seller, as it was asked. */
+export function storedOfferTerms(query: unknown, ownerId: string): { listingId: string; price?: string; percent?: number; durationMs: number } | undefined {
+  const preview = PreviewQuery.safeParse(query);
+  if (!preview.success || preview.data.ownerId !== ownerId || preview.data.status !== "PENDING" || !preview.data.offer) return undefined;
+  return { listingId: preview.data.listingId, ...preview.data.offer };
+}
+
+/** The listing's price as shown, when the old price the seller named is another one. */
+export async function otherListingPrice(context: { market: Market; actorId: string }, listingId: string, named: number): Promise<string | undefined> {
+  const row = await ownedListingRow(listingId, context.market, context.actorId);
+  if (row?.pricingMode !== "FIXED" || row.unitPriceMinor === null) return undefined;
+  const price = formatMinor(row.unitPriceMinor, context.market.minorUnitScale);
+  return Number(price) === named ? undefined : `${price} ${context.market.currencyCode}`;
 }
 
 export async function applyListingPreviewAction(input: {
@@ -1144,8 +1182,10 @@ export async function executeSellerListingManagementTurn(input: {
         await expire();
         // The listing changed since the review: the old confirmation is void; review again
         // with the current values instead of applying what the seller saw before.
-        if (status === 409 && preview.request) {
-          const fresh = await createListingPreview(context, preview.listingId, preview.operation, preview.request);
+        if (status === 409 && (preview.request || preview.offer)) {
+          const fresh = preview.offer
+            ? await reviewTemporaryOffer(context, preview.listingId, preview.offer, "")
+            : await createListingPreview(context, preview.listingId, preview.operation, preview.request!);
           fresh.result.prompt = `تغيّر الإعلان منذ المعاينة، فألغيت التأكيد السابق. هذه معاينة جديدة بالقيم الحالية؛ أكّد أو ألغِ.`;
           return fresh;
         }
@@ -1848,7 +1888,9 @@ const availableText = (row: OwnedRow) =>
   row.inventoryMode === "UNLIMITED"
     ? "غير محدود"
     : `${Math.max(0, (row.availableQuantity ?? 0) - row.reservedQuantity)} متاح${row.reservedQuantity ? ` (و${row.reservedQuantity} محجوز لطلبات)` : ""}`;
-const STATUS_TEXT: Record<string, string> = { PUBLISHED: "منشور", PAUSED: "موقوف", DRAFT: "مسودة", ARCHIVED: "مؤرشف" };
+const STATUS_TEXT: Record<string, string> = { PUBLISHED: "منشور", PAUSED: "موقوف", DRAFT: "مسودة", ARCHIVED: "مؤرشف", SOLD: "مباع" };
+/** A published listing whose whole stock went is sold: buyers no longer find it. */
+const shownStatus = (row: OwnedRow) => (row.status === "PUBLISHED" && row.inventoryMode === "LIMITED" && (row.availableQuantity ?? 0) <= 0 ? "SOLD" : row.status);
 
 async function ownedRows(market: Market, actorId: string): Promise<OwnedRow[]> {
   return db.select().from(offers).where(and(eq(offers.sellerId, actorId), eq(offers.marketId, market.id), ne(offers.status, "ARCHIVED"))).orderBy(desc(offers.updatedAt)).limit(24);
@@ -1865,16 +1907,16 @@ async function inventoryTurn(input: { conversationId: string; message: string; m
   const prompt = !rows.length
     ? "لا توجد لديك إعلانات في هذا السوق بعد. قل «أبي أبيع …» لتبدأ إعلانًا."
     : target
-      ? `«${String(target.data.title ?? "")}»: ${availableText(target)}. الحالة: ${STATUS_TEXT[target.status] ?? target.status}. الكمية من سجل جاسم؛ لتعديلها قل «عندي 5 قطع».`
+      ? `«${String(target.data.title ?? "")}»: ${availableText(target)}. الحالة: ${STATUS_TEXT[shownStatus(target)] ?? target.status}. الكمية من سجل جاسم؛ لتعديلها قل «عندي 5 قطع».`
       : asksOne && rows.length > 1
         ? `أي منتج تقصد؟ هذه كميات إعلاناتك:\n${rows.map((row, index) => `${index + 1}. «${String(row.data.title ?? "")}» — ${availableText(row)}`).join("\n")}`
-        : `بضاعتك في هذا السوق (${rows.length}):\n${rows.map((row, index) => `${index + 1}. «${String(row.data.title ?? "")}» — ${availableText(row)} — ${STATUS_TEXT[row.status] ?? row.status}`).join("\n")}`;
+        : `بضاعتك في هذا السوق (${rows.length}):\n${rows.map((row, index) => `${index + 1}. «${String(row.data.title ?? "")}» — ${availableText(row)} — ${STATUS_TEXT[shownStatus(row)] ?? row.status}`).join("\n")}`;
   const result = await makeSellerContextResult(context, listings, prompt, target?.id);
   result.result.sellerInsight = SellerBusinessInsight.parse({
     kind: "BUSINESS_SUMMARY",
     topic: "INVENTORY",
     source: "DINAR_ONLY",
-    metrics: shown.map((row) => ({ listingId: row.id, label: String(row.data.title ?? "").slice(0, 250), value: availableText(row), status: row.status })),
+    metrics: shown.map((row) => ({ listingId: row.id, label: String(row.data.title ?? "").slice(0, 250), value: availableText(row), status: shownStatus(row) })),
   });
   return result;
 }

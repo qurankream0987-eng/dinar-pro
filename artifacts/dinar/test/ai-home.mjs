@@ -87,6 +87,7 @@ try {
   assert.equal(saved.messages.at(-1).blocks[0].payload.surface, "ORDERS");
   checks.push("orders card uses real engine and persists in history");
   await page.getByTestId("button-toggle-conversation-history").click();
+  await page.getByTestId("button-sidebar-search").click();
   const historySearch = page.getByTestId("input-conversation-search");
   await historySearch.fill(conversations[0].title.slice(0, 3));
   await page.getByTestId(`conversation-${conversations[0].id}`).waitFor();

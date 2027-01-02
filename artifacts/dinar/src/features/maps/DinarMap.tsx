@@ -15,7 +15,7 @@ import { resolveMapStyle } from "./map-style";
 
 export type MapPoint = { latitude: number; longitude: number };
 export type MapMarkerKind = "driver" | "destination" | "pickup" | "selection";
-export type DinarMapMarker = { id: string; kind: MapMarkerKind; point: MapPoint; label: string; stale?: boolean };
+export type DinarMapMarker = { id: string; kind: MapMarkerKind; point: MapPoint; label: string; stale?: boolean; text?: string };
 
 const KIND_CLASS: Record<MapMarkerKind, string> = {
   driver: "dinar-map-marker dinar-map-marker--driver",
@@ -51,6 +51,7 @@ export default function DinarMap({
   ariaLabel,
   height = 220,
   onSelect,
+  fitAll = false,
   testId = "dinar-map",
 }: {
   markers: DinarMapMarker[];
@@ -58,6 +59,8 @@ export default function DinarMap({
   height?: number;
   /** When set, tapping the map or dragging the selection marker reports the chosen point. */
   onSelect?: (point: MapPoint) => void;
+  /** Starts with every marker in view instead of centred on the first. */
+  fitAll?: boolean;
   testId?: string;
 }) {
   const style = useMemo(() => resolveMapStyle(), []);
@@ -91,6 +94,11 @@ export default function DinarMap({
         if (!instance?.isStyleLoaded()) setFailed(true);
         void event;
       });
+      if (fitAll && markers.length > 1) {
+        const bounds = new maplibregl.LngLatBounds();
+        for (const { point } of markers) bounds.extend([point.longitude, point.latitude]);
+        instance.fitBounds(bounds, { padding: 44, maxZoom: 15, animate: false });
+      }
       instance.on("load", () => setReady(true));
       instance.on("click", (event) => {
         onSelectRef.current?.({ latitude: event.lngLat.lat, longitude: event.lngLat.lng });
@@ -126,6 +134,7 @@ export default function DinarMap({
         element.className = `${KIND_CLASS[item.kind]}${item.stale ? " dinar-map-marker--stale" : ""}`;
         element.setAttribute("role", "img");
         element.setAttribute("aria-label", item.label);
+        if (item.text) element.appendChild(Object.assign(document.createElement("span"), { textContent: item.text, className: "dinar-map-marker-text" }));
         element.dataset.testid = `map-marker-${item.kind}`;
         const draggable = item.kind === "selection" && Boolean(onSelectRef.current);
         const marker = new maplibregl.Marker({ element, draggable, anchor: item.kind === "driver" ? "center" : "bottom" }).setLngLat(lngLat).addTo(instance);

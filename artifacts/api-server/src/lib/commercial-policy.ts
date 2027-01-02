@@ -63,7 +63,7 @@ export const CommercialPolicySchema = z
      */
     subscriberPromotionDiscountBps: z.number().int().min(0).max(5_000),
     welcomeSponsoredSlots: z.number().int().min(0).max(3),
-    /** Newly created conversations per viewer per 24 h that may show welcome cards at all. */
+    /** Retired 2026-12-28 (the cap is per viewer and per ad, never a total): kept so stored policies still parse. */
     welcomeSponsoredDailyConversations: z.number().int().min(0).max(20),
     /** How long a buyer's saved, authorised request («نبّهني إذا توفر») stays matchable. */
     demandRequestRetentionDays: z.number().int().min(1).max(90),
@@ -186,14 +186,45 @@ export async function getCommercialPolicy(marketId: string, tx: any = db, now = 
     .limit(1);
   const row = rows.find((item: typeof commercialPolicies.$inferSelect) => item.marketId === marketId) ?? rows.find((item: typeof commercialPolicies.$inferSelect) => item.marketId === null);
   if (!row) return DEFAULT_COMMERCIAL_POLICY;
+  return storedPolicy(row);
+}
+
+/**
+ * Versions stored before the rename still call the plans «دينار جو / دينار برو / دينار بزنس». The owner
+ * renamed them to «جاسم …» (2027-01-01): the stored name is read with the new brand, and the plan's id,
+ * price and payment product stay exactly as stored.
+ */
+function withJassimPlanNames<T extends { subscriptionPlans: { plans: Record<string, { nameAr: string } | undefined> } }>(policy: T): T {
+  const plans = Object.fromEntries(
+    Object.entries(policy.subscriptionPlans.plans).map(([code, plan]) => [code, plan && /^دينار\s/u.test(plan.nameAr) ? { ...plan, nameAr: plan.nameAr.replace(/^دينار\s/u, "جاسم ") } : plan]),
+  );
+  return { ...policy, subscriptionPlans: { ...policy.subscriptionPlans, plans } };
+}
+
+function storedPolicy(row: typeof commercialPolicies.$inferSelect): CommercialPolicy {
   // A stored version carries only the exchange rates it sets itself: the v0 rates are unconfirmed
   // sandbox references, and a charge locked at version N must name a rate version N really holds.
   // A version that sets none has none, so a foreign wallet is refused (NO_RATE) until rates are set.
   const merged = CommercialPolicySchema.safeParse({ ...withoutVersion(DEFAULT_COMMERCIAL_POLICY), birdExchangeRates: [], ...(row.policy as object) });
-  if (merged.success) return { ...merged.data, version: row.version };
+  if (merged.success) return { ...withJassimPlanNames(merged.data), version: row.version };
   // A stored version that fails validation falls back to the v0 prices, but never to the v0 sandbox
   // exchange rates: a foreign wallet is refused (NO_RATE) until a valid version sets its rate.
   return { ...DEFAULT_COMMERCIAL_POLICY, birdExchangeRates: [] };
+}
+
+/**
+ * The markets Jassim has started in: those whose own (or the shared) policy approves a spend limit for the
+ * assistant. Undefined while no market has one (development, tests): nothing is told apart then.
+ */
+export async function startedMarkets(marketIds: string[]): Promise<Set<string> | undefined> {
+  // One read for the whole list: the newest effective version of each scope.
+  const rows = await db.selectDistinctOn([commercialPolicies.marketId]).from(commercialPolicies)
+    .where(lte(commercialPolicies.effectiveFrom, new Date()))
+    .orderBy(commercialPolicies.marketId, desc(commercialPolicies.version));
+  const limited = new Map(rows.map((row) => [row.marketId, storedPolicy(row).aiUsage.spend.global.limitMicros !== null]));
+  const shared = limited.get(null) ?? DEFAULT_COMMERCIAL_POLICY.aiUsage.spend.global.limitMicros !== null;
+  const started = new Set(marketIds.filter((id) => limited.get(id) ?? shared));
+  return started.size ? started : undefined;
 }
 
 function withoutVersion(policy: CommercialPolicy) {

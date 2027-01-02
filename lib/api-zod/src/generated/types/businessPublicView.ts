@@ -20,6 +20,6 @@ export interface BusinessPublicView {
   area?: string | null;
   openingHours?: BusinessPublicViewOpeningHoursItem[];
   servicePreferences?: BusinessPublicViewServicePreferences;
-  verified: true;
+  verified: boolean;
   verifiedLabel: string;
 }

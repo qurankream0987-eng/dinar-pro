@@ -37,8 +37,51 @@ export type DraftFieldEdit =
   | { field: "descriptionAppend"; value: string }
   | { field: "descriptionRemove"; value: string }
   | { field: "descriptionReplace"; value: string }
+  | { field: "delivery"; delivery: DraftDelivery }
   | { field: "contactPhone" }
   | { field: "contactChatOnly" };
+
+/** What the seller said about delivering the item; `note` keeps their own area and fee words. */
+export type DraftDelivery = { offered: boolean; note?: string };
+
+const CLAUSE_START = "(?<=^|[\\s،,])(?:و\\s*)?";
+// Up to the next clause: a separator that is not a decimal point, or a word that opens another detail.
+const CLAUSE_END = "(?=\\s*(?:[،,؛;\\n]|\\.(?!\\d)|$|\\s(?:و)?(?:السعر|سعره|سعرها|وسعر|الكميه|الكمية|والموقع|والتواصل|وقابل|وعندي|ومستعمل|وجديد)(?=\\s|$)))";
+const DELIVERS = new RegExp(
+  `${CLAUSE_START}(?:` +
+    // «مع توصيل…», «شامل التوصيل», «يوجد توصيل»
+    `(?:مع|في|فيه|فيها|يوجد|متوفر|متاح|شامل|شاملة|شامله)\\s+(?:خدم[ةه]\\s+)?(?:ال)?توصيل(?=[\\s،,.]|$)` +
+    // «التوصيل متاح…», «التوصيل بـ 3», «التوصيل علي»
+    `|التوصيل\\s*:?\\s*(?=(?:متاح|متوفر|موجود|مجان|ببلاش|عل[يى]|داخل|ضمن|في|لل?|لـ|[إا]ل[ىي]|ب|بـ|سعره|[أا]جرته|\\d)(?:\\s|\\S))` +
+    `|(?<!(?:خدم[ةه]|شرك[ةه]|سائق|دراج[ةه]|شنط[ةه])\\s)توصيل\\s+(?=(?:مجان|ببلاش|داخل|ضمن|لباب|لكل|ب\\s?\\d|بـ|\\d))` +
+    // «بوصلها لعمان», «بقدر أوصل»
+    `|(?:(?:بقدر|[أا]قدر|ممكن|فيني)\\s+)?(?:[أا]وصل|بوصل|نوصل|بنوصل)(?:ها|لك|لكم|ه(?=\\s+(?:ل|[إا]ل|داخل|مجان)))?(?=[\\s،,.]|$)` +
+  `)(.*?)${CLAUSE_END}`,
+  "u",
+);
+const NO_DELIVERY = new RegExp(
+  `${CLAUSE_START}(?:(?:بدون|من\\s+غير|بلا|ما\\s*في(?:ه)?|لا\\s+يوجد|مش\\s+متوفر)\\s+(?:ال)?توصيل|التوصيل\\s+(?:غير|مش|مو)\\s+\\S+|ما\\s*(?:بوصل|[أا]وصل)|(?:ال)?استلام\\s+(?:فقط|بس)(?:\\s+من\\s+(?:عندي|البائع|المحل))?)(?=[\\s،,.]|$)`,
+  "u",
+);
+
+/**
+ * The delivery part of a seller's sentence, and the sentence without it: «طاولة بـ 60 دينار مع توصيل
+ * بـ 3» is a 60-dinar table, and the 3 is the delivery fee. A question states nothing.
+ */
+export function takeDelivery(message: string): { rest: string; delivery?: DraftDelivery } {
+  if (/[؟?]/u.test(message)) return { rest: message };
+  // clean() drops the stretching stroke: «بـ 3» is written back as the seller wrote it.
+  const text = clean(message).replace(/(^|\s)ب\s?(?=\d)/gu, "$1بـ ");
+  const cut = (match: RegExpMatchArray) =>
+    (text.slice(0, match.index!) + " " + text.slice(match.index! + match[0].length)).replace(/\s+/gu, " ").replace(/(?:\s*[،,؛;])+(?=\s*(?:[،,؛;]|$))/gu, "").replace(/^\s*[،,؛;.]\s*/u, "").replace(/\s+(?=[،,؛;.])/gu, "").replace(/\s+و$/u, "").trim();
+  const none = NO_DELIVERY.exec(text);
+  if (none) return { rest: cut(none), delivery: { offered: false } };
+  const found = DELIVERS.exec(text);
+  if (!found) return { rest: message };
+  const included = /^(?:و\s*)?شامل/u.test(found[0]);
+  const note = [included ? "مشمول بالسعر" : "", (found[1] ?? "").replace(/^\s*(?:متاح|متوفر|موجود)(?:ه|ة)?(?=\s|$)/u, "").trim()].filter(Boolean).join(" ").replace(/[.\s]+$/u, "").slice(0, 160);
+  return { rest: cut(found), delivery: { offered: true, ...(note ? { note } : {}) } };
+}
 
 const VERB_CHANGE = "(?:غير|عدل|خلي|بدل|حط|اجعل|صحح)";
 const TO = "(?:الى|إلى|ل|لـ|ليصير|ليكون|يصير|يكون|:)?";
@@ -46,6 +89,8 @@ const TO = "(?:الى|إلى|ل|لـ|ليصير|ليكون|يصير|يكون|:)?
 export function draftFieldEdit(message: string): DraftFieldEdit | undefined {
   const text = clean(message);
   if (!text || text.length > 600) return undefined;
+  const said = takeDelivery(message);
+  if (said.delivery && !/[\p{L}\d]/u.test(said.rest)) return { field: "delivery", delivery: said.delivery };
   let m: RegExpMatchArray | null;
   if (/^(?:رقم التواصل|رقم الاعلان|رقم الإعلان|رقمي للاعلان|رقمي للإعلان)\s*(?:هو|:)?\s*\+?[\d\s-]{7,20}$/u.test(text)) return { field: "contactPhone" };
   if (/^(?:التواصل|خلي التواصل|اجعل التواصل)\s+(?:عبر|في|من خلال)?\s*(?:المحادثة|محادثة دينار|الشات)\s*(?:فقط)?$/u.test(text)) return { field: "contactChatOnly" };
@@ -79,7 +124,19 @@ type EditableDraft = {
   area?: string;
   availableQuantity?: string;
   inventoryMode?: "LIMITED" | "UNLIMITED";
+  fulfilmentType?: "PICKUP" | "DELIVERY" | "SERVICE" | "DIGITAL";
+  deliveryNote?: string;
+  unitPrice?: string;
 };
+
+/** Sets how the buyer gets the item; a service or a digital item has no delivery to state. */
+export function applyDelivery(draft: EditableDraft, delivery: DraftDelivery): boolean {
+  if (draft.fulfilmentType === "SERVICE" || draft.fulfilmentType === "DIGITAL") return false;
+  draft.fulfilmentType = delivery.offered ? "DELIVERY" : "PICKUP";
+  if (delivery.offered && delivery.note) draft.deliveryNote = delivery.note;
+  else delete draft.deliveryNote;
+  return true;
+}
 
 /** Applies one edit. Returns the Arabic acknowledgement, or a refusal that leaves the draft unchanged. */
 export function applyDraftFieldEdit(
@@ -125,6 +182,11 @@ export function applyDraftFieldEdit(
     case "descriptionReplace":
       draft.description = edit.value.slice(0, 5000);
       return { ok: true, ack: "استبدلت الوصف بما كتبته." };
+    case "delivery": {
+      if (!applyDelivery(draft, edit.delivery)) return { ok: false, reason: "هذا العرض خدمة أو منتج رقمي، فلا يحتاج توصيلًا؛ لم يتغير شيء." };
+      const price = draft.unitPrice ? ` سعر المنتج كما هو: ${draft.unitPrice}.` : "";
+      return { ok: true, ack: edit.delivery.offered ? `سجّلت أنك توصّل الطلب للمشتري${draft.deliveryNote ? `: ${draft.deliveryNote}` : ""}.${price}` : "سجّلت أن الاستلام من عندك بلا توصيل." };
+    }
     case "contactPhone":
     case "contactChatOnly":
       return { ok: true, ack: "" };

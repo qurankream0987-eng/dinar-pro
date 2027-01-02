@@ -1,4 +1,6 @@
+import { executeWaitingTurn } from "./waiting-turn";
 import { fastCall } from "./fast-call";
+import { asksAboutDocument, pdfReadEnabled } from "../lib/pdf-read/document";
 import { lastDayReport } from "../lib/ops-watch";
 import { unavailableCapabilityTurn } from "./capability-honesty";
 import { cartDealsEnabled } from "../lib/commerce-mode";
@@ -12,6 +14,8 @@ import { businessDirectoryRequest } from "../lib/business-directory";
 import { businessDirectoryTurn } from "./business-directory-turn";
 import { executeVoiceTurn } from "./voice-turn";
 import { executeContactFirstTurn } from "./contact-first-turns";
+import { placeSaved } from "./my-place-instruction";
+import { executeMyPlaceTurn } from "./my-place-turn";
 import { executeRequestTurn } from "./request-turns";
 import type { DomainSearchProvider } from "../connect/domains";
 import {
@@ -26,6 +30,11 @@ import {
   isListingPhotoTitleCorrection,
   listingDraft,
 } from "./listing-draft";
+import { shopCommand } from "./shop-words-turn";
+import { executeSupplierStartTurn, platformFactTurn, journeyAnswerIn, journeyCommand, journeyWordsOn, verifyBusinessCommand } from "./journey-words";
+import { listOwnBusinesses } from "../lib/business-profiles";
+import { spokenCommand } from "./spoken-commands";
+import { namesListingTitle } from "../lib/listing-title";
 import { orderContext } from "./order-context";
 import { contextualQuery, hasCategoryAlias } from "./search-context";
 import { addToCartIntent, backIntent, statedCartQuantity, refusesCommercialAction, requestCore, searchTerms, stripCorrectionPrefix, surfaceIntent } from "./intent";
@@ -36,11 +45,13 @@ import {
   foldArabicLetters,
   parseContextualReference,
   parseResultReference,
+  tellAboutResult,
   normalizeMarketplaceText,
 } from "./arabic-normalization";
 import {
   clarificationPrompt,
   EXPLICIT_SEARCH_ACTION,
+  ASKS_ADVICE,
   hasExplicitMarketplaceSearchIntent,
   interpretMarketplaceTurn,
   needsMarketplaceCategoryContext,
@@ -49,6 +60,8 @@ import { SearchFilterInput, SearchSortInput } from "./search-state";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { aiResultSets, aiUiBlocks, db, messages, offers , users } from "@workspace/db";
+import { learnedRewriteDurable, rememberRewrite, spellingCorrection } from "./zero-token-search";
+import { implicitNeedOf, implicitNeedsEnabled } from "./implicit-needs";
 import { isMarketAvailable, type marketFor } from "../lib/markets";
 import { publishedListingCities, searchMarketplaceListings } from "../lib/marketplace-listings";
 import {
@@ -79,9 +92,11 @@ import {
   isMarketingRequest,
   isSellerBusinessQuestion,
   isBareRemainingQuestion,
+  resolveCurrentOwnedListings,
 } from "./seller-management";
 import { executeEmploymentTurn, isEmploymentQuery } from "./employment-turn";
 import { deliveryIntent, normalizeDeliveryText, executeDeliveryTurn, isDeliveryQuery } from "./delivery-turn";
+import { executeQuickPromoteTurn } from "./quick-promote";
 import { executePromotionTurn, explainSponsoredPlacement, isPromotionQuery } from "./promotion-turn";
 import { adsIntent, executeAdsAssistantTurn } from "./ads-assistant-turn";
 import { executeJassimBirdTurn } from "./jassim-bird-turn";
@@ -98,19 +113,21 @@ import { executeListingFactQuestion } from "./listing-fact-question";
 import { executeStockQuestion } from "./stock-question";
 import { modelRolesForActor } from "./model-capability-tools";
 import { isAiUsageQuestion } from "./usage-intent";
-import { executeDriverTurn, isDriverOnboardingIntent, isDriverQuery } from "./driver-turn";
+import { driverStepWaiting, executeDriverTurn, isDriverOnboardingIntent, isDriverQuery } from "./driver-turn";
 import { executeDraftActionTurn, openPublishReview, renewPublishReviewAfterEdit } from "./draft-actions";
 import { executeProviderTurn, isExplicitProviderManagementIntent } from "./provider-turn";
 import {
   SMART_STATE_KINDS,
   executeModelFallback,
   executeSellerEmployeeTurn,
+  adviceByModel,
   executeSmartTurn,
   isExplicitSellerEmployeeInvocation,
   sellerEmployeeFactResponse,
   type SellerEmployeeActionHandler,
+  withinSpendPolicy,
 } from "./smart-turn";
-import { executeBusinessOnboardingTurn, executeCommerceTurn } from "./commerce-turn";
+import { executeBusinessOnboardingTurn, executeCommerceTurn, executeUnpaidPromotionTurn } from "./commerce-turn";
 import { executeInquiryTurn } from "./inquiry-turn";
 import { executePolicyTurn } from "./policy-turn";
 import { aiRoutingMode, isDecisionUtterance } from "./routing-mode";
@@ -134,10 +151,14 @@ import {
   sellerEmployeeDraftBindingMatches,
 } from "../lib/business-delegations";
 import type { ListingPhotoSuggestionProvider } from "./listing-photo-intelligence";
-import { personalContext } from "./personal-context-service";
+import { needsModelReading, personalContext, type PersonalContextService } from "./personal-context-service";
+import { logger } from "../lib/logger";
 import { executePersonalMemoryTurn, memoryAcknowledgement } from "./personal-memory-turn";
 import { draftFieldEdit } from "./draft-field-edit";
 import { modelGatewayFor } from "./model-turn";
+import { commandText, mayBeCommand, readCommand } from "./command-reader";
+import { answerOffer, quickOfferEnabled, readOffer } from "./quick-offer";
+import { OFFER_QUESTIONS, canonicalOfferQuestion, listingSaid } from "./canonical-offer";
 import { modelListingEditExtractor, type ListingEditExtractor } from "./listing-edit-extraction";
 import { resolveConversationRoute } from "./conversation-router";
 import { isDraftResumeRequest } from "./draft-actions";
@@ -444,7 +465,7 @@ async function recentListingResultSets(context: TurnContext): Promise<StoredResu
       sets
         .filter((set) => {
           const kind = (set.query as { kind?: unknown } | null)?.kind;
-          return kind !== "SELLER_CONTEXT" && kind !== "LISTING_PREVIEW" && kind !== "ACTION" && kind !== "ORDERS" && !SMART_STATE_KINDS.includes(String(kind)) && !isEmploymentQuery(set.query) && !isDeliveryQuery(set.query) && !isPromotionQuery(set.query) && !isDriverQuery(set.query);
+          return kind !== "SELLER_CONTEXT" && kind !== "LISTING_PREVIEW" && kind !== "ACTION" && kind !== "ORDERS" && kind !== "ADS_CAMPAIGN" && kind !== "ADS_PREFERENCES" && kind !== "ADS_ADVICE" && kind !== "ADS_SHELF" && kind !== "ADS_GO_SELL" && !SMART_STATE_KINDS.includes(String(kind)) && !isEmploymentQuery(set.query) && !isDeliveryQuery(set.query) && !isPromotionQuery(set.query) && !isDriverQuery(set.query);
         })
         .slice(0, 3),
     );
@@ -601,6 +622,22 @@ function categoryMention(
 const CANONICAL_ORDINALS = ["الأول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس"];
 const REFERENCE_WANT = /^(?:انا\s+)?(?:ابي|ابغي|بدي|اريد|خذ|اخذ)$/u;
 
+/** Results are on screen and Jassim has not since written a numbered list of its own («الأول» would mean that list). */
+async function resultsAreTheTopic(conversationId: string): Promise<boolean> {
+  const recent = await db
+    .select({ body: messages.body, blockType: aiUiBlocks.blockType })
+    .from(messages)
+    .leftJoin(aiUiBlocks, eq(aiUiBlocks.messageId, messages.id))
+    .where(and(eq(messages.conversationId, conversationId), eq(messages.actor, "ASSISTANT")))
+    .orderBy(desc(messages.createdAt))
+    .limit(10);
+  for (const { body, blockType } of recent) {
+    if (blockType === "LISTING_RESULTS") return true;
+    if (/^\s*(?:\*\*)?(?:[1-9١-٩][.)\-]|[-•*])\s*\S/mu.test(body ?? "")) return false;
+  }
+  return false;
+}
+
 /**
  * «لا قصدي الثانية», «لا قصدي الطاولة الثالثة», «الطاولة الثانية» right after a result list or a
  * purchase review: the user names a position in the list they are looking at. Rewritten to
@@ -612,6 +649,8 @@ async function resultReferenceCorrection(conversationId: string, message: string
   // «ضيف الأول», «حط الثاني»: the verb is the request. Rewriting to the bare ordinal would drop it
   // and open the listing instead; the cart path resolves the position with its own checks.
   if (addToCartIntent(message)) return undefined;
+  const told = tellAboutResult(message);
+  if (told) return (await resultsAreTheTopic(conversationId)) ? told : undefined;
   const stripped = stripCorrectionPrefix(message);
   const corrected = stripped !== message.trim();
   const reference = findOrdinalMention(stripped);
@@ -778,6 +817,7 @@ export async function executeAiConversationTurn(
     modelGateway?: ConversationModelGateway;
     domainSearchProviders?: DomainSearchProvider[];
     onToolSelected?: (name: string) => void;
+    onAdviceResults?: (result: ToolResult) => void;
     onModelToolProgress?: (state: import("./smart-turn").ModelToolContinuation) => Promise<void>;
     onRouteDecision?: (decision: ConversationRouteDecision) => void;
     photoSuggestionProvider?: ListingPhotoSuggestionProvider;
@@ -790,6 +830,12 @@ export async function executeAiConversationTurn(
     noModel?: boolean;
     /** routing-mode.ts: ONLY runs just the model consultation (with its canonical re-entry). */
     modelStage?: "ONLY";
+    /** command-reader.ts (HYBRID): the command this message means, read by the model at most once a turn. */
+    commandReader?: () => Promise<{ tool: string; version: number; result: ToolResult } | null>;
+    /** No model answered that read in time. */
+    commandReadFailed?: () => boolean;
+    /** Called when the conversation's own model is asked in this turn. */
+    onModelAsked?: () => void;
   } = {},
 ): Promise<{ tool: string; version: number; result: ToolResult; taskPlan?: TaskPlan }> {
   // The assistant's name «جاسم» (JassimAI, formerly DINAR) at the start of a message is a form of
@@ -797,8 +843,24 @@ export async function executeAiConversationTurn(
   // a phone, not for «جاسم». The stored message is unchanged.
   // Product names keep their name: «جاسم بزنس», «جاسم جو», «جاسم برو», «جاسم كونكت» are plans and
   // services, not an address followed by a request.
-  const addressed = context.message.replace(/^\s*(?:يا\s+)?جاسم\s*[،,:!]?\s+(?=\S)(?!(?:بزنس|بيزنس|business|جو|go|برو|pro|كونكت|كونيكت|connect)(?:\s|[؟?!.،,]|$))/iu, "");
+  const addressed = context.message.replace(/^\s*(?:يا\s+)?جاسم\s*[،,:!]?\s+(?=\S)(?!(?:بزنس|بيزنس|business|جو|go|برو|pro|كونكت|كونيكت|connect|(?:ال)?طا*[ئءؤيا]+ر|بيرد)(?:\s|[؟?!.،,]|$))/iu, "");
   if (addressed !== context.message) context = { ...context, message: addressed };
+  // «وين الطلبات اللي عندي؟», «متجري على شوبيفاي»: the everyday wording of a command Jassim has.
+  if (!options.planStep && !context.imageObjectPaths?.length && context.location === undefined) {
+    const supplier = executeSupplierStartTurn(context.message) ?? platformFactTurn(context.message);
+    if (supplier) return supplier;
+    if (journeyWordsOn() && context.actorId) {
+      const { actorId, market } = context;
+      const meant = (await journeyAnswerIn(context.conversationId, context.message)) ??
+        (await verifyBusinessCommand(context.message, async () => (await listOwnBusinesses(actorId, market)).some((item) => item.verificationStatus !== "REJECTED")));
+      if (meant) context = { ...context, message: meant };
+    }
+    const spoken = spokenCommand(journeyCommand(shopCommand(context.message)));
+    if (spoken !== context.message) context = { ...context, message: spoken };
+    // A listing's own title, typed or tapped as it is written, is a search for it: no model has to guess.
+    else if (context.actorId && (await namesListingTitle(context.message, context.market.id)) && !(await hasActiveListingDraft(context.conversationId)))
+      context = { ...context, message: `ابحث عن ${context.message}` };
+  }
   if (context.imageUnderstanding) {
     const documentCard = context.imageUnderstanding.status === "ANALYZED" && context.imageUnderstanding.document ? imageDocumentSurface(context.imageUnderstanding.document) : undefined;
     const prompt = claimsCompletedAction(context.imageUnderstanding.answer)
@@ -831,6 +893,14 @@ export async function executeAiConversationTurn(
       } };
     }
   }
+  // «ما ينتظرني»: what only the administrator decides (DINAR_AUTO_REVIEW); anyone else's words go on.
+  if (context.actorId && !options.planStep && !context.imageObjectPaths?.length) {
+    const waiting = await executeWaitingTurn({ actorId: context.actorId, marketId: context.market.id, message: context.message });
+    if (waiting) {
+      options.onToolSelected?.(waiting.tool);
+      return waiting as never;
+    }
+  }
   // «احكي زرقاوي»، «إعدادات الصوت»: the voice that speaks, never the answer's author or context.
   if (!context.imageObjectPaths?.length && context.location === undefined && !options.planStep) {
     const voice = await executeVoiceTurn({ message: context.message, actorId: context.actorId });
@@ -850,6 +920,11 @@ export async function executeAiConversationTurn(
   // Contact-first release: «تواصل مع البائع», «ابحث عن مندوب توصيل», «تأكيدات البيع» and the
   // Yes/No answers of the sale questions. Narrow phrases; everything else continues below.
   if (!context.imageObjectPaths?.length && context.location === undefined && !options.planStep) {
+    const place = await executeMyPlaceTurn({ conversationId: context.conversationId, market: context.market, actorId: context.actorId, message: context.message });
+    if (place) {
+      options.onToolSelected?.(place.tool);
+      return place;
+    }
     const contactFirst = await executeContactFirstTurn({ conversationId: context.conversationId, market: context.market, actorId: context.actorId, message: context.message });
     if (contactFirst) {
       options.onToolSelected?.(contactFirst.tool);
@@ -1252,10 +1327,56 @@ const NO_MODEL_RESULT: RuntimeTurn = { tool: "__noModelResult", version: 1, resu
 /** A gift for someone, or traders/suppliers: what is asked for still has to be worked out (C1). */
 const NOT_A_PRODUCT_NAME = /(?:^|\s)(?:هدي[هة]|هدايا|تجار|موردين|مورد|موزعين|بالجمل[هة]|الجمل[هة]|جمل[هة])(?=\s|$)/u;
 /** An empty reading: DINAR searched and found nothing, or could only ask what was meant. */
+/** Published listings per market, read at most once a minute: the zero-token gate's only database cost. */
+const publishedCount = new Map<string, { count: number; at: number }>();
+const emptySecondLooks = new Map<string, number>();
+const SECOND_LOOK_MEMORY_MS = 10 * 60_000;
+const lookKey = (context: RuntimeContext) => `${context.conversationId}:${normalizeMarketplaceText(context.message)}`;
+function rememberEmptySecondLook(context: RuntimeContext) {
+  if (emptySecondLooks.size > 5_000) emptySecondLooks.clear();
+  emptySecondLooks.set(lookKey(context), Date.now());
+}
+async function secondLookCanFind(context: RuntimeContext): Promise<boolean> {
+  const seen = emptySecondLooks.get(lookKey(context));
+  if (seen && Date.now() - seen < SECOND_LOOK_MEMORY_MS) return false;
+  const cached = publishedCount.get(context.market.id);
+  if (cached && Date.now() - cached.at < 60_000) return cached.count > 0;
+  try {
+    const rows = await db.select({ id: offers.id }).from(offers).where(and(eq(offers.marketId, context.market.id), eq(offers.status, "PUBLISHED"))).limit(1);
+    publishedCount.set(context.market.id, { count: rows.length, at: Date.now() });
+    return rows.length > 0;
+  } catch {
+    return true;
+  }
+}
+
+/** The learned rewrite, else the spelling fix, run as typed text with no model; null when neither finds listings. */
+async function zeroTokenLook(context: RuntimeContext, options: RuntimeOptions): Promise<RuntimeTurn | null> {
+  try {
+    const learnedText = await learnedRewriteDurable(context.market.id, context.message);
+    const rewrite = learnedText ?? (await spellingCorrection(context.market.id, context.message));
+    if (!rewrite) return null;
+    const turn = await executeAiConversationTurn({ ...context, message: rewrite }, { ...options, planStep: true, noModel: true, commandReader: undefined });
+    const found = turn.result.kind === "SEARCH" && turn.result.listings.length > 0;
+    logger.info({ event: "zero_token_search", source: learnedText ? "LEARNED" : "SPELLING", found }, "search answered without the model");
+    return found ? turn : null;
+  } catch {
+    return null;
+  }
+}
+
 function isSoftMiss(turn: RuntimeTurn): boolean {
   if (turn.result.kind === "SEARCH") return turn.result.listings.length === 0;
   return turn.tool === "openSurface" && turn.result.kind === "SURFACE" && turn.result.surface === "CLARIFY" && !turn.result.policyReview;
 }
+/**
+ * «بدي عليها عرض بدل دينارين صار بدينار», «خليه بستة بدل عشرة»: a seller changing the price of what is
+ * theirs. Read as a buyer's search it finds the listing itself, so results are no answer either.
+ */
+const OFFER_ON_OWN_LISTING = /(?:^|\s)علي(?:ه|ها|هم)\s+(?:عرض|خصم|تخفيض)(?=\s|$)|(?:^|\s)بدل\s+(?:\S+\s+){1,3}(?:صار|يصير|تصير|خلي(?:ه|ها)?|خل(?:ه|ها))(?=\s|$)|(?:^|\s)(?:خلي(?:ه|ها)|خل(?:ه|ها)|سوي(?:ه|ها)|نزل(?:ه|ها))\s+(?:\S+\s+){0,2}بدل(?=\s|$)/u;
+/** An offer in any wording: read before the listing-edit extractor, which knows fewer of them. */
+const OFFER_WORDS = /عرض|خصم|تخفيض|بدل/u;
+const readAsWrongSearch = (turn: RuntimeTurn, message: string) => turn.result.kind === "SEARCH" && OFFER_ON_OWN_LISTING.test(normalizeMarketplaceText(message));
 const isModelAnswer = (turn: RuntimeTurn) => turn.tool === "smartConversation";
 /** Phase 2: a server-composed display of a verified read is DINAR's own data, not model text. */
 const hasGroundedDisplay = (turn: RuntimeTurn) => Boolean((turn.result as { displaySurface?: unknown } | undefined)?.displaySurface);
@@ -1266,6 +1387,29 @@ const hasGroundedDisplay = (turn: RuntimeTurn) => Boolean((turn.result as { disp
  */
 async function executeWithRoutingMode(context: RuntimeContext, options: RuntimeOptions): Promise<RuntimeTurn> {
   const mode = aiRoutingMode();
+  // implicit-needs.ts: «جعان»، «شعري طويل»، «هاتفي انكسر» are searched for what would help, with no model:
+  // published listings first, then published, verified businesses of that kind.
+  if (implicitNeedsEnabled() && !options.noModel && !options.planStep && !options.modelStage && context.actorId && !context.imageObjectPaths?.length && context.location === undefined) {
+    const need = implicitNeedOf(context.message);
+    if (need) {
+      const found = await executeRegisteredTool("searchListings", JSON.stringify({ query: need.search }), { conversationId: context.conversationId, market: context.market, actorId: context.actorId, userMessage: context.message });
+      if (found.result.kind === "SEARCH" && !found.result.listings.length) {
+        const directory = businessDirectoryRequest(need.search);
+        const places = directory && !directory.health ? await businessDirectoryTurn(context.market, directory) : null;
+        if (places && (places.result.resourceIds?.length ?? 0) > 0) {
+          logger.info({ event: "implicit_need", need: need.key, source: "BUSINESSES" }, "need understood without the model");
+          options.onToolSelected?.(places.tool);
+          return { ...places, result: { ...places.result, prompt: `${need.found} ${places.result.prompt ?? ""}`.trim() } };
+        }
+      }
+      if (found.result.kind === "SEARCH") {
+        const result = found.result;
+        logger.info({ event: "implicit_need", need: need.key, found: result.listings.length }, "need understood without the model");
+        options.onToolSelected?.("searchListings");
+        return { ...found, result: { ...result, query: { ...result.query, implicitNeed: need.key, buyer: { message: result.listings.length ? need.found : need.empty, authority: "DINAR" } } } };
+      }
+    }
+  }
   // A step of a running plan («ساعدني أختار اسمًا», «ابحث عن دومين») that DINAR's own path only
   // soft-misses (an empty product search) is interpreted once by the model, in every mode: an
   // empty search is no answer to a step the user asked for. Bounded: one model stage per step.
@@ -1309,15 +1453,115 @@ async function executeWithRoutingMode(context: RuntimeContext, options: RuntimeO
     const own = await executeRuntime(context, first === NO_MODEL_RESULT ? options : { ...options, noModel: true });
     return first !== NO_MODEL_RESULT && isSoftMiss(own) ? first : own;
   }
-  const before = getModelGatewayCallCount();
-  const legacy = await executeRuntime(context, options);
-  const consulted = getModelGatewayCallCount() > before;
-  if (mode === "HYBRID" && !consulted && isSoftMiss(legacy)) {
+  // Only the conversation's own model counts as asked: a small read that failed (a listing edit, a
+  // memory) must not take the second look away.
+  let consulted = false;
+  // The missing part of an offer Jassim is preparing, or a change on its open review: no model is needed.
+  if (quickOfferEnabled() && mode === "HYBRID" && context.actorId) {
+    const offer = await answerOffer({ conversationId: context.conversationId, market: context.market, actorId: context.actorId }, context.message);
+    if (offer) {
+      options.onToolSelected?.(offer.tool);
+      return offer;
+    }
+  }
+  let read: Promise<RuntimeTurn | null> | undefined;
+  let readFailed = false;
+  const commandReader = () => (read ??= mode === "HYBRID" ? readCommandTurn(context, options, () => { readFailed = true; }) : Promise.resolve(null));
+  const legacy = await executeRuntime(context, { ...options, commandReader, commandReadFailed: () => readFailed, onModelAsked: () => { consulted = true; } });
+  const wrongSearch = readAsWrongSearch(legacy, context.message);
+  if (mode === "HYBRID" && !consulted && (isSoftMiss(legacy) || wrongSearch)) {
+    const command = await commandReader();
+    if (command) return command;
+    // No model answered in time: say so rather than show the seller's offer as an empty search.
+    if (readFailed && wrongSearch) return clarify("تأخر عليّ فهم طلبك الآن. أعد إرساله بعد لحظات. لم يتغير شيء.");
     // One model consultation; only a DINAR re-entry that found something replaces the empty reading.
+    // Zero-token gate (owner, 2026-12-30): a restated request can only find what the market's index holds. With
+    // nothing published in the market, or the same empty reading already looked at again in this conversation,
+    // the full model look (about 40k tokens on Dec 29) would be thrown away, so it is not asked.
+    if (legacy.result.kind === "SEARCH" && !wrongSearch && !(await secondLookCanFind(context)))
+      return legacy;
+    // zero-token-search.ts: a rewrite learned earlier, or a spelling fix from the market's own index, first.
+    if (legacy.result.kind === "SEARCH" && !wrongSearch) {
+      const local = await zeroTokenLook(context, options);
+      if (local) return local;
+    }
     const second = await executeRuntime(context, { ...options, modelStage: "ONLY" });
+    if (legacy.result.kind === "SEARCH" && (second === NO_MODEL_RESULT || isModelAnswer(second) || isSoftMiss(second))) rememberEmptySecondLook(context);
+    else if (legacy.result.kind === "SEARCH" && second !== NO_MODEL_RESULT && second.result.kind === "SEARCH" && second.result.modelRouted?.canonicalRequest)
+      rememberRewrite(context.market.id, context.message, second.result.modelRouted.canonicalRequest);
     if (second !== NO_MODEL_RESULT && !isModelAnswer(second) && !isSoftMiss(second)) return second;
   }
   return legacy;
+}
+
+/**
+ * The command the model read in this message (command-reader.ts), run through the runtime as if it had
+ * been typed, with the model disabled. Null when it reads none, when a decision or an open review is
+ * waiting for the person's own words, or when no model may be asked.
+ */
+async function readCommandTurn(context: RuntimeContext, options: RuntimeOptions, onFailed: () => void): Promise<RuntimeTurn | null> {
+  const actorId = context.actorId;
+  if (!actorId || options.noModel || options.planStep || isDecisionUtterance(context.message)) return null;
+  const rows = await db.select({ id: messages.id, actor: messages.actor, body: messages.body, metadata: messages.metadata }).from(messages)
+    .where(eq(messages.conversationId, context.conversationId)).orderBy(desc(messages.createdAt)).limit(8);
+  // Another party's words delivered by an inquiry are never read as the user's.
+  const recent = rows.filter((row) => row.id !== context.currentMessageId && !(row.metadata as { inquiryDelivery?: unknown; inquiryContent?: unknown } | null)?.inquiryDelivery && !(row.metadata as { inquiryContent?: unknown } | null)?.inquiryContent)
+    .reverse().map((row) => ({ actor: String(row.actor), body: String(row.body ?? "") }));
+  const lastReply = [...recent].reverse().find((row) => row.actor === "ASSISTANT")?.body;
+  if (!mayBeCommand(context.message, lastReply) || (await hasOpenReview(context.conversationId, context.market.id, actorId))) return null;
+  const owned = (await resolveCurrentOwnedListings(context.market, actorId)).filter((listing) => String(listing.status) === "PUBLISHED").slice(0, 24);
+  const configured = options.modelGateway ?? (await modelGatewayFor(undefined, { marketId: context.market.id, countryCode: context.market.countryCode, currencyCode: context.market.currencyCode }));
+  if (!configured) return null;
+  if (!(await hasAiAllowance({ kind: "USER", userId: actorId, market: context.market }, "TEXT_REQUEST").catch(() => false)) || !(await globalGuardOpen(context.market).catch(() => false))) return null;
+  const policy = await aiUsagePolicyFor(context.market);
+  const spend: Array<() => Promise<void>> = [];
+  const metered = async (model: ConversationModelGateway) => {
+    const opened = await meteredPlatformGateway(model, { purpose: "PLATFORM_COMMAND_READING", resource: "TEXT_REQUEST", policy, marketId: context.market.id });
+    spend.push(opened.settle);
+    return opened.gateway;
+  };
+  const gateway = await metered(configured);
+  if (!gateway) return null;
+  const partner = async () => {
+    const { fallback } = await withinSpendPolicy(configured, context.market);
+    return fallback ? metered(fallback) : undefined;
+  };
+  const read = await readCommand(gateway, { message: context.message, recent, listings: owned.map((listing) => String(listing.title ?? "")) }, partner,
+    () => void Promise.all(spend.map((settle) => settle())));
+  if (read === "FAILED") {
+    onFailed();
+    return null;
+  }
+  if (!read) return null;
+  const listing = read.listing ? owned[read.listing - 1] : owned.length === 1 ? owned[0] : undefined;
+  const text = commandText(read, listing ? String(listing.title ?? "") : undefined);
+  const done = (turn: RuntimeTurn): RuntimeTurn => {
+    options.onToolSelected?.(turn.tool);
+    return { ...turn, result: { ...turn.result, modelRouted: { canonicalRequest: text } } };
+  };
+  if (read.command === "PROMOTE_ITEM" && listing) {
+    const plan = await executeAdsAssistantTurn({ conversationId: context.conversationId, message: text, market: context.market, actorId, focusListingId: listing.id });
+    if (plan) return done(plan);
+  }
+  if (read.command !== "OFFER") {
+    const turn = await executeAiConversationTurn({ ...context, message: text }, { ...options, planStep: true, noModel: true, commandReader: undefined });
+    return isSoftMiss(turn) || turn.result.kind === "SEARCH" ? null : done(turn);
+  }
+  const ask = (missing: keyof typeof OFFER_QUESTIONS): RuntimeTurn => done({ tool: "dinarConversationTurn", version: 1, result: {
+    kind: "SURFACE", surface: "ADVICE", query: { kind: "CONVERSATION", ownerId: actorId }, listings: [], prompt: OFFER_QUESTIONS[missing],
+    advice: { kind: "CLARIFICATION_REQUIRED", scope: "CONVERSATION", missing },
+  } });
+  // Someone with nothing published has no offer to make: the conversation answers them.
+  if (!owned.length) return null;
+  const sellerWords = [context.message, ...recent.filter((row) => row.actor === "USER").slice(-3).map((row) => row.body)];
+  if (quickOfferEnabled()) return done(await readOffer({ conversationId: context.conversationId, market: context.market, actorId }, read, context.message, sellerWords, (listing ?? listingSaid(context.message, owned))?.id));
+  const question = canonicalOfferQuestion(text, sellerWords);
+  if (question) return ask(question.ask);
+  const review = await executeSellerListingManagementTurn({
+    conversationId: context.conversationId, currentMessageId: context.currentMessageId, message: text, market: context.market, actorId,
+    ...(listing ? { focusListingId: listing.id } : {}),
+  });
+  return review ? done(review) : ask("LISTING");
 }
 
 async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions): Promise<RuntimeTurn> {
@@ -1335,6 +1579,19 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
       return bird;
     }
   }
+  // «أكمل دفع الترويج», «ألغِ الترويج غير المدفوع»: before the cart and the campaign card read «أكمل» or «ألغِ» as theirs.
+  if (!modelStage && context.actorId && !context.imageObjectPaths?.length && context.location === undefined) {
+    const quickPromote = await executeQuickPromoteTurn({ conversationId: context.conversationId, message: context.message, market: context.market, actorId: context.actorId });
+    if (quickPromote) {
+      options.onToolSelected?.(quickPromote.tool);
+      return quickPromote;
+    }
+    const unpaid = await executeUnpaidPromotionTurn({ conversationId: context.conversationId, message: context.message, market: context.market, actorId: context.actorId });
+    if (unpaid) {
+      options.onToolSelected?.(unpaid.tool);
+      return unpaid;
+    }
+  }
   // Jassim Ads closure: an explicit promotion request («أريد ترويج متجري», «أريد زبائن أكثر لهذا
   // المنتج», «روّج لهذا المنتج») opens the seller's plan; it is never read as a buyer search or as
   // general advice. Deterministic, signed-in sellers only, behind DINAR_JASSIM_ADS.
@@ -1345,8 +1602,22 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
       return ads;
     }
   }
-  const modelFallback = async () => {
+  // What the model said when it could not answer a request for advice: it is not asked a second time in this turn.
+  let unansweredAdvice: RuntimeTurn | undefined;
+  const adviseWithModel = async (): Promise<RuntimeTurn | null> => {
+    if (!adviceByModel() || options.noModel || modelStage) return null;
+    const turn = await modelFallback();
+    const status = turn?.result.advice as { modelStatus?: unknown } | undefined;
+    if (!turn || !status?.modelStatus) return turn;
+    unansweredAdvice = turn;
+    return null;
+  };
+  const modelFallback = async (): Promise<RuntimeTurn | null> => {
     if (options.noModel) return null;
+    if (unansweredAdvice) return unansweredAdvice;
+    const command = await options.commandReader?.();
+    if (command) return command;
+    options.onModelAsked?.();
     const turn = await executeModelFallback(
       {
         conversationId: context.conversationId,
@@ -1356,6 +1627,7 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
         market: context.market,
         actorId: context.actorId,
         onToolSelected: options.onToolSelected,
+        onAdviceResults: options.onAdviceResults,
         onModelToolProgress: options.onModelToolProgress,
         requestKey: `turn:${context.currentMessageId}`,
         reasoningEffort: context.reasoningEffort,
@@ -1404,15 +1676,40 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
     const resumed = await modelFallback();
     if (resumed) return resumed;
   }
+  // «جاسم يقرأ PDF»: a question about the file just attached, or one that names it («لخّص الملف»,
+  // «كم الإجمالي في الفاتورة»), goes to the model with the file's matching passages, not to search.
+  if (!modelStage && !options.noModel && !options.planStep && context.actorId && !context.imageObjectPaths?.length && context.location === undefined && pdfReadEnabled()
+    && (await asksAboutDocument(context.conversationId, context.actorId, context.message))) {
+    const answered = await modelFallback();
+    if (answered) return answered;
+  }
   // Phase 2/3: a short request to work with what is on screen («اعرضها كجدول», «رتبهم من الأغلى»,
   // «خلني أشوف المتوفر بس», «أي شهر الأعلى؟», «خلها أعمدة») is neither a sale nor a purchase. It is
   // applied to the conversation's latest display, re-read under the actor's authority, without a
   // model call. Comparisons keep the existing compare handlers; other phrasings reach the model.
+  // Item 5 (DINAR_PARTNER_JOIN_CARD): the partners' registry as cards in the chat (join, own profile, directory).
+  if (!options.planStep && !context.imageObjectPaths?.length && context.location === undefined && context.message.length < 300) {
+    const { executePartnerRegistryTurn } = await import("./partner-registry-turn");
+    const partner = await executePartnerRegistryTurn({ actorId: context.actorId, market: context.market, message: context.message });
+    if (partner) {
+      options.onToolSelected?.(partner.tool);
+      return partner as never;
+    }
+  }
   // A guest asking for Jassim Connect is asked to register first (the trial is per account).
   if (!options.planStep && !context.actorId && !context.imageObjectPaths?.length) {
     const { connectJoinIntent, connectJoinTurn } = await import("./connect-merchant-turn");
     const { connectEnabled } = await import("../connect/access-gate");
     if (connectEnabled() && connectJoinIntent(context.message)) return (await connectJoinTurn({ market: context.market })) as never;
+  }
+  // «أضف / احذف المنتجات التجريبية»: an admin on Acceptance only (lib/demo-market.ts).
+  if (!options.planStep && context.actorId && !context.imageObjectPaths?.length && context.message.length < 60) {
+    const { executeDemoMarketTurn } = await import("./demo-market-turn");
+    const demo = await executeDemoMarketTurn({ actorId: context.actorId, message: context.message });
+    if (demo) {
+      options.onToolSelected?.(demo.tool);
+      return demo as never;
+    }
   }
   // «متاجر بانتظار المراجعة»: an admin's quick look at stores linked without verification (DINAR_CONNECT_PUBLIC_PREVIEW).
   if (!options.planStep && !context.imageObjectPaths?.length) {
@@ -1445,11 +1742,25 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
   // «اختر هذا» / «أريد الثاني» on Connect results, and the answers the store's order tool still needs
   // (DINAR_CONNECT_PICK). Only after a Connect result set, so marketplace ordinals keep their meaning.
   if (!options.planStep && context.actorId && !context.imageObjectPaths?.length && context.location === undefined) {
+    // «اشترِ من الموقع رقم N» on a Connect result: that store as one card (DINAR_CONNECT_STORE_CARD).
+    const { executeConnectStoreTurn } = await import("./connect-store-turn");
+    const store = await executeConnectStoreTurn({ market: context.market as never, conversationId: context.conversationId, message: context.message });
+    if (store) {
+      options.onToolSelected?.(store.tool);
+      return store as never;
+    }
     const { executeConnectPickTurn } = await import("./connect-pick-turn");
     const picked = await executeConnectPickTurn({ actorId: context.actorId, market: context.market as never, conversationId: context.conversationId, message: context.message });
     if (picked) {
       options.onToolSelected?.(picked.tool);
       return picked as never;
+    }
+    // The value a business's system still needs for the service asked of it (DINAR_CONNECT_ANY_SERVICE).
+    const { executeServiceAnswerTurn } = await import("./connect-service-turn");
+    const answered = await executeServiceAnswerTurn({ actorId: context.actorId, market: context.market as never, conversationId: context.conversationId, message: context.message });
+    if (answered) {
+      options.onToolSelected?.(answered.tool);
+      return answered as never;
     }
   }
   // «اعرض الطلبات المفتوحة» from a Connect business owner: the open manual-link requests, before
@@ -1467,12 +1778,35 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
       const { executeDemandAlertTurn } = await import("./demand-alert-turn");
       const alert = await executeDemandAlertTurn({ conversationId: context.conversationId, actorId: context.actorId, market: context.market, message: context.message });
       if (alert) return alert as never;
+      // «روح بِع لي»: the seller's limits and report.
+      const { executeSalesAgentTurn } = await import("./sales-agent-turn");
+      const desk = await executeSalesAgentTurn({ actorId: context.actorId, message: context.message, market: context.market });
+      if (desk) return desk as never;
+      const { executeSellerAnswerTurn } = await import("./listing-fact-question");
+      const answered = await executeSellerAnswerTurn({ conversationId: context.conversationId, actorId: context.actorId, market: context.market, message: context.message });
+      if (answered) {
+        options.onToolSelected?.(answered.tool);
+        return answered as never;
+      }
     }
     // Jassim Connect: a merchant's own-store requests («استورد منتجات موقعي», «خل الشراء من موقعي»).
     {
       const { executeConnectMerchantTurn } = await import("./connect-merchant-turn");
       const connect = await executeConnectMerchantTurn({ actorId: context.actorId, market: context.market, message: context.message });
       if (connect) return connect as never;
+    }
+    // «بدي حدا يوصل الطاولة لبيتي بالجبيهة»: a carrier for what this person just bought.
+    if (isMarketAvailable(context.market)) {
+      const { orderCarrierTurn } = await import("./order-carrier-turn");
+      const carrier = await orderCarrierTurn({ market: context.market, actorId: context.actorId, message: context.message });
+      if (carrier) return carrier as never;
+    }
+    // Jassim Ride inside Connect (DINAR_JASSIM_RIDE): a trip asked of a verified passenger driver, before the
+    // older Connect routing reads «وصّلني من … إلى …» as a business request.
+    if (context.actorId) {
+      const { executeRideTurn } = await import("./ride-turn");
+      const ride = await executeRideTurn({ conversationId: context.conversationId, message: context.message, market: context.market as never, actorId: context.actorId });
+      if (ride) return ride as never;
     }
     // Jassim Connect G2: a request a connected business can serve («وصّلني من … إلى …»، «احجز موعد»).
     {
@@ -1641,7 +1975,7 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
     context.actorId &&
     !context.imageObjectPaths?.length &&
     context.location === undefined &&
-    (draftFieldEdit(context.message)
+    (draftFieldEdit(context.message) || placeSaved(context.message)
       ? await hasResumableListingDraft(context.conversationId)
       : statedPrice(context.message) !== undefined && (await draftIsCurrentTask(context.conversationId)))
   ) {
@@ -1773,6 +2107,15 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
   // or start one when none exists; only an explicit sale request restarts the draft.
   const effectiveSurface =
     hasListingPhotos && surface !== undefined && surface !== "SELL" ? "SELL" : surface;
+  // A driver's delivery step comes before the buyer's «استلمت …» card when the same person holds
+  // active delivery work and also has an open order as a buyer (review 2027-01-01, F4-15).
+  if (!addToCart && !hasListingPhotos && context.location === undefined && await driverStepWaiting(context.actorId, context.market.id, context.message)) {
+    const driverFirst = await executeDriverTurn({ conversationId: context.conversationId, message: context.message, market: context.market, actorId: context.actorId });
+    if (driverFirst) {
+      options.onToolSelected?.(driverFirst.tool);
+      return driverFirst;
+    }
+  }
   const orderResult =
     hasListingPhotos || context.location !== undefined
       ? undefined
@@ -1845,6 +2188,7 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
         message: context.message,
         market: context.market,
         actorId: context.actorId,
+        ownWords: !options.planStep,
         ...(repair ? { repair } : {}),
       });
   if (negotiation) {
@@ -1944,21 +2288,9 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
     return commerce;
   }
   if (interactionToProcess) {
-    // Optional background topic extraction: skipped when the user's AI allowance or the global
-    // guard has no room (G1); the deterministic memory path above still runs.
-    const memoryOwner = { kind: "USER" as const, userId: context.actorId!, market: context.market };
-    // It holds the answer back for up to 1.5 seconds, so a quick call goes without it (fast-call.ts).
-    const memoryModelAllowed = !fastCall() && await hasAiAllowance(memoryOwner, "TEXT_REQUEST").catch(() => false) && await globalGuardOpen(context.market).catch(() => false);
-    // The extraction call is a platform cost: money is held and every call recorded (ai-spend).
-    const memoryModel = memoryModelAllowed ? await modelGatewayFor(undefined, { marketId: context.market.id, countryCode: context.market.countryCode, currencyCode: context.market.currencyCode }) : undefined;
-    const memoryGateway = memoryModel
-      ? await meteredPlatformGateway(memoryModel, { purpose: "PLATFORM_MEMORY_EXTRACTION", resource: "TEXT_REQUEST", policy: await aiUsagePolicyFor(context.market) })
-      : { gateway: undefined, settle: async () => undefined };
-    try {
-      await memoryService.processInteraction(interactionToProcess, memoryGateway.gateway);
-    } finally {
-      await memoryGateway.settle();
-    }
+    await memoryService.processInteraction(interactionToProcess);
+    // Reading the message for interests is a model call of its own: it never holds the reply back.
+    if (!fastCall() && needsModelReading(interactionToProcess.text)) void rememberAfterReply(memoryService, interactionToProcess, context.market);
     const acknowledgement = memoryAcknowledgement(context.message);
     if (acknowledgement) return acknowledgement;
   }
@@ -1981,7 +2313,7 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
         message: context.message,
         market: context.market,
         actorId: context.actorId,
-      });
+      }, adviseWithModel);
   if (smart) {
     options.onToolSelected?.(smart.tool);
     return smart;
@@ -2138,7 +2470,10 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
   // and fields as data; the server grounds every value and shows the ordinary review card.
   // Otherwise the fixed parsers' own question («which listing?», «write the change clearly») stands.
   if (!hasListingPhotos && context.actorId && !options.noModel && !options.planStep) {
-    const modelEdit = await executeModelListingEditTurn({
+    const offer = OFFER_WORDS.test(normalizeMarketplaceText(context.message)) ? await options.commandReader?.() : null;
+    if (offer) return offer;
+    // The same model that just gave no answer is not waited for again.
+    const modelEdit = options.commandReadFailed?.() ? null : await executeModelListingEditTurn({
       conversationId: context.conversationId,
       message: context.message,
       market: context.market,
@@ -2312,6 +2647,11 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
   if (contextual) {
     options.onToolSelected?.(contextual.tool);
     return contextual;
+  }
+  // «بدي سماعات للرياضة، شو الأنسب؟»: the question decides, not the item in it. Without the model, the search below.
+  if (ASKS_ADVICE.test(context.message)) {
+    const told = await adviseWithModel();
+    if (told) return told;
   }
   // Buyer refinements, ranking, comparison and selection on the current list (Block F2).
   const buyer = await executeBuyerTurn({
@@ -2544,6 +2884,28 @@ export function cartRequestItemWords(message: string): string[] {
 }
 
 /**
+ * The optional interest extraction, beside the reply. Skipped when the user's AI allowance or the global
+ * guard has no room (G1). It is a platform cost: money is held and every call recorded (ai-spend).
+ */
+async function rememberAfterReply(memory: PersonalContextService, interaction: Parameters<PersonalContextService["readWithModel"]>[0], market: ConversationMarket): Promise<void> {
+  try {
+    const owner = { kind: "USER" as const, userId: interaction.userId, market };
+    if (!(await hasAiAllowance(owner, "TEXT_REQUEST")) || !(await globalGuardOpen(market))) return;
+    const model = await modelGatewayFor(undefined, { marketId: market.id, countryCode: market.countryCode, currencyCode: market.currencyCode });
+    if (!model) return;
+    const metered = await meteredPlatformGateway(model, { purpose: "PLATFORM_MEMORY_EXTRACTION", resource: "TEXT_REQUEST", policy: await aiUsagePolicyFor(market), marketId: market.id });
+    if (!metered.gateway) return;
+    try {
+      await memory.readWithModel(interaction, metered.gateway);
+    } finally {
+      await metered.settle();
+    }
+  } catch (error) {
+    logger.warn({ event: "jassim_memory_extraction_failed", reason: error instanceof Error ? error.name : "UNKNOWN" }, "Memory extraction after the reply failed");
+  }
+}
+
+/**
  * The production extractor: only when the seller's AI allowance and the global guard have room,
  * through the configured model (never a new provider), held and recorded as platform spend.
  */
@@ -2553,7 +2915,7 @@ function meteredListingEditExtractor(market: ConversationMarket, userId: string)
     if (!model) return null;
     const allowed = await hasAiAllowance({ kind: "USER", userId, market }, "TEXT_REQUEST").catch(() => false) && await globalGuardOpen(market).catch(() => false);
     if (!allowed) return null;
-    const metered = await meteredPlatformGateway(model, { purpose: "PLATFORM_LISTING_EDIT_EXTRACTION", resource: "TEXT_REQUEST", policy: await aiUsagePolicyFor(market) });
+    const metered = await meteredPlatformGateway(model, { purpose: "PLATFORM_LISTING_EDIT_EXTRACTION", resource: "TEXT_REQUEST", policy: await aiUsagePolicyFor(market), marketId: market.id });
     if (!metered.gateway) return null;
     try {
       return await modelListingEditExtractor(metered.gateway)(input);

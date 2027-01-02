@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Check, Copy, Link2, ShieldCheck } from "lucide-react";
+import { StoreCodeSteps, setupLink } from "./store-code-steps";
+import { Check, Copy, Link2, ShieldCheck, Share2 } from "lucide-react";
 
 /**
  * «اربط متجري» card (Jassim Connect, DINAR_CONNECT_STORE_LINK): the server-issued Meta Tag code with
@@ -16,6 +17,9 @@ export type StoreLink = {
   preview?: StorePreview;
   hostname: string;
   platformLabel?: string;
+  platform?: string;
+  /** DINAR_CONNECT_EASY_LINK: steps for this platform and the link for the developer. */
+  easy?: boolean;
   oauth?: { label: string; available: boolean } | null;
   metaTag?: string;
   dns?: { recordName: string; value: string };
@@ -58,7 +62,7 @@ function PreviewBlock({ preview }: { preview: StorePreview }) {
   );
 }
 
-function CopyValue({ value, label, testId }: { value: string; label: string; testId: string }) {
+export function CopyValue({ value, label, testId }: { value: string; label: string; testId: string }) {
   const [state, setState] = useState<"IDLE" | "DONE" | "FAILED">("IDLE");
   return (
     <div className="mt-2">
@@ -85,6 +89,27 @@ function CopyValue({ value, label, testId }: { value: string; label: string; tes
   );
 }
 
+/** «أرسلها لمطوّري»: the code and its steps in one link, for whoever built the site. */
+function SendToDeveloper({ card }: { card: StoreLink }) {
+  const [state, setState] = useState<"IDLE" | "DONE" | "FAILED">("IDLE");
+  const link = setupLink(card);
+  if (!link) return null;
+  return (
+    <div className="mt-3">
+      <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-3 py-2 font-medium" data-testid="store-link-developer"
+        onClick={async () => {
+          try {
+            if (navigator.share) await navigator.share({ title: `رمز ربط ${card.hostname} بجاسم`, url: link });
+            else { await navigator.clipboard.writeText(link); setState("DONE"); }
+          } catch (error) { if ((error as Error).name !== "AbortError") setState("FAILED"); }
+        }}>
+        {state === "DONE" ? <Check size={16} aria-hidden /> : <Share2 size={16} aria-hidden />}{state === "DONE" ? "تم نسخ الرابط، أرسله الآن" : "أرسلها لمطوّري"}
+      </button>
+      {state === "FAILED" && <p role="status" className="mt-1 break-all text-xs"><span>انسخ هذا الرابط وأرسله: </span><bdi dir="ltr">{link}</bdi></p>}
+    </div>
+  );
+}
+
 export function StoreLinkCard({ card }: { card: StoreLink }) {
   const [showDns, setShowDns] = useState(false);
   return (
@@ -103,7 +128,17 @@ export function StoreLinkCard({ card }: { card: StoreLink }) {
           الملكية موثّقة{card.validUntil ? ` حتى ${dayLabel(card.validUntil)}` : ""}.
         </p>
       )}
-      {card.view === "CODE" && card.metaTag && (
+      {card.easy && card.view === "CODE" && card.metaTag && (
+        <>
+          <p className="mt-3 font-medium">1. انسخ الرمز</p>
+          <CopyValue value={card.metaTag} label="رمز التحقق" testId="store-link-meta" />
+          <p className="mt-3 font-medium">2. ضعه في متجرك</p>
+          <StoreCodeSteps platform={card.platform} />
+          <p className="mt-3 font-medium">3. احفظ وانشر، ثم اضغط «تحقق» هنا</p>
+          <SendToDeveloper card={card} />
+        </>
+      )}
+      {!card.easy && card.view === "CODE" && card.metaTag && (
         <>
           <p className="mt-2 font-medium">تأكيد ملكية موقعك: رمز Meta Tag (الأسهل)</p>
           <p className="mt-1">١. انسخ رمز التحقق الخاص بموقعك:</p>
@@ -112,7 +147,7 @@ export function StoreLinkCard({ card }: { card: StoreLink }) {
           <p className="mt-1">٣. اضغط «تحقق».</p>
         </>
       )}
-      {card.view === "NOT_YET" && <p className="mt-1 text-xs text-muted-foreground">لم يكتمل التحقق بعد؛ يمكنك المحاولة مرة أخرى.</p>}
+      {!card.easy && card.view === "NOT_YET" && <p className="mt-1 text-xs text-muted-foreground">لم يكتمل التحقق بعد؛ يمكنك المحاولة مرة أخرى.</p>}
       {card.view === "CODE" && card.dns && (
         <div className="mt-2">
           <button type="button" className="text-xs underline" aria-expanded={showDns} onClick={() => setShowDns((open) => !open)} data-testid="store-link-dns-toggle">

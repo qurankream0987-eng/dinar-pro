@@ -10,6 +10,8 @@
  * voided by a newer conversation step, claimed once, and re-authorized by the service inside its
  * transaction. The model never picks a business, a listing, a price or an action.
  */
+import { autoReviewOn } from "../lib/auto-review";
+import { traderPricesOn } from "../lib/trader-prices";
 import { createHash, randomUUID } from "node:crypto";
 import { isOwnedListingPhotoPath } from "../lib/listing-photos";
 import { and, desc, eq, sql } from "drizzle-orm";
@@ -49,6 +51,7 @@ import {
 } from "../lib/business-profiles";
 import { buildListingUpdateBody, parseListingPriceMinor } from "../lib/listing-management";
 import type { ToolResult } from "./tool-registry";
+import { businessPaperwork } from "./journey-words";
 import { STORE_THEMES, storeThemeLabel, storeThemeOf, storeThemeRequest } from "../lib/store-theme";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -87,6 +90,8 @@ const SETUP_INTENT = [
 ];
 
 const OWNERSHIP_STATEMENT = 2;
+/** A shop owner who buys wholesale (DINAR_TRADER_PRICES). */
+const TRADER_STATEMENT = /^(?:عندي|انا\s+صاحب|صاحب)\s+(?:سوبر\s?ماركت|ميني\s?ماركت|ماركت|بقاله|دكان|محل|متجر|مطعم|مقهي)/u;
 const ADVISORY_OR_COMPOUND =
   /(?:قليل|ضعيف|ضعيفه|ضعيفة|مشكل|خساره|خسارة|خسران|ركود|تراجع|نازل|نزلت|ما\s*في\s*زبا|مبيعاتي|كيف|ما\s*(?:ا|أ)?عرف|من\s*وين|من\s*اين|من\s*أين|وش|ايش|إيش|شو|اقترح|ساعدني|تاكد|تأكد|ابحث|دور\s*لي|نصيح|انصحني|اشرح|[؟?])/u;
 
@@ -682,7 +687,9 @@ async function reviewSetup(input: {
         `الوصف: ${business.description || "بدون وصف"}`,
         `المنطقة: ${typeof state.area === "string" ? state.area : "غير محددة"}`,
         "التشغيل داخل جاسم فقط (بدون موقع خارجي أو متجر منفصل)",
-        "هوية النشاط التجاري تبقى قيد الاعتماد؛ النشر للجمهور يحتاج اعتمادًا مستقلًا",
+        autoReviewOn()
+          ? "يُسجَّل نشاطك تلقائيًا حين ترسل بيانات السجل التجاري كاملة"
+          : "هوية النشاط التجاري تبقى قيد الاعتماد؛ النشر للجمهور يحتاج اعتمادًا مستقلًا",
       ],
       pendingActionId: reviewId,
       expiresAt: expiresAt.toISOString(),
@@ -1816,7 +1823,7 @@ export async function executeBusinessTurn(input: {
   // («وما أعرف من وين أبدأ», «اقترح اسمًا وتأكد من العنوان») it is a request the model interprets.
   const setupIntent = SETUP_INTENT.some((pattern, index) =>
     has(text, pattern) && (index !== OWNERSHIP_STATEMENT || !ADVISORY_OR_COMPOUND.test(text)),
-  );
+  ) || (traderPricesOn() && TRADER_STATEMENT.test(text) && !ADVISORY_OR_COMPOUND.test(text));
   if (setupIntent) {
     return startSetup({ conversationId: input.conversationId, actorId, market: input.market, text: input.message });
   }
@@ -1870,7 +1877,8 @@ export async function executeBusinessTurn(input: {
     prompt.businessId === resolved.business.id &&
     resolved.business.status === "DRAFT" &&
     wordCount(input.message) <= 24 &&
-    !/[؟?]/u.test(input.message)
+    !/[؟?]/u.test(input.message) &&
+    !businessPaperwork(input.message)
   ) {
     return answerSetupStep({
       conversationId: input.conversationId,

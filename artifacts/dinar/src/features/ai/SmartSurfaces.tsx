@@ -83,12 +83,17 @@ export function ClarificationOptions({ options, active, onSend }: { options: Opt
   );
 }
 
+/** «من عروض جاسم الحالية» describes advice taken from listings; a service card or a refusal is not one. */
+const fromListings = (advice: Advice) => Boolean(advice.stats || advice.recommendation || advice.reasons?.length);
 const adviceScope = (advice: Advice) =>
-  advice.topic === "MARKETING_COPY" ? "مبني على بيانات إعلانك في جاسم" : advice.scope ? SCOPE_LABEL[advice.scope] : undefined;
+  advice.scope === "DINAR_INTERNAL" && advice.topic !== "MARKETING_COPY" && !fromListings(advice) ? undefined : advice.topic === "MARKETING_COPY" ? "مبني على بيانات إعلانك في جاسم" : advice.scope ? SCOPE_LABEL[advice.scope] : undefined;
 
 /** The provenance label when that is all the advice says; the message shows it with its actions. */
 export function adviceChipLabel(value: unknown): string | undefined {
-  if (!isAdvice(value)) return undefined;
+  if (!isAdvice(value) || "connectStore" in value) return undefined;
+  // A block that carries a card of its own is shown, never folded into the label.
+  const cards = value as { connectServices?: unknown; connectKey?: unknown; storeLink?: unknown; salesAgent?: unknown; offerAmount?: unknown };
+  if (cards.connectServices || cards.connectKey || cards.storeLink || cards.salesAgent || cards.offerAmount) return undefined;
   const scope = adviceScope(value);
   return scope && !value.recommendation && !value.reasons?.length && !value.unknowns?.length && !value.stats && !value.options?.length
     ? scope
@@ -143,10 +148,18 @@ export function isNegotiation(value: unknown): value is Negotiation {
 
 /** Price negotiation (review, status, list) composed from the shared surface primitives. */
 export function NegotiationPanel({ negotiation, active, onSend }: { negotiation: Negotiation; active: boolean; onSend?: (text: string) => void }) {
+  // The conversation moved past this offer before it was sent: the same offer can be reviewed again.
+  const reopen = active && onSend && negotiation.view === "REVIEW" && negotiation.action === "SEND_NEGOTIATION_OFFER" && negotiation.status === "EXPIRED";
   return (
     <div>
-      <CommercialClarityStrip negotiation={negotiation} />
+      {/* The card already says the amounts, the state and the next step; the strip adds something only to an agreed price. */}
+      {negotiation.view !== "REVIEW" && negotiation.status === "ACCEPTED" && <CommercialClarityStrip negotiation={negotiation} />}
       <ComposedSurfaceView surface={negotiationSurface(negotiation)} active={active} onSend={onSend} />
+      {reopen && (
+        <Button size="sm" variant="secondary" className="mt-2" onClick={() => onSend("إرسال العرض")} data-testid="negotiation-reopen">
+          راجع العرض من جديد
+        </Button>
+      )}
     </div>
   );
 }

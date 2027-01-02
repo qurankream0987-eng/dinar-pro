@@ -5,12 +5,13 @@
 import { Router } from "express";
 import { z } from "zod";
 import { requireAuth } from "../lib/auth";
+import { hasPaidPlan } from "../lib/business";
 import { marketFor } from "../lib/markets";
 import { majorToMinor } from "../lib/commercial-policy";
-import { dismissWelcomeCards, displayPlacementCards, displayPlacementEngagement, welcomeSponsoredCards } from "../lib/welcome-ads";
+import { dismissWelcomeCards, displayPlacementCards, displayPlacementEngagement, displayPlacementImpression, welcomeSponsoredCards } from "../lib/welcome-ads";
 import { clearAdInterests, getAdPersonalization, hasDecidedAdPersonalization, listAdInterests, RETENTION_DAYS, setAdPersonalization } from "../lib/ad-interests";
-import { AD_PREFERENCE_PLACEMENTS, preferenceCard } from "../lib/ads/ad-preferences";
-import { readAdPreferences, setAdPreferenceFor } from "../lib/ad-preferences-store";
+import { AD_PREFERENCE_PLACEMENTS, ALL_ADS } from "../lib/ads/ad-preferences";
+import { preferenceCardFor, readAdPreferences, setAdPreferenceFor, setAllAdsFor } from "../lib/ad-preferences-store";
 import {
   DEMAND_REQUEST_DISCLOSURE,
   deleteDemandRequest,
@@ -32,7 +33,7 @@ router.get("/ai/welcome-sponsored", requireAuth, async (req, res) => {
 });
 
 // Jassim Ads Phase 1: hero carousel and sidebar card (P5: and the strip above the conversation, TOP_BAR). Signed-out visitors allowed (owner decision);
-// selection is non-personal and returns nothing unless DINAR_JASSIM_ADS is on.
+// only a signed-in viewer who turned interest-based ads on gets a personal order, and only between equal ads. Nothing unless DINAR_JASSIM_ADS is on.
 router.get("/ads/placements", async (req, res) => {
   const query = z
     .object({
@@ -40,12 +41,29 @@ router.get("/ads/placements", async (req, res) => {
       slot: z.enum(["HERO", "SIDEBAR", "TOP_BAR", "STORE_BOOST", "FEATURED_STORE", "CATEGORY_SPONSORSHIP", "SEASONAL"]),
       categoryId: z.string().min(1).max(80).optional(),
       conversationId: z.string().uuid().optional(),
+      // What is on the viewer's screen: the search words and the listings already shown. They only narrow the ads.
+      q: z.string().trim().max(200).optional(),
+      shown: z.string().max(2400).optional(),
+      results: z.literal("1").optional(),
     })
     .strict()
     .parse(req.query);
   // conversationId: the viewer's own open conversation; its context is read server-side, owner-checked.
-  const result = await displayPlacementCards({ placement: query.slot, market: await marketFor(req), viewerId: req.actor?.id, categoryId: query.categoryId, conversationId: query.conversationId });
+  const result = await displayPlacementCards({ placement: query.slot, market: await marketFor(req), viewerId: req.actor?.id, categoryId: query.categoryId, conversationId: query.conversationId, search: query.q || undefined, resultsOnScreen: query.results === "1", shownIds: query.shown?.split(",").filter(Boolean).slice(0, 48) });
   res.set("Cache-Control", "no-store").json(result);
+});
+
+// An ad really seen on the screen (2026-12-28); the page reports it, the server checks and counts it.
+router.post("/ads/placements/impression", async (req, res) => {
+  const body = z
+    .object({
+      slot: z.enum(["HERO", "SIDEBAR", "TOP_BAR", "STORE_BOOST", "FEATURED_STORE", "CATEGORY_SPONSORSHIP", "SEASONAL"]),
+      promotionId: z.string().uuid(),
+      kind: z.enum(["LISTING", "STORE"]),
+    })
+    .strict()
+    .parse(req.body);
+  res.json(await displayPlacementImpression({ placement: body.slot, promotionId: body.promotionId, kind: body.kind, market: await marketFor(req), viewerId: req.actor?.id }));
 });
 
 // 0084: a click on a hero/sidebar card (listing or store), recorded server-side; returns where to go.
@@ -55,11 +73,13 @@ router.post("/ads/placements/engagement", async (req, res) => {
       slot: z.enum(["HERO", "SIDEBAR", "TOP_BAR", "STORE_BOOST", "FEATURED_STORE", "CATEGORY_SPONSORSHIP", "SEASONAL"]),
       promotionId: z.string().uuid(),
       kind: z.enum(["LISTING", "STORE"]),
+      resumed: z.literal(true).optional(),
     })
     .strict()
     .parse(req.body);
   res.json(
     await displayPlacementEngagement({
+      ...(body.resumed ? { resumed: true } : {}),
       placement: body.slot,
       promotionId: body.promotionId,
       kind: body.kind,
@@ -102,17 +122,23 @@ router.post("/account/ad-interests/clear", requireAuth, async (req, res) => {
  * same rows; neither can change a campaign.
  */
 router.get("/account/ad-preferences", requireAuth, async (req, res) => {
-  const prefs = await readAdPreferences(req.actor!.id);
-  res.set("Cache-Control", "no-store").json({ preferences: prefs, card: preferenceCard(prefs) });
+  const market = await marketFor(req);
+  const [preferences, card] = await Promise.all([readAdPreferences(req.actor!.id), preferenceCardFor(req.actor!.id, market.id)]);
+  res.set("Cache-Control", "no-store").json({ preferences, card });
 });
 
 router.put("/account/ad-preferences", requireAuth, async (req, res) => {
   const body = z
-    .object({ placement: z.enum(AD_PREFERENCE_PLACEMENTS as unknown as [string, ...string[]]), visible: z.boolean() })
+    .object({ placement: z.enum([ALL_ADS, ...AD_PREFERENCE_PLACEMENTS] as [string, ...string[]]), visible: z.boolean() })
     .strict()
     .parse(req.body);
-  const prefs = await setAdPreferenceFor(req.actor!.id, body.placement, body.visible);
-  res.set("Cache-Control", "no-store").json({ preferences: prefs, card: preferenceCard(prefs) });
+  const market = await marketFor(req);
+  if (body.placement === ALL_ADS) {
+    if (!(await hasPaidPlan(req.actor!.id, market.id))) throw Object.assign(new Error("إيقاف كل الإعلانات متاح لمشتركي Go وPro"), { status: 403 });
+    await setAllAdsFor(req.actor!.id, body.visible);
+  } else await setAdPreferenceFor(req.actor!.id, body.placement, body.visible);
+  const [preferences, card] = await Promise.all([readAdPreferences(req.actor!.id), preferenceCardFor(req.actor!.id, market.id)]);
+  res.set("Cache-Control", "no-store").json({ preferences, card });
 });
 
 router.get("/demand-requests/disclosure", (_req, res) => {

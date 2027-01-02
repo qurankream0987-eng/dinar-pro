@@ -25,6 +25,7 @@
  * Pure and deterministic: no database, no network, no model, no clock of its own.
  */
 
+import { daysLabel } from "../promotion-campaigns";
 import { subjectMayUsePlacement, type PlacementSubjectKind } from "./placement-policy.ts";
 import { placementIsServed } from "./catalog-cells.ts";
 import { isShelfPlacement, SHELF_PROFILES, type ShelfPlacement } from "./shelf.ts";
@@ -420,7 +421,7 @@ export function quoteCampaignDraft(input: {
       message:
         byDay
           ? `المدة المسموحة لهذا الموضع من ${minDays} إلى ${maxDays} يومًا.`
-          : `هذا الموضع يُباع لمدة ${row.durationDays} يومًا محددة.`,
+          : `هذا الموضع يُباع لمدة ${daysLabel(row.durationDays)} محددة.`,
       missing: ["days"],
     };
   }

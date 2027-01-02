@@ -9,7 +9,7 @@ import { db, privacyConsentEvents } from "@workspace/db";
 
 export const VOICE_CONSENT = "VOICE_PROCESSING";
 /** Change it whenever what the notice says changes (the browser shows the text and sends this back). */
-export const VOICE_NOTICE_VERSION = "voice-2026-12-24";
+export const VOICE_NOTICE_VERSION = "voice-2026-12-25";
 
 export async function voiceConsent(userId: string): Promise<{ granted: boolean; version: string; at: string | null }> {
   const [last] = await db.select().from(privacyConsentEvents)

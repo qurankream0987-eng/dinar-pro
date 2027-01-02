@@ -17,6 +17,8 @@
 import { createHash, randomInt, randomUUID } from "node:crypto";
 import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { birdCampaigns, birdRewards, businessProfiles, connectManualRequests, connectPartners, conversations, db, driverProfiles, messages, users } from "@workspace/db";
+import { areaCentre } from "../ai/places";
+import { myPlaceEnabled, nearestFirst } from "../lib/my-place";
 import { registerJassimDriverRoute } from "./delivery-fallback";
 import { isJassimDriversPartner, jassimDriversPartnerIds } from "./jassim-drivers-config";
 
@@ -65,6 +67,7 @@ export async function nearestDriver(tx: any, input: { marketId: string; pickup?:
   const near = (row: { serviceCity: string | null; serviceAreas: string[] }) =>
     [row.serviceCity ?? "", ...(row.serviceAreas ?? [])].some((area) => area.trim().length > 1 && place.includes(normalize(area.trim())));
   const free = rows.filter((row: { userId: string }) => !busy.has(row.userId) && !input.exclude.includes(row.userId));
+  if (myPlaceEnabled()) return ((await nearestFirst(input.marketId, areaCentre(input.marketId, input.pickup ?? ""), free, tx))[0] ?? null) as { userId: string } | null;
   return (free.find(near) ?? free[0] ?? null) as { userId: string } | null;
 }
 

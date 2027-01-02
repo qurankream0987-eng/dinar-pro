@@ -51,7 +51,7 @@ export async function executePersonalMemoryTurn(input: Interaction, service = pe
     await service.setPurchaseHistory(input.userId, true, input.eventId);
     return response("MEMORY_UPDATED", "يمكن استخدام إشارات المشتريات الجديدة في الاقتراحات.");
   }
-  const forget = n.match(/^(?:انس[يى]?|انسي|احذف|forget|delete)\s+(?:اهتمام(?:ي)?\s+|تفضيل(?:ي)?\s+)?(.+)$/i);
+  const forget = n.match(/^(?:انس[يى]?|انسي|احذف|forget|delete)\s+(?:اهتمام(?:ي)?\s+|تفضيل(?:ي)?\s+)?(?!(?:ال)?حساب[يى]?(?:\s|$))(.+)$/i);
   // «احذف الإعلان / العرض / المسودة / الطلب …» names the user's own DINAR item, not an interest;
   // those commands belong to their own authorities (e.g. listing archive review), never to memory.
   if (forget && !/^(?:اهتمام|تفضيل)/.test(n.replace(/^\S+\s+/, "")) && OWN_ITEM.test(forget[1])) return null;

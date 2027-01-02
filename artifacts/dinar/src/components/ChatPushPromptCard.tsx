@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Bell, Settings2, X } from "lucide-react";
 import { useLocation } from "wouter";
+import { useQuery } from "@tanstack/react-query";
 import { safeDeepLink } from "@workspace/global";
 import { api } from "../account/Account";
 import {
@@ -36,7 +37,14 @@ function setDismissed(userId: string) {
  * - Also listens for foreground FCM messages and renders a compact RTL banner
  *   that opens the relevant unified chat surface without creating a new page.
  */
-export function ChatPushPromptCard({ userId }: { userId: string }) {
+export function ChatPushPromptCard({ userId, quiet = false, all = false, onLines }: {
+  userId: string;
+  /** Something more urgent waits above the conversation: these lines wait behind its «+N». */
+  quiet?: boolean;
+  /** Everything that waits was asked for. */
+  all?: boolean;
+  onLines?: (lines: number) => void;
+}) {
   const [, setLocation] = useLocation();
   const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -50,20 +58,30 @@ export function ChatPushPromptCard({ userId }: { userId: string }) {
     return () => window.removeEventListener("dinar:open-notification-settings", onOpenSettings);
   }, []);
 
+  // The line above the conversation already says a new order waits: it is not told twice.
+  const waiting = useQuery<{ latest: { id: string } | null }>({ queryKey: ["direct-orders-awaiting"], queryFn: () => api("/direct-orders/awaiting"), enabled: false });
+  // Read again when what waits for the seller changes, and when the person comes back to the page, so an order that ended does not keep its line.
   useEffect(() => {
     let active = true;
-    void (api("/push/updates?limit=5", "GET") as Promise<{ count?: number; items?: UnreadUpdateItem[] }>)
-      .then((res) => {
-        if (!active || !res?.count || !Array.isArray(res.items)) return;
-        setUpdates({ count: res.count, items: res.items });
-      })
-      .catch(() => {
-        /* ignore when disabled or offline */
-      });
+    const read = () => {
+      if (document.visibilityState === "hidden") return;
+      void (api("/push/updates?limit=5", "GET") as Promise<{ count?: number; items?: UnreadUpdateItem[] }>)
+        .then((res) => {
+          if (active && Array.isArray(res?.items)) setUpdates({ count: res.count ?? 0, items: res.items });
+        })
+        .catch(() => {
+          /* ignore when disabled or offline */
+        });
+    };
+    read();
+    document.addEventListener("visibilitychange", read);
     return () => {
       active = false;
+      document.removeEventListener("visibilitychange", read);
     };
-  }, [userId]);
+  }, [userId, waiting.data]);
+  const shown = waiting.data?.latest ? updates.items.filter((item) => item.event !== "order.created") : updates.items;
+  const shownCount = updates.count - (updates.items.length - shown.length);
 
   useEffect(() => {
     let active = true;
@@ -119,11 +137,16 @@ export function ChatPushPromptCard({ userId }: { userId: string }) {
     setVisible(false);
   }
 
+  function openLink(link: string) {
+    setLocation(link);
+    if (link.startsWith("/ai")) window.dispatchEvent(new Event("dinar:open-surface"));
+  }
+
   function handleOpenNotice() {
     const link = notice?.link;
     setNotice(null);
     if (link) {
-      setLocation(safeDeepLink(link));
+      openLink(safeDeepLink(link));
     }
   }
 
@@ -133,7 +156,7 @@ export function ChatPushPromptCard({ userId }: { userId: string }) {
       return { count: Math.max(0, prev.count - 1), items: nextItems };
     });
     void api("/push/updates/read", "POST", { ids: [item.id] }).catch(() => {});
-    setLocation(safeLink);
+    openLink(safeLink);
   }
 
   async function handleDismissAllUpdates() {
@@ -141,7 +164,13 @@ export function ChatPushPromptCard({ userId }: { userId: string }) {
     void api("/push/updates/read", "POST", {}).catch(() => {});
   }
 
-  if (!visible && !notice && !showSettings && updates.count === 0) return null;
+  const lines = (shownCount > 0 ? 1 : 0) + (visible ? 1 : 0);
+  useEffect(() => { onLines?.(lines); }, [lines]);
+  useEffect(() => () => onLines?.(0), []);
+  const showUpdates = !showSettings && shownCount > 0 && !quiet;
+  // One line at a time: the offer to turn notifications on comes when there is no news to tell.
+  const showPrompt = visible && !quiet && (all || !showUpdates);
+  if (!showPrompt && !showUpdates && !notice && !showSettings) return null;
 
   return (
     <div dir="rtl" className="px-3 pb-2 space-y-2" data-testid="chat-push-container">
@@ -149,10 +178,10 @@ export function ChatPushPromptCard({ userId }: { userId: string }) {
         <ChatNotificationSettingsCard onClose={() => setShowSettings(false)} />
       )}
 
-      {!showSettings && updates.count > 0 && (
+      {showUpdates && (
         <ChatUpdatesSummaryCard
-          count={updates.count}
-          items={updates.items}
+          count={shownCount}
+          items={shown}
           onOpen={(item, link) => void handleOpenUpdate(item, link)}
           onDismissAll={() => void handleDismissAllUpdates()}
         />
@@ -192,7 +221,7 @@ export function ChatPushPromptCard({ userId }: { userId: string }) {
         </div>
       )}
 
-      {visible && (
+      {showPrompt && (
         <div
           role="region"
           aria-label="تفعيل الإشعارات"

@@ -1,7 +1,10 @@
+import { unitPriceAt, wholesaleTermsOf } from "../lib/wholesale-orders";
 import { withinListingLimit } from "../lib/paid-extras";
+import { coverStoreProductsQuietly } from "../lib/sales-store-package";
 import { consentedSellerContact, storedContactSharing } from "../lib/listing-contact-consent";
 import { cartDealsTurnText, openCartDeals } from "../lib/cart-deals";
 import { recordListingView } from "../lib/listing-views";
+import { listingPublic, listingReachable } from "../lib/public-listing";
 import { sellerDuesView } from "../lib/seller-dues";
 import {
   validateCategoryAttributesAgainstSchema,
@@ -32,6 +35,8 @@ import { OPEN_ORDER_STATUSES } from "../lib/moderation";
 import { phoneVerificationDeferred } from "../lib/auth";
 /** Owner decision 2026-11-26: open orders allowed to a buyer whose phone is not verified. */
 const UNVERIFIED_PHONE_OPEN_ORDER_LIMIT = 2;
+/** Owner decision 2027-01-02: a shop's combined order sends one order per product, so an account with a business profile may hold two full lists. */
+const TRADER_UNVERIFIED_PHONE_OPEN_ORDER_LIMIT = MAX_SUPPLY_ITEMS * 2;
 import {
   CreateListingBody,
   UpdateListingBody,
@@ -52,6 +57,9 @@ import { setOrderContactConsent } from "../lib/order-contact-consent";
 import { requireAuth } from "../lib/auth";
 import { applyTerminalOrderAccounting } from "../lib/order-terminal-accounting";
 import { expireOrderReservation } from "../lib/order-expiry";
+import { openDirectOrder } from "../lib/open-direct-order";
+import { combinedOrderOn, MAX_SUPPLY_ITEMS } from "../lib/supply-order";
+import { isTrader } from "../lib/trader-prices";
 import { recordCourierCommissionAccrual } from "../lib/courier-economics";
 import { EXECUTABLE_ORDER, getDeliveryView, orderHandoff, settleOrderFulfillment } from "../lib/delivery";
 import {
@@ -65,6 +73,7 @@ import {
   reportNotCompleted,
   sellWithoutCode,
 } from "../lib/order-closure";
+import { ownDeliveryHandedOver, tellCompaniesInBackground } from "../lib/order-delivery";
 import { announceOrder, announceOrderChange } from "../lib/order-events";
 import { marketAllowsCashDirect } from "../lib/market-capability-registry";
 import { enqueuePublishedOfferEmailsBestEffort } from "../lib/notification-email-outbox";
@@ -109,10 +118,11 @@ import {
 } from "../lib/listing-photos";
 import { findListingContactText, listingContactTextRefusal, normalizeExtraContactPhones, normalizeListingContactPhone } from "../lib/listing-contact";
 import { assertListingPublicationRequirements, publicListingCompliant } from "../lib/publication-requirements";
-import { assertCheckoutAvailable, cartDealsEnabled } from "../lib/commerce-mode";
+import { assertCheckoutAvailable, cartDealsEnabled, directOrdersEnabled } from "../lib/commerce-mode";
 import { getAuthorizedSellerContacts } from "../lib/contact-release";
 import { assertCheckoutPolicies, contactBlock } from "../lib/merchant-policies/enforcement";
 import { assertPoliciesAccepted } from "../lib/policy-gate";
+import { tellOwnerSomethingWaits } from "../lib/auto-review";
 import { recordOrderDisputeOpened } from "../lib/payments/disputes";
 import {
   activePolicyRules,
@@ -211,6 +221,8 @@ async function assertSellerCanReceive(sellerId: string, tx: any = db) {
 function orderView(row: typeof orders.$inferSelect) {
   return {
     ...row.data,
+    // The buyer's number is shown by the direct-order card only, to the seller who accepted.
+    ...(row.data.direct ? { direct: { method: row.data.direct.method } } : {}),
     id: row.id,
     buyerId: row.buyerId,
     sellerId: row.sellerId,
@@ -276,6 +288,12 @@ export async function releaseExpiredReservations(now = new Date()) {
     return expired.map((row) => row.id);
   });
   for (const id of released) announceOrder(id, "cancelled");
+  // A finished direct order no longer needs the number the buyer typed for it.
+  if (directOrdersEnabled())
+    await db
+      .update(orders)
+      .set({ data: sql`${orders.data} #- '{direct,buyerPhone}'` })
+      .where(and(inArray(orders.status, ["COMPLETED", "CANCELLED"]), sql`${orders.data} #> '{direct,buyerPhone}' IS NOT NULL`));
   return released.length;
 }
 router.get("/listings", async (req, res) => {
@@ -344,34 +362,8 @@ router.get("/listings/:id", async (req, res) => {
   await assertMarketLegalCapability(market.id, "BROWSING");
   assertMarketActive(market);
   const rows = await offerRowsByIds(market.id, [req.params.id]);
-  const row = rows.find(
-    ({ offer, seller }: any) =>
-      offer.id === req.params.id &&
-      seller.status === "ACTIVE" &&
-      !market.restrictedCategories.includes(offer.data.category) &&
-      !market.restrictedCategories.includes(offer.data.categoryId ?? "") &&
-      (offer.status === "PUBLISHED" || offer.sellerId === req.actor?.id),
-  );
-  if (!row) throw fail(404, "العرض غير موجود");
-  if (row.offer.sellerId !== req.actor?.id) {
-    // A suspended or closed business's listings are not public, even by direct id.
-    if ((await inactiveBusinessListingIds(market.id)).has(row.offer.id))
-      throw fail(404, "العرض غير موجود");
-    // Published before the contact-first rule without a photo or a consented phone: not public.
-    if (!publicListingCompliant(row.offer, row.seller))
-      throw fail(404, "العرض غير موجود");
-    const categoriesById = new Map(
-      (await listMarketplaceCategories(true)).map((item) => [item.id, item]),
-    );
-    if (
-      offerPolicyViolation(
-        await activePolicyRules(market.id),
-        row.offer,
-        categoriesById,
-      )
-    )
-      throw fail(404, "العرض غير موجود");
-  }
+  const row = rows.find((found) => found.offer.id === req.params.id && listingReachable(found, market));
+  if (!row || (row.offer.sellerId !== req.actor?.id && !(await listingPublic(row, market)))) throw fail(404, "العرض غير موجود");
   // P2: contact details only with the seller's explicit consent, only to a signed-in buyer.
   // G-12: a paused store or an out-of-stock listing with the merchant's policy shows that message instead.
   const contactBlocked = row.offer.sellerId === req.actor?.id ? null : await contactBlock(row.offer);
@@ -558,6 +550,8 @@ export async function createListingForActor(
     );
     if (published) {
       await enqueuePublishedOfferEmailsBestEffort(executor, published, market);
+      // A paid store package covers a new product at once (inside a caller's transaction: when its card opens).
+      if (!trusted?.tx) await coverStoreProductsQuietly(actor.id, market);
       return published;
     }
     const [current] = await executor
@@ -614,6 +608,11 @@ export async function createListingForActor(
           rating: 0,
           reviewCount: 0,
           ...(previous.options ? { options: previous.options } : {}),
+          // Quantity prices read from the supplier's file: the form that adds the photo does not carry them.
+          ...(body.wholesaleTiers === undefined && previous.wholesaleTiers && !wholesaleTermsProblem({ tiers: previous.wholesaleTiers as { minQuantity: number; unitPrice: string }[], pricingMode: behavior.pricingMode, unitPriceMinor: behavior.unitPriceMinor, scale: market.minorUnitScale })
+            ? { wholesaleTiers: previous.wholesaleTiers }
+            : {}),
+          ...(body.minOrderQuantity === undefined && previous.minOrderQuantity ? { minOrderQuantity: previous.minOrderQuantity } : {}),
           catalogImport: previous.catalogImport,
           __publishFingerprint: fingerprint,
         },
@@ -778,15 +777,28 @@ router.post("/cart/deals", async (req, res) => {
   const outcome = await openCartDeals({ actorId: req.actor!.id, market, conversationId });
   res.json({ ...outcome, message: cartDealsTurnText(outcome), items: (await getMarketplaceCart(req.actor!.id, market)) });
 });
+/** A direct order's own terms; `arrange` records the delivery inside the order's transaction. */
+export type DirectOrderTerms = {
+  method: "CASH_IN_PERSON" | "CLIQ";
+  buyerPhone: string | null;
+  consentAt: string;
+  arrange: (tx: any, order: typeof orders.$inferSelect) => Promise<void>;
+  /** The buyer asked for one more while their first order of this product is still open. */
+  another?: boolean;
+};
+/** The seller answers within a day; the stock stays reserved for that long. */
+export const DIRECT_ORDER_ANSWER_MS = 24 * 60 * 60 * 1000;
 async function checkout(
   req: any,
   requested: any[],
   idempotencyKey: string,
   deliveryInstructions?: string,
   expected?: { subtotalMinor?: number; currency?: string },
+  direct?: DirectOrderTerms,
 ) {
-  // Contact-first release: no order or payment is created through Jassim (owner decision 05/12).
-  assertCheckoutAvailable();
+  // Contact-first release: no order or payment is created through Jassim (owner decision 05/12),
+  // except a direct order (26/12): cash or the seller's CliQ, no payment and no commission here.
+  if (!direct || !directOrdersEnabled()) assertCheckoutAvailable();
   const safeInstructions = deliveryInstructions?.trim().slice(0, 1000) || null;
   // 1B: a line carries option value ids only (never a price); they are re-priced below.
   const lines = requested.map((line) => {
@@ -849,6 +861,14 @@ async function checkout(
         ),
       };
     }
+    // The same product sent again from another card while its order is still open is the same order
+    // (the buyer's row is locked above, so two sends at once cannot both pass).
+    const open = direct && !direct.another ? await openDirectOrder(actor.id, lines[0].listingId, tx) : null;
+    if (open) {
+      const response = { orders: await orderViews([open], tx), total: money(open.subtotalMinor, open.minorUnitScale), currency: open.currencyCode };
+      await tx.insert(checkoutRequests).values({ userId: actor.id, idempotencyKey, requestHash, response });
+      return response;
+    }
     // Deferred phone verification (no SMS): a buyer whose phone is not verified may hold only a
     // few open orders at once, so a mistyped or false number cannot tie up many sellers.
     if (phoneVerificationDeferred() && !actor.phoneVerified) {
@@ -856,10 +876,14 @@ async function checkout(
         .select({ n: sql<number>`count(*)::int` })
         .from(orders)
         .where(and(eq(orders.buyerId, actor.id), inArray(orders.status, [...OPEN_ORDER_STATUSES])));
-      if ((open?.n ?? 0) + lines.length > UNVERIFIED_PHONE_OPEN_ORDER_LIMIT)
+      const wanted = (open?.n ?? 0) + lines.length;
+      const limit = wanted > UNVERIFIED_PHONE_OPEN_ORDER_LIMIT && combinedOrderOn() && (await isTrader(actor.id))
+        ? TRADER_UNVERIFIED_PHONE_OPEN_ORDER_LIMIT
+        : UNVERIFIED_PHONE_OPEN_ORDER_LIMIT;
+      if (wanted > limit)
         throw fail(
           409,
-          `حسابك برقم هاتف غير موثّق، فيمكنك أن تملك ${UNVERIFIED_PHONE_OPEN_ORDER_LIMIT} طلبات مفتوحة كحد أقصى. أكمل طلباتك الحالية أو ألغِها أولًا.`,
+          `حسابك برقم هاتف غير موثّق، فيمكنك أن تملك ${limit} طلبات مفتوحة كحد أقصى. أكمل طلباتك الحالية أو ألغِها أولًا.`,
         );
     }
     // Contract acceptance before a new order (an idempotent replay above still returns its order).
@@ -971,7 +995,16 @@ async function checkout(
           line.options = priced.options;
         }
       }
-      item.unitPrice = money(price.unitPriceMinor, market.minorUnitScale);
+      let unitPriceMinor = price.unitPriceMinor;
+      if (direct && !accepted) {
+        // The seller's own tiers and minimum, over every line of this listing together.
+        const terms = wholesaleTermsOf(offer!, market.minorUnitScale);
+        const quantity = lines.reduce((sum, other) => sum + (other.listingId === line.listingId ? other.quantity : 0), 0);
+        if (quantity < terms.minimum)
+          throw Object.assign(fail(409, `أقل كمية يبيعها البائع من هذا المنتج ${terms.minimum}؛ طلبك ${quantity}.`), { code: "MIN_ORDER_NOT_MET", expose: true });
+        unitPriceMinor = unitPriceAt(unitPriceMinor, terms.tiers, quantity);
+      }
+      item.unitPrice = money(unitPriceMinor, market.minorUnitScale);
       // planCheckout validates that the cart is directly purchasable. An accepted
       // negotiation authorizes this one buyer to purchase at its private agreed price,
       // without changing the public listing or its stored pricing mode.
@@ -1039,11 +1072,13 @@ async function checkout(
         commissionRateBps = rate.rateBasisPoints;
         classification = { classification: resolved.classification, confidence: resolved.confidence, source: resolved.source, recordId, rule: rate.rule, policyRateBasisPoints: commissionPolicy.rateBasisPoints };
       }
+      // Owner decision 26/12: a direct order carries no commission for anyone at the start.
+      if (direct) commissionRateBps = 0;
       const fee = calculateCommissionMinor(subtotal, { rateBasisPoints: commissionRateBps });
       const orderCommissionSnapshot = { ...commissionSnapshot(commissionPolicy), rateBasisPoints: commissionRateBps, ...(classification ? { sellerClassification: classification } : {}) };
       const id = randomUUID();
       const first = group[0].listing;
-      const reservationExpiresAt = new Date(Date.now() + 1800000);
+      const reservationExpiresAt = new Date(Date.now() + (direct ? DIRECT_ORDER_ANSWER_MS : 1800000));
       const items = group.map((l) => ({
         listingId: l.listing.id,
         listingTitle: l.listing.title,
@@ -1102,7 +1137,10 @@ async function checkout(
             expiresAt: reservationExpiresAt.toISOString(),
             deliveryProof: null,
             issue: null,
-            paymentMode: "TEST_NO_TRANSFER",
+            paymentMode: direct ? "DIRECT_BETWEEN_PARTIES" : "TEST_NO_TRANSFER",
+            ...(direct
+              ? { direct: { method: direct.method, buyerPhone: direct.buyerPhone, phoneSharedAt: direct.consentAt } }
+              : {}),
             commissionRateBps,
             commissionPolicy: orderCommissionSnapshot,
             ...(classification ? { sellerClassification: classification } : {}),
@@ -1155,8 +1193,11 @@ async function checkout(
       await tx.insert(messages).values({
         id: randomUUID(),
         conversationId: id,
-        body: "تم إنشاء الطلب وحجز المخزون. هذه بيئة اختبار؛ لم يتم تحويل أي مبلغ.",
+        body: direct
+          ? "وصل الطلب إلى البائع وحُجزت الكمية. الدفع بينكما مباشرة، ولا يستلم جاسم أي مبلغ."
+          : "تم إنشاء الطلب وحجز المخزون. هذه بيئة اختبار؛ لم يتم تحويل أي مبلغ.",
       });
+      if (direct) await direct.arrange(tx, row);
       // Several lines of one listing (other options) reserve together, never overwrite each other.
       for (const line of group)
         if (line.listing.inventoryMode === "LIMITED") {
@@ -1220,6 +1261,17 @@ export function checkoutForActor(
   idempotencyKey: string,
 ) {
   return checkout({ actor: { id: actorId } }, lines, idempotencyKey);
+}
+/** A direct order (routes/direct-orders.ts): one listing, the same authority and idempotency record. */
+export async function placeDirectOrder(input: {
+  actorId: string;
+  line: { listingId: string; quantity: number; fulfilmentType: string; selection?: string[] };
+  idempotencyKey: string;
+  expected: { subtotalMinor: number; currency: string };
+  terms: DirectOrderTerms;
+}): Promise<string> {
+  const result = await checkout({ actor: { id: input.actorId } }, [input.line], input.idempotencyKey, undefined, input.expected, input.terms);
+  return String((result as { orders: { id: string }[] }).orders[0]!.id);
 }
 router.post("/checkout", async (req, res) => {
   assertCheckoutAvailable();
@@ -1422,6 +1474,7 @@ router.post("/orders/:id/handover-code", async (req, res) => {
     return;
   }
   announceOrderChange(before, result.order, req.actor!.id);
+  await ownDeliveryHandedOver(result.order.id);
   const [view] = await orderViews([result.order]);
   res.json(view);
 });
@@ -1445,10 +1498,44 @@ router.post("/orders/:id/not-completed", async (req, res) => {
     return reportNotCompleted(tx, order, req.actor!.id, outcome, new Date());
   });
   announceOrderChange(before, updated, req.actor!.id);
+  tellCompaniesInBackground(updated);
   const [view] = await orderViews([updated]);
   res.json(view);
 });
-router.post("/orders/:id/:action", async (req, res) => {
+/**
+ * The closing steps a party takes from the conversation (owner request 2026-12-30, batch 2 of
+ * «تحكّم جاسم الكامل»): the same authorities and checks as the routes above, after the party
+ * confirmed the review in the conversation. Ownership and state are re-checked under the lock.
+ */
+export async function orderClosingStepForActor(input: { actorId: string; orderId: string; step: "HANDOVER_CODE" | "SOLD_WITHOUT_CODE" | "NOT_COMPLETED"; code?: string }) {
+  const req = { actor: { id: input.actorId }, params: { id: input.orderId } };
+  let before = "";
+  if (input.step === "HANDOVER_CODE") {
+    const { code } = EnterOrderHandoverCodeBody.parse({ code: input.code });
+    const result = await db.transaction(async (tx) => {
+      const order = await authorizedOrder(req, tx, true);
+      before = order.status;
+      return enterHandoverCode(tx, order, input.actorId, code, new Date());
+    });
+    if (result.outcome === "REJECTED") throw fail(422, `رمز التسليم غير صحيح. بقيت ${result.attemptsRemaining} محاولات`);
+    if (result.outcome === "LOCKED") throw fail(423, "قُفل رمز التسليم بعد خمس محاولات خاطئة. قل «تم البيع بدون رمز»");
+    announceOrderChange(before, result.order, input.actorId);
+    await ownDeliveryHandedOver(result.order.id);
+    return result.order as { id: string; status: string };
+  }
+  const updated = await db.transaction(async (tx) => {
+    const order = await authorizedOrder(req, tx, true);
+    before = order.status;
+    return input.step === "SOLD_WITHOUT_CODE"
+      ? sellWithoutCode(tx, order, input.actorId, new Date())
+      : reportNotCompleted(tx, order, input.actorId, "NOT_COMPLETED", new Date());
+  });
+  announceOrderChange(before, updated, input.actorId);
+  if (input.step === "NOT_COMPLETED") tellCompaniesInBackground(updated);
+  return updated as { id: string; status: string };
+}
+/** One party's step on their order; `req` needs only the actor, the params and the body. */
+export async function runOrderAction(req: any) {
   let before = "";
   const result = await db.transaction(async (tx) => {
     const row = await authorizedOrder(req, tx, true);
@@ -1543,6 +1630,7 @@ router.post("/orders/:id/:action", async (req, res) => {
           })
           .returning();
         await recordOrderDisputeOpened(tx, row, openedDispute);
+        tellOwnerSomethingWaits();
       } else {
         await tx.insert(deliveryProgressEvents).values({
           id: randomUUID(),
@@ -1602,12 +1690,16 @@ router.post("/orders/:id/:action", async (req, res) => {
     const [view] = await orderViews([updated], tx);
     return { expired: false as const, order: view };
   });
+  if (result.expired) announceOrder(result.id, "cancelled");
+  else announceOrderChange(before, result.order as { id: string; status: string }, req.actor!.id);
+  return result;
+}
+router.post("/orders/:id/:action", async (req, res) => {
+  const result = await runOrderAction(req);
   if (result.expired) {
-    announceOrder(result.id, "cancelled");
     res.status(409).json({ error: "انتهت مهلة قبول الطلب وأُعيد المخزون." });
     return;
   }
-  announceOrderChange(before, result.order as { id: string; status: string }, req.actor!.id);
   res.json(result.order);
 });
 router.get("/seller-dues", async (req, res) => {

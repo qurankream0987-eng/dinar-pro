@@ -20,6 +20,22 @@ export function commerceMode(env: NodeJS.ProcessEnv = process.env): CommerceMode
 export const CONTACT_FIRST_MESSAGE =
   "الشراء والدفع عبر جاسم غير متاحين في هذا الإصدار. تواصل مع البائع مباشرة واتفقا على السعر والكمية وطريقة الدفع والتسليم. لم يُنشأ طلب ولم يُدفع أي شيء.";
 
+/**
+ * Direct orders (owner decision 26/12, replaces «contact first» of 05/12; acceptance first): with
+ * DINAR_DIRECT_ORDERS=true a buyer orders inside the conversation card and pays the seller directly,
+ * in cash on handover or to the seller's own CliQ. Jassim takes no money and no commission. The
+ * dormant cart, hosted checkout and card payment stay behind BDINAR_COMMERCE_MODE=CHECKOUT.
+ */
+export function directOrdersEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.DINAR_DIRECT_ORDERS === "true" && commerceMode(env) === "CONTACT_FIRST";
+}
+
+export const DIRECT_ORDERS_MESSAGE =
+  "للشراء اضغط «شراء» على بطاقة المنتج، فيصل طلبك إلى البائع ليقبله. تدفع للبائع مباشرة نقدًا عند التسليم أو عبر CliQ؛ جاسم لا يستلم المبلغ. لم يُنشأ طلب من هذه الرسالة.";
+
+/** What a purchase or «ادفع» step answers when this conversation cannot run it. */
+export const purchaseNotice = (env: NodeJS.ProcessEnv = process.env) => (directOrdersEnabled(env) ? DIRECT_ORDERS_MESSAGE : CONTACT_FIRST_MESSAGE);
+
 /** Throws 409 CONTACT_FIRST unless the dormant checkout module was explicitly enabled. */
 export function assertCheckoutAvailable(env: NodeJS.ProcessEnv = process.env) {
   if (commerceMode(env) !== "CHECKOUT")

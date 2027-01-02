@@ -33,6 +33,16 @@ test("G-UX-01.2 Scroll anchor stays pinned when reader is near bottom and re-pin
   assert.equal(repinned.showJumpToLatest, false);
 });
 
+test("G-UX-01.2b Only the reader moving up ends auto-follow; a touch while text arrives does not", () => {
+  const at = (previous: number, top: number, height: number, was: boolean, recent = true) =>
+    evaluateConversationScroll({ previous: { top: previous, height: 3000, client: 700 }, current: { top, height, client: 700 }, wasAutoFollowing: was, userScrolledRecently: recent }).autoFollow;
+  assert.equal(at(2300, 2310, 3400, true), true, "touched, and 390px of text arrived");
+  assert.equal(at(2300, 2260, 3000, true), false, "a small step up by hand is enough");
+  assert.equal(at(2260, 2250, 3000, false), false, "still going up near the end");
+  assert.equal(at(2260, 2290, 3000, false), true, "back down to the end");
+  assert.equal(at(2300, 2200, 2900, true), true, "a thread that got shorter stays at its end");
+});
+
 test("G-UX-01.3 ConversationStageSteps renders honest RTL/LTR progress stages without exposing internal reasoning", () => {
   const searchingAr = renderToStaticMarkup(<ConversationStageSteps stage="searching" dir="rtl" />);
   assert.match(searchingAr, /data-stage="searching"/);

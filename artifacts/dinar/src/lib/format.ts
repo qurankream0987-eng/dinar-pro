@@ -37,7 +37,7 @@ export function unitsLabel(n: number) {
   return `${n} وحدة`;
 }
 
-/** Short order reference, LTR-isolated so "#" stays in front inside Arabic text. */
-export const orderRef = (id: string) => `\u2066#${id.replace(/-/g, "").slice(-6).toUpperCase()}\u2069`;
+/** Short order reference, the same eight characters Jassim writes in the conversation; LTR-isolated so "#" stays in front inside Arabic text. */
+export const orderRef = (id: string) => `\u2066#${id.replace(/-/g, "").slice(0, 8).toUpperCase()}\u2069`;
 
 export const initials = (name?: string) => (name ?? "").trim().slice(0, 1) || "؟";

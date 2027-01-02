@@ -1,3 +1,4 @@
+import { marketSpendStatus } from "../lib/arab-markets-open";
 import { Router, type IRouter } from "express";
 import {
   HealthCheckResponse,
@@ -21,6 +22,9 @@ const router: IRouter = Router();
 router.get("/healthz", (_req, res) => {
   const data = HealthCheckResponse.parse({ status: "ok" });
   res.setHeader("Cache-Control", "no-store");
+  // Which published commit answers, so a check after a merge knows the new version is up.
+  const commit = process.env.RAILWAY_GIT_COMMIT_SHA;
+  if (commit && /^[0-9a-f]{40}$/.test(commit)) res.setHeader("X-Jassim-Release", commit);
   res.json(data);
 });
 
@@ -34,6 +38,7 @@ router.get("/readyz", async (_req, res): Promise<void> => {
   const configuration = deploymentConfigurationProblems().length || emailMissing ? "invalid" : "ready";
   const phoneVerification = phoneVerificationStatus();
   let premiumAds: PremiumAdsReadiness | "unchecked" = "unchecked";
+  let marketSpend: "capped" | "over_cap" | "unchecked" = "unchecked";
   const respond = (checks: { database: "ready" | "unavailable"; migrations: "current" | "pending" | "unavailable" | "unchecked" }) => {
     const ready =
       checks.database === "ready" &&
@@ -44,7 +49,7 @@ router.get("/readyz", async (_req, res): Promise<void> => {
       ReadinessCheckResponse.parse({
         status: ready ? "ready" : "not_ready",
         // Shown only while the gate is on, so a probe without it reads exactly as before.
-        checks: { ...checks, configuration, phoneVerification, push: pushStatus(), ...(premiumAdsGateEnabled() ? { premiumAds } : {}) },
+        checks: { ...checks, configuration, phoneVerification, push: pushStatus(), ...(premiumAdsGateEnabled() ? { premiumAds, marketSpend } : {}) },
       }),
     );
   };
@@ -66,6 +71,7 @@ router.get("/readyz", async (_req, res): Promise<void> => {
   } catch {
     premiumAds = "unchecked";
   }
+  if (premiumAdsGateEnabled()) marketSpend = await marketSpendStatus().catch(() => "unchecked" as const);
 
   try {
     const journal = await readExpectedMigrationJournal();

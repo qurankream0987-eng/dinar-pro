@@ -6,7 +6,7 @@
  * the server-built review surface. The model never confirms, never mutates, and never supplies
  * the actor id, price snapshot or authorization: those are read again on the server.
  */
-import { CONTACT_FIRST_MESSAGE, cartAvailable, commerceMode } from "../lib/commerce-mode";
+import { cartAvailable, commerceMode, purchaseNotice } from "../lib/commerce-mode";
 import { and, desc, eq, or } from "drizzle-orm";
 import { z } from "zod";
 import { db, offers, orders } from "@workspace/db";
@@ -428,7 +428,7 @@ async function readCart(context: ToolContext): Promise<ToolResult> {
 }
 
 async function reviewCheckout(context: ToolContext): Promise<ToolResult> {
-  if (commerceMode() !== "CHECKOUT") throw new ModelCapabilityRejected(CONTACT_FIRST_MESSAGE, "ACTION_UNAVAILABLE");
+  if (commerceMode() !== "CHECKOUT") throw new ModelCapabilityRejected(purchaseNotice(), "ACTION_UNAVAILABLE");
   if (!context.actorId) throw new ModelCapabilityRejected("لا يمكن مراجعة الدفع دون حساب.", "TOOL_NOT_ALLOWED");
   const lines = await getMarketplaceCart(context.actorId, context.market);
   if (!lines.length) throw new ModelCapabilityRejected("سلتك فارغة؛ لا يوجد ما يُراجع للدفع.", "ACTION_UNAVAILABLE");
@@ -472,7 +472,7 @@ async function reviewCheckout(context: ToolContext): Promise<ToolResult> {
 }
 
 async function prepareCartChange(input: { listingId: string; quantity?: number }, context: ToolContext): Promise<ToolResult> {
-  if (!cartAvailable()) throw new ModelCapabilityRejected(CONTACT_FIRST_MESSAGE, "ACTION_UNAVAILABLE");
+  if (!cartAvailable()) throw new ModelCapabilityRejected(purchaseNotice(), "ACTION_UNAVAILABLE");
   if (!context.actorId) throw new ModelCapabilityRejected("لا يمكن إضافة عرض دون حساب.", "TOOL_NOT_ALLOWED");
   const quantity = input.quantity ?? 1;
   const snapshot = await readListingForBuyer(context.actorId, input.listingId);
@@ -504,6 +504,8 @@ async function prepareCartChange(input: { listingId: string; quantity?: number }
 
 async function prepareInquiryMessage(input: { target: string; body: string }, context: ToolContext): Promise<ToolResult> {
   if (!context.actorId) throw new ModelCapabilityRejected("لا يمكن إعداد رسالة دون حساب.", "TOOL_NOT_ALLOWED");
+  // 12-29 production: the model named the listing by its bare id three times in one turn and was refused each time.
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(input.target)) input = { ...input, target: `listing:${input.target}` };
   if (!/^(?:listing|inquiry):.+/u.test(input.target))
     throw new ModelCapabilityRejected("وجهة الاستفسار غير صالحة.", "INVALID_ARGUMENTS");
   const review = await createPendingAction({

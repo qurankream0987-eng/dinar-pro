@@ -26,6 +26,8 @@ import {
   arabMarketsReadinessReport,
   verifyMarketTechnicalReadiness,
 } from "../lib/market-technical-readiness";
+import { openArabMarkets, ownerOpenAdPayments, stopAdPayments } from "../lib/arab-markets-open";
+import { isPaymentOwner } from "../lib/d16-readiness";
 
 const router = Router();
 
@@ -50,6 +52,32 @@ router.post("/admin/markets/arab-readiness/verify", async (req, res) => {
   if (!ids.length) throw marketError(400, "لا توجد أسواق عربية صالحة للفحص");
   const results = await verifyMarketTechnicalReadiness(ids, req.actor!.id);
   res.json({ results, markets: await arabMarketsReadinessReport() });
+});
+
+// Owner action (2026-12-29): opens every Arab market, one AI usage policy with no practical spending
+// ceiling (plan allowances still apply) and the approved ad prices in each currency. It records no legal
+// review or approval: electronic payment keeps waiting on the legal page.
+router.post("/admin/markets/arab-open", async (req, res) => {
+  z.object({ confirm: z.literal("OPEN_ARAB_MARKETS") }).strict().parse(req.body);
+  res.json({ report: await openArabMarkets(req.actor!.id), markets: await arabMarketsReadinessReport() });
+});
+
+// Owner action (2026-12-29): paid ads open in the named markets (or every Arab market) on the owner's
+// recorded approval with the lawyer's review reference. Buyer-to-seller payments stay closed.
+router.post("/admin/markets/ad-payments/open", async (req, res) => {
+  const body = z.object({ reference: z.string().min(3).max(200), marketIds: z.array(z.string().min(2).max(8)).max(30).optional(), confirm: z.literal("OPEN_AD_PAYMENTS") }).strict().parse(req.body);
+  res.json({ result: await ownerOpenAdPayments({ actorId: req.actor!.id, marketIds: body.marketIds, reference: body.reference }) });
+});
+
+// Stops paid ads in every Arab market (any administrator: closing is always safe).
+router.post("/admin/markets/ad-payments/stop", async (req, res) => {
+  z.object({ confirm: z.literal("STOP_AD_PAYMENTS") }).strict().parse(req.body);
+  res.json(await stopAdPayments(req.actor!.id, [...ARAB_MARKET_IDS]));
+});
+
+// Whether the signed-in administrator is the owner, so the page shows the owner's buttons.
+router.get("/admin/markets/ad-payments/owner", async (req, res) => {
+  res.json({ owner: isPaymentOwner(req.actor!.id) });
 });
 
 router.get("/admin/markets", async (_req, res) => {

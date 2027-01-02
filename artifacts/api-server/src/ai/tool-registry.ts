@@ -2,7 +2,8 @@ import { nearestByMeaning } from "./semantic-recall";
 import type { UniversalCardsPayload } from "@workspace/api-zod/connect";
 import { complementListings, complementNote } from "../lib/complements";
 import { recordAdInterest } from "../lib/ad-interests";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
+import { cartAvailable, commerceMode } from "../lib/commerce-mode";
 import { z } from "zod";
 import type { DinarCapabilityCatalog } from "./dinar-capabilities";
 import { randomUUID } from "node:crypto";
@@ -108,6 +109,8 @@ export type ToolResult = {
     beforeValue: string;
     afterValue: string;
     status: "PENDING" | "CONFIRMED" | "CANCELLED" | "EXPIRED";
+    /** A temporary offer from quick-offer.ts: its length can be changed on the card. */
+    offer?: { durationMs: number; note?: string };
   };
   draft?: Record<string, unknown>;
   draftStep?: string;
@@ -119,6 +122,8 @@ export type ToolResult = {
   saleBatchItem?: { batchId: string; key: number };
   /** Block F typed draft review: values with provenance and every missing field. */
   draftReview?: Record<string, unknown>;
+  /** What a seller out of listings can buy now (lib/paid-extras.ts listingQuotaOffer). */
+  quotaOffer?: { offers: Record<string, unknown>[]; upgrades: string[] };
   /** Flexible cards: the arrangement of the seller's draft card (never its content). */
   cardPresentation?: import("@workspace/api-zod/surface-composition").CardPresentation;
   /** Block F seller insight (price comparables, listing factors); facts only. */
@@ -439,6 +444,7 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
       });
       let broadenedFrom: string[] | undefined;
       let widenedFromCategory: string | undefined;
+      let namedProductMissing = false;
       const serviceQuery=hasServiceMeaning(itemTokens(normalizeSearch(input.query??"").split(/\s+/u)));
       const specificFilters=(input.filters as SearchFilter[]|undefined)?.some(filter=>searchFilterDefinition(undefined,filter.field)===undefined);
       const searchAcrossCategories = async (search: string = input.query) => specificFilters ? [] :
@@ -465,7 +471,10 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
             widenedFromCategory = category?.label ?? input.category ?? input.categoryId;
           }
         }
-        if (!listings.length && aliasWords.length && !serviceQuery && !aliasWords.some(word=>/[\d٠-٩۰-۹]/u.test(word) || tokenVariants(word).some(form=>/^\d+$/u.test(form)))) {
+        // With no other word left («هاتف»), the rest of the category is not an answer: the product is not on sale.
+        const productOnly = aliasWords.length > 0 && isRequestOnly(normalizeSearch(remaining).split(/\s+/).filter(Boolean));
+        namedProductMissing = !listings.length && productOnly;
+        if (!listings.length && !productOnly && aliasWords.length && !serviceQuery && !aliasWords.some(word=>/[\d٠-٩۰-۹]/u.test(word) || tokenVariants(word).some(form=>/^\d+$/u.test(form)))) {
           listings = await run(remaining);
           if (listings.length) broadenedFrom = aliasWords;
         }
@@ -534,7 +543,19 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
       // Nothing matches the words at all: the nearest listings by meaning, under the same hard
       // filters and without paid placement, reported as close rather than matching.
       let nearMeaning = false;
-      if (!listings.length && input.query) {
+      // The words match a listing above the stated ceiling: it is named in the reply, never shown as a result.
+      const ceiling = (input.filters ?? []).some((filter) => filter.field === "price" && ["lt", "lte"].includes(filter.operator));
+      const [above] = !listings.length && input.query && ceiling
+        ? await searchMarketplaceListings(context.market, {
+            search: input.query,
+            conversational: true,
+            filters: (input.filters as SearchFilter[]).filter((filter) => !(filter.field === "price" && ["lt", "lte"].includes(filter.operator))),
+            sponsoredPlacement: false,
+            sort: "PRICE_ASC",
+            limit: 1,
+          })
+        : [];
+      if (!listings.length && input.query && !namedProductMissing && !above) {
         const ids = await nearestByMeaning(context.market.id, input.query);
         if (ids.length) {
           listings = await searchMarketplaceListings(context.market, {
@@ -571,6 +592,7 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
           ...(broadenedFrom ? { broadenedFrom } : {}),
           ...(widenedFromCategory ? { widenedFromCategory } : {}),
           ...(nearMeaning ? { nearMeaning: true } : {}),
+          ...(above?.unitPrice ? { aboveBudget: `«${above.title}» بسعر ${above.unitPrice} ${above.currency}` } : {}),
           // Which positions were paid, so a restored result keeps the same labels.
           ...(sponsoredIds.length ? { sponsoredIds } : {}),
         },
@@ -657,7 +679,7 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
     modelDefinition: {
       name: "compareListings",
       description:
-        "Compare two to six positions (1-based) from a result set returned by searchListings in this conversation. Values come from DINAR's live records; unknown seller values are never inferred.",
+        "Compare two to six positions (1-based) from a result set returned by searchListings in this conversation. Values come from DINAR's live records; unknown seller values are never inferred. Leave resultSetId out for the latest results; with no results yet, search first.",
       parameters: {
         type: "object",
         properties: {
@@ -669,7 +691,7 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
             items: { type: "integer", minimum: 1, maximum: 50 },
           },
         },
-        required: ["resultSetId", "positions"],
+        required: ["positions"],
         additionalProperties: false,
       },
     },
@@ -1317,7 +1339,48 @@ export function modelToolDefinitions(
   return [
     ...readOnly,
     ...modelCapabilityToolDefinitions(roles ?? (context ? ["BUYER"] : ["BUYER", "SELLER"])),
-  ].filter((definition) => definition.name !== CONNECT_WORKFLOW_TOOL || connectWorkflowCardEnabled());
+  ]
+    .filter((definition) => definition.name !== CONNECT_WORKFLOW_TOOL || connectWorkflowCardEnabled())
+    // 12-29 production: «اشتري» led the model to the dormant checkout review, refused every time after a
+    // paid round. A tool this release can never run is not offered; execution still refuses it.
+    .filter((definition) => !CHECKOUT_ONLY_TOOLS.has(definition.name) || commerceMode() === "CHECKOUT")
+    .filter((definition) => !CART_TOOLS.has(definition.name) || cartAvailable());
+}
+const CHECKOUT_ONLY_TOOLS = new Set(["reviewCheckout"]);
+const CART_TOOLS = new Set(["prepareCartChange", "readCart"]);
+
+/** A model that writes no set, or something that is no set, means the latest result set holding that listing. */
+async function resourceArguments(raw: string, context: ToolContext): Promise<string> {
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw || "{}"); } catch { return raw; }
+  const args = z.object({ resultSetId: z.unknown(), resourceId: z.unknown() }).partial().safeParse(parsed);
+  if (!args.success || typeof args.data.resourceId !== "string" || z.string().uuid().safeParse(args.data.resultSetId).success) return raw;
+  const resourceId = args.data.resourceId.replace(/^listing:/u, "");
+  const sets = await db
+    .select({ id: aiResultSets.id, resourceIds: aiResultSets.resourceIds, expiresAt: aiResultSets.expiresAt })
+    .from(aiResultSets)
+    .where(and(eq(aiResultSets.conversationId, context.conversationId), eq(aiResultSets.marketId, context.market.id)))
+    .orderBy(desc(aiResultSets.createdAt))
+    .limit(12);
+  const holding = sets.find((set) => (!set.expiresAt || set.expiresAt.getTime() > Date.now()) && Array.isArray(set.resourceIds) && (set.resourceIds as unknown[]).includes(resourceId));
+  return holding ? JSON.stringify({ resultSetId: holding.id, resourceId }) : raw;
+}
+
+/** A model that leaves the set out, or writes something that is no set, means the latest results of this conversation. */
+async function comparisonArguments(raw: string, context: ToolContext): Promise<string> {
+  const args = z.object({ resultSetId: z.unknown(), positions: z.unknown() }).partial().safeParse(JSON.parse(raw || "{}"));
+  if (!args.success) return raw;
+  const positions = Array.isArray(args.data.positions) ? [...new Set(args.data.positions)] : args.data.positions;
+  if (z.string().uuid().safeParse(args.data.resultSetId).success) return JSON.stringify({ ...args.data, positions });
+  const sets = await db
+    .select({ id: aiResultSets.id, resourceIds: aiResultSets.resourceIds, expiresAt: aiResultSets.expiresAt })
+    .from(aiResultSets)
+    .where(and(eq(aiResultSets.conversationId, context.conversationId), eq(aiResultSets.marketId, context.market.id), sql`coalesce(${aiResultSets.query} ->> 'kind', 'SEARCH') = 'SEARCH'`))
+    .orderBy(desc(aiResultSets.createdAt))
+    .limit(8);
+  const latest = sets.find((set) => set.resourceIds.length > 1);
+  if (!latest || (latest.expiresAt && latest.expiresAt.getTime() <= Date.now())) throw new ToolRejectedError("There are no results in this conversation to compare.");
+  return JSON.stringify({ resultSetId: latest.id, positions });
 }
 
 /**
@@ -1352,6 +1415,8 @@ export async function executeModelTool(
       "TOOL_NOT_ALLOWED",
     );
   }
+  if (name === "compareListings") rawArguments = await comparisonArguments(rawArguments, context);
+  if (name === "getResource") rawArguments = await resourceArguments(rawArguments, context);
   // C02: model arguments may narrow a search, never erase the user's explicit price bounds.
   if (name === "searchListings" && context.userMessage) {
     const priceFilters = parseStructuredSearch(context.userMessage)?.filters.filter((filter) => filter.field === "price") ?? [];
