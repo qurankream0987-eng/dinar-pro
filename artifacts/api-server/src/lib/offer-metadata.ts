@@ -570,8 +570,8 @@ export function matchesServerOfferIntent(
  * draft). A tier needs a fixed unit price to discount from, each tier is cheaper than that price,
  * and the price falls as the quantity rises. Returns why the terms are refused, or null.
  *
- * Contact-first release: tiers are shown to buyers and agreed outside Jassim; the listing's
- * unit price is unchanged, and the dormant checkout module does not read them.
+ * The listing's unit price is unchanged. Tiers are shown to buyers; a direct order is priced by them
+ * only with DINAR_WHOLESALE_ORDERS (lib/wholesale-orders).
  */
 export function wholesaleTermsProblem(input: {
   tiers?: ReadonlyArray<{ minQuantity: number; unitPrice: string }> | null;

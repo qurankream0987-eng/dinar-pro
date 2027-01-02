@@ -1,3 +1,4 @@
+import { unitPriceAt, wholesaleTermsOf } from "../lib/wholesale-orders";
 import { withinListingLimit } from "../lib/paid-extras";
 import { coverStoreProductsQuietly } from "../lib/sales-store-package";
 import { consentedSellerContact, storedContactSharing } from "../lib/listing-contact-consent";
@@ -980,7 +981,16 @@ async function checkout(
           line.options = priced.options;
         }
       }
-      item.unitPrice = money(price.unitPriceMinor, market.minorUnitScale);
+      let unitPriceMinor = price.unitPriceMinor;
+      if (direct && !accepted) {
+        // The seller's own tiers and minimum, over every line of this listing together.
+        const terms = wholesaleTermsOf(offer!, market.minorUnitScale);
+        const quantity = lines.reduce((sum, other) => sum + (other.listingId === line.listingId ? other.quantity : 0), 0);
+        if (quantity < terms.minimum)
+          throw Object.assign(fail(409, `أقل كمية يبيعها البائع من هذا المنتج ${terms.minimum}؛ طلبك ${quantity}.`), { code: "MIN_ORDER_NOT_MET", expose: true });
+        unitPriceMinor = unitPriceAt(unitPriceMinor, terms.tiers, quantity);
+      }
+      item.unitPrice = money(unitPriceMinor, market.minorUnitScale);
       // planCheckout validates that the cart is directly purchasable. An accepted
       // negotiation authorizes this one buyer to purchase at its private agreed price,
       // without changing the public listing or its stored pricing mode.

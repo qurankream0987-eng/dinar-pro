@@ -17,6 +17,7 @@ import { money } from "@/lib/format";
 import { Button } from "@/ui/Button";
 import { Checkbox, Chip, ChoiceCard, Field, Input } from "@/ui/Field";
 import { ErrorState, InlineAlert, Skeleton } from "@/ui/Feedback";
+import { QuantitySelector } from "@/ui/Commerce";
 import { SmartImage } from "@/ui/Media";
 import { CarrierSection, type Carrier } from "@/features/ai/OrderCarrier";
 import { Sheet } from "@/ui/Sheet";
@@ -30,7 +31,7 @@ type FormData = {
   /** One review: what the account knows is a line to check, and only what is missing is a field. */
   quick?: boolean;
   quantity?: number;
-  listing: { id: string; title: string; imageUrl: string | null; sellerName: string; unitPriceMinor: number; agreedPrice: boolean; minQuantity: number; scale: number; currency: string; available: number | null; fulfilment: Fulfilment; pickupPlace: string | null; deliveryNote?: string | null; options: OptionGroup[] };
+  listing: { id: string; title: string; imageUrl: string | null; sellerName: string; unitPriceMinor: number; agreedPrice: boolean; minQuantity: number; tiers?: { minQuantity: number; unitPriceMinor: number }[]; scale: number; currency: string; available: number | null; fulfilment: Fulfilment; pickupPlace: string | null; deliveryNote?: string | null; options: OptionGroup[] };
   payments: { code: Payment; label: string }[];
   phone: string | null;
   place: { city: string; area: string; details: string } | null;
@@ -129,7 +130,11 @@ function OrderForm({ data, cardRef, another, onPlaced }: { data: FormData; cardR
   const [editing, setEditing] = useState(data.quick ? !(data.phone && (!delivery || (data.place?.city && data.place.area))) : !(data.saved && data.phone && data.method && (!delivery || (data.place?.city && data.place.area && data.place.details))));
   const max = listing.available ?? 1000;
   const extra = listing.options.flatMap((group) => group.values).reduce((sum, value) => sum + (picked.includes(value.id) ? value.deltaMinor : 0), 0);
-  const total = (listing.unitPriceMinor + extra) * quantity;
+  // The seller's own quantity prices; the server prices the order the same way and decides.
+  const tiers = listing.tiers ?? [];
+  const unit = tiers.reduce((price, tier) => (tier.minQuantity <= quantity ? Math.min(price, tier.unitPriceMinor) : price), listing.unitPriceMinor);
+  const total = (unit + extra) * quantity;
+  const typed = tiers.length > 0 || listing.minQuantity > 1;
   const missing = listing.options.find((group) => group.values.filter((value) => picked.includes(value.id)).length < group.min);
   const toggle = (group: OptionGroup, id: string) =>
     setPicked((now) => {
@@ -138,6 +143,7 @@ function OrderForm({ data, cardRef, another, onPlaced }: { data: FormData; cardR
       return others.filter((value) => group.values.some((item) => item.id === value)).length >= group.max ? now : [...others, id];
     });
   const submit = async () => {
+    if (quantity < listing.minQuantity || quantity > max) return setError(quantity > max ? `المتاح ${max} فقط.` : `أقل كمية يبيعها البائع ${listing.minQuantity}.`);
     if (missing) return setError(`اختر من «${missing.label}» أولًا.`);
     if (delivery && (city.trim().length < 2 || area.trim().length < 2 || details.trim().length < 3)) {
       if (streetOnly && !editing) return setError("اكتب الشارع والبناية.");
@@ -175,12 +181,31 @@ function OrderForm({ data, cardRef, another, onPlaced }: { data: FormData; cardR
       <ProductLine title={listing.title} imageUrl={listing.imageUrl} detail={<>البائع: {listing.sellerName}{listing.agreedPrice && <><br />بالسعر المتفق عليه بينكما</>}</>} />
       <div className="flex items-center justify-between gap-3">
         <span className="text-sm font-semibold">الكمية</span>
+        {typed ? (
+          <QuantitySelector label="الكمية" value={quantity} max={max} onChange={setQuantity} ids={{ input: "direct-order-quantity", inc: "direct-order-more" }} />
+        ) : (
         <div className="flex items-center gap-2">
           <Button variant="secondary" size="sm" aria-label="إنقاص الكمية" disabled={quantity <= listing.minQuantity} onClick={() => setQuantity(quantity - 1)}><Minus size={16} aria-hidden /></Button>
           <span className="num w-8 text-center font-bold" data-testid="direct-order-quantity">{quantity}</span>
           <Button variant="secondary" size="sm" aria-label="زيادة الكمية" disabled={quantity >= max} onClick={() => setQuantity(quantity + 1)} data-testid="direct-order-more"><Plus size={16} aria-hidden /></Button>
         </div>
+        )}
       </div>
+      {typed && (
+        <div className="space-y-2 text-sm" data-testid="direct-order-tiers">
+          {listing.minQuantity > 1 && <p className="text-muted-foreground">أقل كمية للطلب: {listing.minQuantity}</p>}
+          {tiers.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {tiers.filter((tier) => tier.minQuantity <= max).map((tier) => (
+                <button key={tier.minQuantity} type="button" aria-pressed={unit === tier.unitPriceMinor} onClick={() => setQuantity(tier.minQuantity)} className="min-h-11 rounded-full border border-border px-4 aria-pressed:border-primary aria-pressed:bg-primary-soft/60 aria-pressed:font-semibold">
+                  {tier.minQuantity}+ قطعة: <span dir="ltr">{formatMoney(tier.unitPriceMinor, listing.currency)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <p>سعر القطعة لهذه الكمية: <span className="num font-bold" data-testid="direct-order-unit">{formatMoney(unit + extra, listing.currency)}</span></p>
+        </div>
+      )}
       {listing.options.map((group) => (
         <div key={group.id}>
           <p className="mb-2 text-sm font-semibold">{group.label}{group.min > 0 ? "" : " (اختياري)"}</p>
