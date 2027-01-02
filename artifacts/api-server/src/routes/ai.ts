@@ -180,7 +180,7 @@ import {
 } from "../lib/marketplace-categories";
 import { findCardAddReceipt } from "../lib/marketplace-cart";
 import { taskPlanNotice } from "../ai/task-plan";
-import { GUEST_ACCOUNT_NOTE, GUEST_DELIVERY_NOTE, GUEST_JOB_NOTE, GUEST_SELL_NOTE, guestAccountAsk, guestDeliveryAsk, guestJobAsk, guestPlansAsk, guestPlansText } from "../lib/guest-asks";
+import { GUEST_ACCOUNT_NOTE, GUEST_DELIVERY_NOTE, GUEST_JOB_NOTE, GUEST_SELL_NOTE, GUEST_WHOLESALE_NOTE, guestAccountAsk, guestDeliveryAsk, guestJobAsk, guestPlansAsk, guestPlansText, guestWholesaleAsk } from "../lib/guest-asks";
 import { executeAiConversationTurn } from "../ai/conversation-runtime";
 import { claimsCompletedAction, claimsUsersCompletedAction, enforceModelAuthority, MODEL_CLAIM_WITHHELD, receiptIdsOf, receiptsForTurn, receiptViews, receiptViewsByIds } from "../ai/action-receipts";
 import { runInTurn } from "../ai/turn-context";
@@ -1407,6 +1407,7 @@ router.post("/ai/preview", async (req, res) => {
   if (!req.actor) {
     const said = normalizeSearch(message);
     const registerCard = [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH", authMode: "REGISTER" } }];
+    if (guestWholesaleAsk(message)) return sendGuestPreview(res, { body: GUEST_WHOLESALE_NOTE, requiresAuth: true, blocks: registerCard });
     if (guestPlansAsk(said)) return sendGuestPreview(res, { body: await guestPlansText(market), requiresAuth: true, blocks: registerCard });
     if (guestDeliveryAsk(said)) return sendGuestPreview(res, { body: GUEST_DELIVERY_NOTE, requiresAuth: true, blocks: registerCard });
     if (guestJobAsk(said)) return sendGuestPreview(res, { body: GUEST_JOB_NOTE, requiresAuth: true, blocks: registerCard });

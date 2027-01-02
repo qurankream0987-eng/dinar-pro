@@ -160,5 +160,20 @@ await test("CO-07 an unverified phone holds two open orders; with a business pro
   }
 });
 
+await test("CO-08 a visitor's wholesale question or shop list gets the sign-up card, never an estimate; other words pass by", async () => {
+  const calls: string[] = [];
+  (app as any).locals.conversationModelGateway = { async proposeToolCall() { calls.push("model"); throw new Error("no model"); } };
+  const { guestWholesaleAsk } = await import("../src/lib/guest-asks");
+  for (const message of ["قارن أسعار الجملة لـ 20 كرتونة ماء", "طلبية للمحل: 20 كرتونة ماء، 10 كراتين عصير"]) {
+    const said = await fetch(`${base}/ai/preview`, { method: "POST", headers: { "content-type": "application/json", cookie: "bdinar_guest_market=JO" }, body: JSON.stringify({ message, marketId: "JO" }) });
+    const raw = await said.text();
+    assert.equal(said.status, 200, raw);
+    assert.match(raw, /لا أعطيك أسعارًا تقديرية/u, message);
+    assert.match(raw, /"authMode":"REGISTER"/u);
+  }
+  assert.deepEqual(calls, []);
+  for (const ordinary of ["ابحث عن ماء", "اشرح لي ما هو سعر الجملة", "بدي 2 كرسي", "كم سعر التوصيل"]) assert.equal(guestWholesaleAsk(ordinary), false, ordinary);
+});
+
 server.close();
 await pool.end();
