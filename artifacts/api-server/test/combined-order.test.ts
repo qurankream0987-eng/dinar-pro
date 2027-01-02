@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
-import { db, markets, offers, orders, pool } from "@workspace/db";
+import { businessProfiles, db, markets, offers, orders, pool, users } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 
@@ -137,6 +137,26 @@ await test("CO-06 off: no list is read and no card opens", async () => {
     assert.equal(await executeSupplyOrderTurn({ conversationId: conversation, message: `طلبية: 50 ${WATER}`, market: {} as never, actorId: buyer!.id }), null);
   } finally {
     process.env.DINAR_COMBINED_ORDER = "true";
+  }
+});
+
+await test("CO-07 an unverified phone holds two open orders; with a business profile, a whole list", async () => {
+  const before = process.env.DINAR_PHONE_VERIFICATION_MODE;
+  process.env.DINAR_PHONE_VERIFICATION_MODE = "DEFERRED_WITH_VERIFIED_EMAIL";
+  try {
+    await db.update(users).set({ phoneVerified: false, email: `co7-${tag}@example.test`, emailVerifiedAt: new Date() }).where(eq(users.id, stranger!.id));
+    const order = (cookie = stranger!.cookie) => request("/direct-orders", "POST", { listingId: juice, ref: randomUUID(), quantity: 1, method: "CASH_IN_PERSON", phone: "+962790000556", expectedSubtotalMinor: 2_000, another: true, address: ADDRESS }, cookie);
+    assert.deepEqual([(await order()).status, (await order()).status], [201, 201]);
+    const third = await order();
+    assert.equal(third.status, 409, third.raw);
+    assert.match(third.raw, /2 طلبات مفتوحة/u);
+    await db.insert(businessProfiles).values({ id: randomUUID(), ownerUserId: stranger!.id, marketId: "JO", displayName: "محل تجريبي", normalizedName: `co7-${tag}`, categoryKey: "RETAIL", idempotencyKey: `bp-${randomUUID()}` });
+    assert.equal((await order()).status, 201);
+    process.env.DINAR_COMBINED_ORDER = "false";
+    assert.equal((await order()).status, 409, "off: the limit is as it was");
+  } finally {
+    process.env.DINAR_COMBINED_ORDER = "true";
+    if (before === undefined) delete process.env.DINAR_PHONE_VERIFICATION_MODE; else process.env.DINAR_PHONE_VERIFICATION_MODE = before;
   }
 });
 
