@@ -46,3 +46,20 @@ export function relevantTools(tools: ModelToolDefinition[], message: string, his
   const left = new Set(GROUPS.filter((group) => !group.words.test(talk)).flatMap((group) => group.tools));
   return tools.filter((tool) => !left.has(tool.name));
 }
+
+/** DINAR_STABLE_PREFIX=on: what every turn sends is sent first and in one order, so the provider's prefix cache reuses more of it. */
+export const stablePrefix = (env: NodeJS.ProcessEnv = process.env) => env.DINAR_STABLE_PREFIX === "on";
+
+/**
+ * The answer tool first (every turn has it), then the tools no group leaves out, then the groups in one
+ * fixed order: two turns that differ in what they offer still open with the same list. Nothing is added or removed.
+ */
+export function stableToolOrder(tools: ModelToolDefinition[], answerTool: ModelToolDefinition): ModelToolDefinition[] {
+  const rank = (tool: ModelToolDefinition) => {
+    const group = GROUPS.findIndex((item) => item.tools.includes(tool.name));
+    return group < 0 ? (ALWAYS_LAST.has(tool.name) ? GROUPS.length + 1 : 0) : group + 1;
+  };
+  return [answerTool, ...[...tools].sort((a, b) => rank(a) - rank(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))];
+}
+/** Offered by conditions of their own (a live result set, a question about a place). */
+const ALWAYS_LAST = new Set(["compareListings", "getResource", "searchWeb", "findPlaces"]);

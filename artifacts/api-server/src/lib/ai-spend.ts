@@ -502,6 +502,13 @@ export async function settleAiSpend(tx: Tx, holdId: string, calls: readonly AiCa
       updatedAt: now,
     });
   }
+  // One line per call with what it was for (audit 2027-01-02): the small reads (interests, commands, listing
+  // edits) and the photo reads were only in the database. Sizes and cost, never words or an account.
+  for (const row of rows)
+    logger.info(
+      { event: "dinar_ai_call_settled", purpose: row.purpose, kind: row.callKind, outcome: row.callOutcome, provider: row.provider, model: row.model, inputTokens: row.inputTokens, cachedInputTokens: row.cachedInputTokens, outputTokens: row.outputTokens, imageUnits: row.imageUnits, costMicros: row.estimatedCostMicros ?? null, audience: String(hold.ownerKey).split(":")[0] },
+      "AI call settled",
+    );
   const events = rows.length ? await tx.insert(aiCostEvents).values(rows).onConflictDoNothing().returning() : [];
   for (const scope of hold.scopes) {
     const moved = await moveSpend(tx, { scopeKey: scope.scopeKey, periodStart: new Date(scope.periodStart), currencyCode: hold.currencyCode }, { reserved: -hold.reservedMicros, spent: charged, unpriced });

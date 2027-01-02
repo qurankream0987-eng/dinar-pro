@@ -20,6 +20,8 @@ import { compressConversationWindow } from "./context-compressor";
 import { hashStaticPrefix } from "./prompt-cache-layout";
 import { withoutImagePaths } from "./answer-images";
 import { withoutPlacesFence } from "./places";
+import { stablePrefix, stableToolOrder } from "./lean-tools";
+import { isSmallTalk, shortSmallTalkOn, smallTalkMessages, smallTalkTool } from "./small-talk";
 import { PLACE_INSTRUCTION } from "./my-place-instruction";
 import { ANSWER_FORM_INSTRUCTION, answerForm, DRAWING_INSTRUCTION, explainDrawings, RICH_ANSWER_INSTRUCTION, richAnswers } from "./explain-drawings";
 import { CANONICAL_REQUEST_INSTRUCTION } from "./routing-mode";
@@ -892,6 +894,11 @@ export async function modelGatewayFor(
 const forCall = (message: string, context: ModelContext) =>
   fastCall() && !context.sellerListing && !context.serverContext?.sellerEmployee && heardOnly(message);
 
+/** Small talk with nothing else in the turn: no tools offered, no page, document, draft or seller session (small-talk.ts). */
+const smallTalkTurn = (message: string, context: ModelContext) =>
+  shortSmallTalkOn() && !context.modelTools?.length && !context.toolFeedback?.length && !context.correction && !context.pendingAction && !context.sellerListing &&
+  !context.serverContext?.sellerEmployee && isSmallTalk(message);
+
 /**
  * The exact text one model call carries: the system instructions, the bounded recent turns, the
  * bounded user message and, when present, the bounded server correction. Both the provider request
@@ -900,6 +907,8 @@ const forCall = (message: string, context: ModelContext) =>
  */
 export function modelMessagesFor(message: string, context: ModelContext): ModelMessage[] {
   const history = conversationHistory(context, message);
+  if (smallTalkTurn(message, context)) return smallTalkMessages(message, history.recent);
+  const stable = stablePrefix();
   const instructions = [
     forCall(message, context) ? callInstructions(SYSTEM_PROMPT) : SYSTEM_PROMPT,
     // Dialect guidance for every model call, so the LEGACY model fallback gets it too (not only MODEL_FIRST).
@@ -907,6 +916,10 @@ export function modelMessagesFor(message: string, context: ModelContext): ModelM
     explainDrawings() ? DRAWING_INSTRUCTION : "",
     richAnswers() ? RICH_ANSWER_INSTRUCTION : "",
     answerForm() ? ANSWER_FORM_INSTRUCTION : "",
+  ];
+  // What only some turns carry. With DINAR_STABLE_PREFIX it follows the conversation instead of cutting the
+  // shared opening short, so every turn, a visitor's too, begins with the same text.
+  const turnInstructions = [
     context.userPlace === undefined ? "" : PLACE_INSTRUCTION,
     context.canonicalRequests ? CANONICAL_REQUEST_INSTRUCTION : "",
     context.modelTools?.length
@@ -914,15 +927,22 @@ export function modelMessagesFor(message: string, context: ModelContext): ModelM
       : "",
     context.modelTools?.some((tool) => tool.name === SEARCH_WEB_TOOL.name) ? SEARCH_WEB_INSTRUCTION : "",
     (context.toolFeedback ?? []).some((entry) => entry.tool === "readDocument" && entry.status === "SUCCEEDED") ? DOCUMENT_INSTRUCTION : "",
-  ].filter(Boolean).join("\n");
-  const systemInstructions = leanPrompt()
-    ? leanInstructions(instructions, {
-        employee: Boolean(context.serverContext?.sellerEmployee),
-        digest: Boolean(history.digest),
-        listing: Boolean(context.sellerListing),
-        page: (context.toolFeedback ?? []).some((entry) => entry.tool === "readWebPage"),
-      })
-    : instructions;
+  ];
+  const joined = (parts: string[]) => parts.filter(Boolean).join("\n");
+  const situation = {
+    employee: Boolean(context.serverContext?.sellerEmployee),
+    digest: Boolean(history.digest),
+    listing: Boolean(context.sellerListing),
+    page: (context.toolFeedback ?? []).some((entry) => entry.tool === "readWebPage"),
+  };
+  let systemInstructions = joined(stable ? instructions : [...instructions, ...turnInstructions]);
+  let situational = stable ? joined(turnInstructions) : "";
+  if (leanPrompt()) {
+    const all = systemInstructions;
+    systemInstructions = leanInstructions(all, stable ? { employee: false, digest: false, listing: false, page: false } : situation);
+    // leanInstructions puts the situation's own lines last: what it adds to the opening is exactly those lines.
+    if (stable) situational = joined([leanInstructions(all, situation).slice(systemInstructions.length).trim(), situational]);
+  }
   const memory = context.conversationMemory?.slice(0, MAX_CONVERSATION_MEMORY_CHARS).trim();
   return [
     { role: "system", content: systemInstructions },
@@ -930,6 +950,7 @@ export function modelMessagesFor(message: string, context: ModelContext): ModelM
     // Retrieved history is its own untrusted system block: quoted prior text must never sit in
     // the current user message where a model could read it as today's request.
     ...(memory ? [{ role: "system" as const, content: memory }] : []),
+    ...(situational ? [{ role: "system" as const, content: situational }] : []),
     { role: "user", content: contextMessage(message, context, history.earlierUserTopics, history.digest) },
     ...(context.correction ? [{ role: "system" as const, content: context.correction.slice(0, 600) }] : []),
   ];
@@ -1024,7 +1045,9 @@ export async function interpretWithModel(
   // other than the deadline. Every request is recorded so retries and fallbacks are costed.
   const inCall = fastCall();
   const fullTool = forCall(message, context) ? callTool(MODEL_TOOL) : MODEL_TOOL;
-  const answerTool = leanPrompt() ? leanAnswerTool(fullTool, Boolean(context.serverContext?.sellerEmployee)) : fullTool;
+  const answerTool = smallTalkTurn(message, context)
+    ? smallTalkTool(MODEL_TOOL)
+    : leanPrompt() ? leanAnswerTool(fullTool, Boolean(context.serverContext?.sellerEmployee)) : fullTool;
   const deadline = startedAt + Math.max(50, inCall ? Math.min(timeoutMs, CALL_ANSWER_MS) : timeoutMs);
   // With a partner model, the second attempt is the partner's: asking the same silent model again only adds waiting.
   const partnered = Boolean(partnerModelName() && gateway.fallback);
@@ -1052,7 +1075,7 @@ export async function interpretWithModel(
     try {
       issuedCalls += 1;
       call = await Promise.race([
-        proposeThroughGateway(active, messages, [...(context.modelTools ?? []), answerTool], {
+        proposeThroughGateway(active, messages, stablePrefix() ? stableToolOrder(context.modelTools ?? [], answerTool) : [...(context.modelTools ?? []), answerTool], {
           ...(inCall || (partnered && !onFallback) ? { firstWordMs: inCall ? FIRST_WORD_MS : writtenFirstWordMs(attemptModel.model) } : {}),
           signal: controller.signal,
           progress,

@@ -1,4 +1,5 @@
 import { withoutVocabularyEcho } from "../lib/voice-dialect";
+import { noteModelCall } from "./call-ledger";
 import { createHash } from "node:crypto";
 import {resolveModelProfile, type AIModelProfile} from "./model-profiles";
 import OpenAI from "openai";
@@ -693,6 +694,7 @@ export function proposeThroughGateway(
   options?: ModelCallOptions,
 ): Promise<ProposedToolCall> {
   modelGatewayCallCount += 1;
+  noteModelCall(tools.find((tool) => tool.name === "dinarConversationTurn")?.name ?? tools[0]?.name);
   const provider = gateway.providerInfo?.provider;
   if (!provider) {
     // Without provider metadata nothing can be disabled, isolated or costed: production refuses it.
