@@ -470,7 +470,7 @@ export async function executeDriverTurn(input: { conversationId: string; message
     const name = companyNameIn(input.message);
     if (!name) return notice("ما اسم الشركة؟ اكتبه في جملة واحدة مع المدينة، مثل: «سجّل شركة توصيل باسم السهم في عمان». لم يُنشأ أي تسجيل بعد.");
     const licence = licenceIn(input.message);
-    if (directOrdersEnabled() && !licence) return notice(`ما رقم رخصة الشركة؟ اكتب الجملة كاملة، مثل: «سجّل شركة توصيل باسم ${name} رخصة 12345 في عمان». تراجعه الإدارة قبل الاعتماد. لم يُنشأ أي تسجيل بعد.`);
+    if (directOrdersEnabled() && !licence) return notice(`ما رقم رخصة الشركة؟ اكتب الجملة كاملة، مثل: «سجّل شركة توصيل باسم ${name} رخصة 12345 في عمان».${autoReviewOn() ? "" : " تراجعه الإدارة قبل الاعتماد."} لم يُنشأ أي تسجيل بعد.`);
     return onboardingStep(ctx, text, "", name, licence);
   }
   if (!EMPLOYMENT_WORDS.test(text) && ONBOARD.some((pattern) => pattern.test(text))) return onboardingStep(ctx, text);
