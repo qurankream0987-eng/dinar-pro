@@ -98,7 +98,8 @@ export type NotifyEventKey =
   | "admin.webhook_errors"
   | "admin.server_errors"
   | "admin.daily_health"
-  | "admin.report_new";
+  | "admin.report_new"
+  | "admin.waiting";
 
 export type NotifyEventData = {
   inquiryId?: string;
@@ -912,6 +913,18 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     ownerOnly: true,
     title: () => "بلاغات جديدة",
     body: () => "إعلانات مبلّغ عنها بانتظار المراجعة",
+    link: () => adminSurfaceLink(),
+  },
+  // Reports, disputes and passenger transport: the only things a person still decides (DINAR_AUTO_REVIEW).
+  "admin.waiting": {
+    category: "admin",
+    legacyPushCategory: "ACCOUNT",
+    channels: ["P"],
+    priority: "normal",
+    requiredFlags: ["DINAR_PUSH_ADMIN"],
+    ownerOnly: true,
+    title: () => "أمر ينتظر قرارك",
+    body: () => "اكتب لجاسم «ما ينتظرني» لتراه وتقرر",
     link: () => adminSurfaceLink(),
   },
 };

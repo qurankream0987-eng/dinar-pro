@@ -424,11 +424,11 @@ export async function executeDriverTurn(input: { conversationId: string; message
   if (driverPending && (CONFIRM.test(text) || CANCEL.test(text))) {
     const outcome = await confirmPendingAction({ actionId: latest!.id, actorId: ctx.actorId, market: ctx.market, decision: CANCEL.test(text) ? "CANCEL" : "CONFIRM" });
     if (driverPending === "SUBMIT_DRIVER_PROFILE") {
-      if (outcome.status === "CONFIRMED" && outcome.result?.status === "PENDING_VERIFICATION") {
+      if (outcome.status === "CONFIRMED" && ["PENDING_VERIFICATION", "APPROVED"].includes(String(outcome.result?.status))) {
         // The review they said yes to names the account's number as the one buyers will see.
         if (myPlaceEnabled() && !(await driverProfileFor(ctx.actorId, ctx.market.id))?.publicPhone)
           await setDriverPublicContact({ userId: ctx.actorId, market: ctx.market, publish: true }).catch(() => undefined);
-        return statusTurn(ctx, "أُرسل طلب تسجيلك كسائق للمراجعة. ");
+        return statusTurn(ctx, outcome.result?.status === "APPROVED" ? "اكتمل تسجيلك كسائق. " : "أُرسل طلب تسجيلك كسائق للمراجعة. ");
       }
       if (outcome.status === "REVIEW_REQUIRED") {
         const profile = (await driverProfileFor(ctx.actorId, ctx.market.id))!;

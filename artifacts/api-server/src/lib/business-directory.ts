@@ -10,6 +10,7 @@
  * (business-profiles.publicBusinessPhone). Email, website, address line, legal and registration
  * data stay private. Nothing here writes, and nothing is invented: a missing price stays missing.
  */
+import { approvedByCode } from "./auto-review";
 import { and, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { businessOperatingProfiles, businessProfiles, db, users } from "@workspace/db";
 import type { EntityCardInput, EntityKind } from "@workspace/api-zod/entity-card";
@@ -138,6 +139,7 @@ export async function searchPublicBusinesses(market: Market, request: { query: s
   }
   const cards: EntityCardInput[] & { broadened?: boolean } = [];
   if (broadened) cards.broadened = true;
+  const byCode = await approvedByCode(rows.map((row) => row.identity.id));
   for (const row of rows) {
     // The storefront's own gate, re-checked per business (identity, owner, market, ACTIVE).
     const business = await publicBusiness(row.operating.id, market.id);
@@ -171,7 +173,7 @@ export async function searchPublicBusinesses(market: Market, request: { query: s
       additionalPhones: phones.slice(1, 3),
       ...(typeof profile.hours === "string" && profile.hours.trim() ? { hours: profile.hours.trim().slice(0, 120) } : {}),
       profilePath: `/business/${row.operating.id}`,
-      verified: true,
+      verified: !byCode.has(row.identity.id),
     });
   }
   return cards;

@@ -10,6 +10,7 @@
  * This level never creates orders inside Jassim, never calls a store API and never carries a payment
  * link, CliQ or cash on delivery: those stay behind site verification and partner approval.
  */
+import { autoReviewOn } from "../lib/auto-review";
 import { createHash, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { connectPublicCatalogs, db, users, type PublicCatalogItem } from "@workspace/db";
@@ -231,7 +232,7 @@ export async function previewPublicCatalog(input: { actorId: string; market: Con
         ? await tx.select({ id: connectPublicCatalogs.id }).from(connectPublicCatalogs)
           .where(and(eq(connectPublicCatalogs.marketId, input.market.id), eq(connectPublicCatalogs.hostname, input.hostname), or(inArray(connectPublicCatalogs.status, ["REJECTED", "HIDDEN"]), eq(connectPublicCatalogs.reviewReason, "WAS_REJECTED")))).limit(1)
         : [];
-      const reviewReason = refused ? "WAS_REJECTED" : waiting.length >= UNREVIEWED_STORES_PER_OWNER ? "MANY_UNREVIEWED" : null;
+      const reviewReason = refused ? "WAS_REJECTED" : !autoReviewOn() && waiting.length >= UNREVIEWED_STORES_PER_OWNER ? "MANY_UNREVIEWED" : null;
       const [created] = await tx
         .insert(connectPublicCatalogs)
         .values({ id: randomUUID(), ownerUserId: input.actorId, marketId: input.market.id, hostname: input.hostname, pageUrl: input.pageUrl, status: "PENDING_REVIEW", items, itemCount: items.length, snapshotDigest: digest, observedAt: now, reviewReason })
