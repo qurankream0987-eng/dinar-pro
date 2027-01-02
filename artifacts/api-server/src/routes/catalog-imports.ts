@@ -7,16 +7,23 @@ import express, { Router, type IRouter } from "express";
 import { requireAuth } from "../lib/auth";
 import { marketFor } from "../lib/markets";
 import { consumeRateLimit } from "../lib/auth-rate-limiter";
-import { CATALOG_IMPORT_MAX_BYTES } from "@workspace/api-zod/catalog-import";
+import { CATALOG_IMPORT_MAX_BYTES, SHEET_IMPORT_TYPES } from "@workspace/api-zod/catalog-import";
 import {
   applyCatalogImportEvent,
   catalogImportItemImage,
   createCatalogImport,
   getCatalogImport,
 } from "../lib/catalog-import/service";
-import { catalogImportEnabled } from "../lib/catalog-import/flag";
+import { catalogImportEnabled, sheetImportEnabled } from "../lib/catalog-import/flag";
 
 const router: IRouter = Router();
+/** The kind a request's body is declared as; a price-list file only while DINAR_SHEET_IMPORT is on. */
+function catalogFileType(header: string | undefined): "PDF" | "XLSX" | "CSV" | undefined {
+  const type = header?.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (type === "application/pdf") return "PDF";
+  const at = SHEET_IMPORT_TYPES.indexOf(type as (typeof SHEET_IMPORT_TYPES)[number]);
+  return at < 0 || !sheetImportEnabled() ? undefined : at === 0 ? "XLSX" : "CSV";
+}
 // G-13: every catalog-import route is 404 while DINAR_CATALOG_IMPORT is off (the default in 1.0).
 router.use((req, res, next) => {
   if (req.path.startsWith("/catalog-imports") && !catalogImportEnabled()) { res.status(404).json({ error: "Not found" }); return; }
@@ -33,7 +40,7 @@ router.post(
     res.setHeader("Retry-After", String(limited.retryAfterSeconds));
     res.status(429).json({ error: "أرسلت ملفات كثيرة خلال ساعة. حاول لاحقًا.", code: "CATALOG_RATE_LIMITED" });
   },
-  express.raw({ type: "application/pdf", limit: CATALOG_IMPORT_MAX_BYTES + 1 }),
+  express.raw({ type: (req) => catalogFileType(req.headers["content-type"]) !== undefined, limit: CATALOG_IMPORT_MAX_BYTES + 1 }),
   async (req, res) => {
     const market = await marketFor(req);
     const rawName = req.get("X-File-Name");
@@ -45,7 +52,7 @@ router.post(
     }
     const conversationId = typeof req.query.conversationId === "string" && req.query.conversationId ? req.query.conversationId.slice(0, 64) : undefined;
     const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-    const { view, created } = await createCatalogImport({ ownerId: req.actor!.id, market, conversationId, fileName, bytes });
+    const { view, created } = await createCatalogImport({ ownerId: req.actor!.id, market, conversationId, fileName, bytes, kind: catalogFileType(req.get("content-type")) ?? "PDF" });
     res.status(created ? 201 : 200).json(view);
   },
 );

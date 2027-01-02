@@ -23,6 +23,8 @@ export const BLOCKER_TEXT: Record<CatalogImportBlocker, string> = {
   AREA_MISSING: "اكتب المنطقة",
   FULFILMENT_MISSING: "اختر طريقة التسليم",
   DESCRIPTION_TOO_SHORT: "اكتب وصفًا (10 أحرف على الأقل)",
+  WHOLESALE_INVALID: "أسعار الكميات أو الحد الأدنى غير متسقة مع السعر",
+  OUT_OF_STOCK: "الكمية في الملف صفر",
 };
 
 const SKIP_TEXT: Record<string, string> = {
@@ -46,8 +48,23 @@ export const NOTE_TEXT: Record<string, (note: { page?: number; text?: string; co
   IMAGES_SKIPPED: (note) => `لم أحتفظ بـ ${note.count ?? ""} صورة من الملف لأنها تتجاوز حدّ الصور للملف الواحد؛ أضف صور هذه المنتجات من صفحة المنتج.`,
   EXPIRED: () => "مرّت 7 أيام دون مراجعة فأغلقتُ هذا الاستيراد وحذفتُ نسخة الملف. لم يُحفظ شيء لم توافق عليه؛ أرسل الملف من جديد إن أردت.",
   NO_TEXT: (note) => `صفحات بلا نص قابل للقراءة${note.text ? ` (${note.text})` : ""}؛ لم أختلق منها شيئًا.`,
+  COLUMNS_IGNORED: (note) => `أعمدة لم أعرفها فلم أستخدمها: ${note.text ?? ""}.`,
+  ROWS_SKIPPED: (note) => `قرأت أول 500 منتج، وبقي ${note.count ?? ""} لم أقرأه. أرسل الباقي في ملف آخر.`,
+  WHOLESALE_NO_QUANTITY: (note) => `${note.count ?? ""} سعر جملة بلا كمية واضحة، فلم أستخدمه. سمِّ العمود بالكمية مثل «سعر 10+».`,
   OCR_PAGES: (note) => `قرأت ${note.count ?? ""} صفحة ممسوحة ضوئيًا (${note.text ?? ""}) بالتعرّف على النص؛ راجع أسماءها وأسعارها قبل النشر.`,
 };
+
+/** The supplier's own terms under a product: «10+: 4.000 · أقل طلب 5 · المتوفر 200». */
+export function tradeText(trade: CatalogImportItemView["trade"]) {
+  if (!trade) return "";
+  return [
+    ...(trade.tiers ?? []).map((tier) => `${tier.minQuantity}+ بسعر ${tier.unitPrice}`),
+    trade.minOrder ? `أقل طلب ${trade.minOrder}` : "",
+    trade.stock !== undefined ? `المتوفر ${trade.stock}` : "",
+    trade.unit ? `الوحدة: ${trade.unit}` : "",
+    trade.barcode ? `الباركود ${trade.barcode}` : "",
+  ].filter(Boolean).join(" · ");
+}
 
 export const pendingItems = (view: CatalogImportView) => view.items.filter((item) => item.state === "PENDING");
 export const readyItems = (view: CatalogImportView) => pendingItems(view).filter((item) => item.blockers.length === 0);

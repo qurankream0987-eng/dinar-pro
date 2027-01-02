@@ -11,8 +11,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CatalogImportView } from "@workspace/api-zod/catalog-import";
 import { normalizeMessage } from "../src/features/ai/ai-api";
 import { CatalogImportCard } from "../src/features/ai/catalog-import/CatalogImportCard";
-import { catalogPdfProblem, isCatalogPdf } from "../src/features/ai/catalog-import/upload";
-import { BLOCKER_TEXT, NOTE_TEXT, baseAmount, defaultSelection, normalizeAmountInput, previewOffer, priceText, publishConfirmText, readyItems, reportText, savableSelection } from "../src/features/ai/catalog-import/catalog-import-model";
+import { catalogPdfProblem, isCatalogPdf, isPriceSheet } from "../src/features/ai/catalog-import/upload";
+import { BLOCKER_TEXT, NOTE_TEXT, baseAmount, defaultSelection, normalizeAmountInput, previewOffer, priceText, publishConfirmText, readyItems, reportText, savableSelection, tradeText } from "../src/features/ai/catalog-import/catalog-import-model";
 
 const item = (id: string, extra: Record<string, unknown> = {}) => ({
   id,
@@ -162,4 +162,12 @@ test("PDF-UI-9 publication needs what a listing needs; refusals carry the listin
   const text = reportText({ published: [], saved: [], skipped: [{ itemId: "a", name: "برغر", reasons: ["PUBLISH_REFUSED"], message: "أكمل خصائص العرض المطلوبة: الحالة" }] });
   assert.match(text, /«برغر» \(رُفض النشر، أكمل خصائص العرض المطلوبة: الحالة\)/);
   assert.doesNotMatch(text, /PUBLISH_REFUSED/);
+});
+
+test("a price-list file: recognised by name, and the supplier's terms are written out", () => {
+  assert.ok(isPriceSheet(new File(["x"], "أسعار.XLSX")));
+  assert.ok(isPriceSheet(new File(["x"], "list.csv", { type: "application/vnd.ms-excel" })));
+  assert.ok(!isPriceSheet(new File(["x"], "menu.pdf")));
+  assert.equal(tradeText({ tiers: [{ minQuantity: 10, unitPrice: "2.9" }], minOrder: 5, stock: 200 }), "10+ بسعر 2.9 · أقل طلب 5 · المتوفر 200");
+  assert.equal(tradeText(undefined), "");
 });

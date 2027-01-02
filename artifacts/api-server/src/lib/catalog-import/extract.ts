@@ -67,7 +67,7 @@ const CURRENCIES: Array<[string, string]> = [
   ["LIRA", "ليرة|lira"],
 ];
 const CURRENCY_ALT = CURRENCIES.map(([, pattern]) => `(?:${pattern})`).join("|");
-function currencyOf(raw: string): string | undefined {
+export function currencyOf(raw: string): string | undefined {
   const text = raw.trim();
   for (const [code, pattern] of CURRENCIES) if (new RegExp(`^(?:${pattern})$`, "i").test(text)) return code;
   return undefined;

@@ -603,6 +603,11 @@ export async function createListingForActor(
           rating: 0,
           reviewCount: 0,
           ...(previous.options ? { options: previous.options } : {}),
+          // Quantity prices read from the supplier's file: the form that adds the photo does not carry them.
+          ...(body.wholesaleTiers === undefined && previous.wholesaleTiers && !wholesaleTermsProblem({ tiers: previous.wholesaleTiers as { minQuantity: number; unitPrice: string }[], pricingMode: behavior.pricingMode, unitPriceMinor: behavior.unitPriceMinor, scale: market.minorUnitScale })
+            ? { wholesaleTiers: previous.wholesaleTiers }
+            : {}),
+          ...(body.minOrderQuantity === undefined && previous.minOrderQuantity ? { minOrderQuantity: previous.minOrderQuantity } : {}),
           catalogImport: previous.catalogImport,
           __publishFingerprint: fingerprint,
         },

@@ -34,7 +34,7 @@ import type {
 import { ChatComposer, type ReasoningEffort } from "@/features/ai/ChatComposer";
 import { publishCardSync, useCardSync } from "@/features/ai/card-sync";
 import { isChatVideoFile, uploadChatVideo, uploadListingPhoto, uploadVisualSearchPhoto } from "@/features/listing-photo-upload";
-import { isCatalogPdf, uploadCatalogPdf, uploadDocumentPdf } from "@/features/ai/catalog-import/upload";
+import { isCatalogPdf, isPriceSheet, uploadCatalogPdf, uploadDocumentPdf } from "@/features/ai/catalog-import/upload";
 import { DEFAULT_PHOTO_SEARCH_MESSAGE, NEUTRAL_PHOTO_MESSAGE, NEUTRAL_PHOTOS_MESSAGE, isSearchPhoto, markSearchPhoto, saleRequested } from "@/features/ai/visual-search-photo";
 import { CardContinuityProvider, migrateCardContinuityScope } from "@/features/ai/surface/card-continuity";
 import {
@@ -380,6 +380,7 @@ export default function AiPage() {
   const [catalogImportOn, setCatalogImportOn] = useState(false);
   // «جاسم يقرأ PDF» (DINAR_PDF_READ): any PDF is read and can be asked about.
   const [pdfReadOn, setPdfReadOn] = useState(false);
+  const [sheetImportOn, setSheetImportOn] = useState(false);
   const [liveOffered, setLiveOffered] = useState(false);
   const [calling, setCalling] = useState(false);
   const [callMuted, setCallMuted] = useState(false);
@@ -399,10 +400,11 @@ export default function AiPage() {
     let alive = true;
     fetch("/api/auth/me", { credentials: "include" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((data: { catalogImport?: boolean; pdfRead?: boolean } | null) => {
+      .then((data: { catalogImport?: boolean; pdfRead?: boolean; sheetImport?: boolean } | null) => {
         if (!alive) return;
         setCatalogImportOn(data?.catalogImport === true);
         setPdfReadOn(data?.pdfRead === true);
+        setSheetImportOn(data?.sheetImport === true);
       })
       .catch(() => undefined);
     return () => { alive = false; };
@@ -1925,6 +1927,11 @@ export default function AiPage() {
       setDraft("");
       return;
     }
+    const sheet = selectedPhotos.find(isPriceSheet);
+    if (sheet) {
+      await submitCatalogPdf(sheet);
+      return;
+    }
     const pdf = selectedPhotos.find(isCatalogPdf);
     if (pdf) {
       await (pdfReadOn ? submitDocumentPdf(pdf, draft.trim()) : submitCatalogPdf(pdf));
@@ -2752,6 +2759,7 @@ export default function AiPage() {
     <ChatComposer
       allowCatalogPdf={catalogImportOn}
       pdfRead={pdfReadOn}
+      sheetImport={sheetImportOn}
       calling={calling}
       signedIn={Boolean(user)}
       onCall={!accountLoading && liveOffered && !calling ? startLive : undefined}

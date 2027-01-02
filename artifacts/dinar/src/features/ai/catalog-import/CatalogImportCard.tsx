@@ -34,6 +34,7 @@ import {
   reportText,
   savableSelection,
   publishConfirmText,
+  tradeText,
 } from "./catalog-import-model";
 
 type Props = { importId: string; active?: boolean };
@@ -147,7 +148,7 @@ export function CatalogImportCard({ importId, active = true }: Props) {
         <div className="min-w-0 flex-1">
           <h3 className="truncate font-bold" title={view.fileName}>{view.fileName}</h3>
           <p className="text-xs text-muted-foreground">
-            {view.pageCount} {view.pageCount === 1 ? "صفحة" : "صفحات"} · {pending.length} بانتظار المراجعة · {ready.length} جاهز للنشر · {published} منشور · عملة سوقك {view.marketCurrency}
+            {view.pageCount} {/\.(?:xlsx|csv)$/i.test(view.fileName) ? "ورقة" : view.pageCount === 1 ? "صفحة" : "صفحات"} · {pending.length} بانتظار المراجعة · {ready.length} جاهز للنشر · {published} منشور · عملة سوقك {view.marketCurrency}
           </p>
         </div>
         {view.status !== "REVIEW" && (
@@ -209,6 +210,7 @@ export function CatalogImportCard({ importId, active = true }: Props) {
               <ItemTile
                 item={item}
                 importId={view.id}
+                fileName={view.fileName}
                 currency={view.marketCurrency}
                 open={open}
                 busy={busy}
@@ -223,6 +225,7 @@ export function CatalogImportCard({ importId, active = true }: Props) {
                 }
                 onEdit={() => setEditing(item.id)}
                 onRemove={() => void send({ type: "REMOVE", itemId: item.id })}
+                onRetailOnly={() => void send({ type: "EDIT", itemId: item.id, patch: { withoutWholesale: true } })}
                 onRestore={() => void send({ type: "RESTORE", itemId: item.id })}
               />
             )}
@@ -379,6 +382,7 @@ function LiveProductCard({ listingId }: { listingId: string }) {
 function ItemTile(props: {
   item: CatalogImportItemView;
   importId: string;
+  fileName: string;
   currency: string;
   open: boolean;
   busy: boolean;
@@ -386,6 +390,7 @@ function ItemTile(props: {
   onToggle: (on: boolean) => void;
   onEdit: () => void;
   onRemove: () => void;
+  onRetailOnly: () => void;
   onRestore: () => void;
 }) {
   const { item, open, busy } = props;
@@ -425,8 +430,9 @@ function ItemTile(props: {
             {group.values.map((value) => (value.price && value.price.amount ? `${value.label} (${group.kind === "ADDON" || !group.pricedVariants ? "+" : ""}${value.price.amount})` : value.label)).join("، ")}
           </p>
         ))}
+        {item.trade && <p className="break-words text-xs" data-testid="catalog-import-trade">{tradeText(item.trade)}</p>}
         <p className="text-[11px] text-muted-foreground">
-          من الصفحة {item.source.page}
+          {/\.(?:xlsx|csv)$/i.test(props.fileName) ? "من الورقة" : "من الصفحة"} {item.source.page}
           {item.section ? ` · ${item.section}` : ""}
           {item.edited ? " · عدّلتَه" : ""}
         </p>
@@ -438,6 +444,11 @@ function ItemTile(props: {
               </li>
             ))}
           </ul>
+        )}
+        {open && pending && item.blockers.includes("WHOLESALE_INVALID") && (
+          <Button size="sm" variant="secondary" disabled={busy} onClick={props.onRetailOnly} data-testid="catalog-import-retail-only">
+            اعتمد سعر القطعة فقط
+          </Button>
         )}
         {item.duplicate && pending && (
           <p className="text-[11px] text-amber-800 dark:text-amber-200" data-testid="catalog-import-duplicate">
