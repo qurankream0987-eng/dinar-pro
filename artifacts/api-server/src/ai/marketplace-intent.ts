@@ -119,7 +119,7 @@ export function hasExplicitMarketplaceSearchIntent(message: string): boolean {
   const normalized = normalizeMarketplaceText(stripCorrectionPrefix(message));
   if (/(?:رصيد(?:ي|\s+حسابي)|(?:باقي|متبقي)\s+(?:ب|في\s+)?حسابي)/u.test(normalized)) return false;
   // «ابحث في الإنترنت / في جوجل …»: a web request, never a marketplace search.
-  if (/(?:^|\s)(?:في|على|علي|ب|من)\s*(?:ال)?(?:انترنت|نت|ويب|قوقل|جوجل|google|web|internet)(?:\s|$)/iu.test(normalized)) return false;
+  if (/(?:^|\s)(?:في|على|علي|ب|من)\s*(?:ال)?(?:انترنت|نت|ويب|قوقل|جوجل|google|web|internet)(?![\p{L}\p{N}])/iu.test(normalized)) return false;
   // «لا قصدي للكويت تحديدًا», «في عمّان بالذات»: a place qualifying what was just discussed, not an
   // item to search for (results on screen are narrowed by the display floor; otherwise the model answers).
   if (/^(?:لل|ل|في\s+|ب)(?:ال)?[^\s\d]{2,24}(?:\s+(?:تحديدا|بالذات|فقط|بس|خصوصا))?$/u.test(normalized.replace(/[ًٌٍَُِّْ]/gu, ""))) return false;

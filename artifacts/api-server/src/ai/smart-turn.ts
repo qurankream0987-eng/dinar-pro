@@ -83,6 +83,7 @@ import { myPlaceEnabled, savedPlace } from "../lib/my-place";
 import { ASKS_ADVICE } from "./marketplace-intent";
 import { needCoverage, needTokens } from "../lib/demand-normalization";
 import { asksForPlace, FIND_PLACES_TOOL, findPlaces, type FoundPlace, placesEnabled, placesFeedback, withPlaces } from "./places";
+import { promisesWebSearch, webSearchQuery } from "./web-request";
 import { researchFeedback, researchSourcesLine, runWebResearch, SEARCH_WEB_TOOL, webSearchEnabled } from "./web-research";
 import { linkedUrl, readWebPage, webReadEnabled, WEB_READ_FAILURE_TEXT, type WebPage } from "./web-reader";
 import { documentForTurn, type DocumentExcerpts } from "../lib/pdf-read/document";
@@ -2564,9 +2565,28 @@ export async function executeModelFallback(
       currentReservationSettled = false;
       return true;
     };
+    const research = async (args: unknown) => {
+      input.onToolSelected?.(SEARCH_WEB_TOOL.name);
+      const outcome = await runWebResearch(args, { actorId: input.actorId!, conversationId: input.conversationId, marketId: input.market.id, turnId: input.currentMessageId ?? randomUUID() }, deadlineAt);
+      logger.info({ event: "jassim_web_research", status: outcome.status, ...(outcome.status === "SUCCEEDED" ? { pages: outcome.pages.length, snippets: outcome.snippets.length } : { code: outcome.code }) }, "web research");
+      if (outcome.status === "SUCCEEDED") {
+        researchPages = outcome.pages;
+        researchImages = outcome.images;
+        toolFeedback.push({ tool: SEARCH_WEB_TOOL.name, status: "SUCCEEDED", result: researchFeedback(outcome) });
+      } else toolFeedback.push({ tool: SEARCH_WEB_TOOL.name, status: outcome.status, code: outcome.code });
+      // After it the model is offered no further tools, so nothing in a result page can lead to an action.
+      loopContext.modelTools = [];
+    };
+    const canSearchWeb = () => Boolean(input.actorId) && Boolean(loopContext.modelTools?.some((tool) => tool.name === SEARCH_WEB_TOOL.name));
+    // Asked for in plain words, the web search is run by code and the model only answers from it.
+    const askedOfWeb = !resumedContinuation && !documentRead && canSearchWeb() ? webSearchQuery(input.message) : undefined;
+    if (askedOfWeb) {
+      toolCallCount += 1;
+      await research({ query: askedOfWeb });
+    }
     // Advice about a named item starts from what the market has, so its cards come with the advice whatever the model does.
     // The item itself must be in what was found: «شو أفضل وقت للرياضة؟» brings no cards. The model may still search.
-    if (adviceByModel() && !resumedContinuation && availableTools.some((tool) => tool.name === "searchListings"))
+    if (!askedOfWeb && adviceByModel() && !resumedContinuation && availableTools.some((tool) => tool.name === "searchListings"))
       try {
         const searches = advisedSearches(input.message);
         for (const query of searches) {
@@ -2602,7 +2622,17 @@ export async function executeModelFallback(
         usageNote ??= await nearLimitFor(owner, resource);
 
       const request = drafted.outcome.ok ? drafted.outcome.toolRequest : undefined;
-      if (!request) break;
+      if (!request) {
+        // «سأبحث لك الآن» with no search behind it: the search it promises is run, and the model answers from it.
+        const reply = drafted.outcome.ok ? drafted.outcome.turn?.conversationalReply ?? "" : "";
+        if (!canSearchWeb() || lastSearchResult || lastPreparedResult || !promisesWebSearch(reply) || toolCallCount >= limits.maxToolCalls || Date.now() >= deadlineAt) break;
+        if (!(await reserveRound(`${toolCallCount}:promised-web`))) break;
+        toolCallCount += 1;
+        const before = context.history?.filter((entry) => entry.actor === "USER").at(-1)?.body ?? "";
+        const words = input.message.trim();
+        await research({ query: webSearchQuery(words) ?? (words.split(/\s+/u).length < 4 ? `${before} ${words}` : words).trim().slice(0, 200) });
+        continue;
+      }
       if (toolCallCount >= limits.maxToolCalls) {
         toolLoopStopReason = "CALL_LIMIT";
         break;
@@ -2656,15 +2686,7 @@ export async function executeModelFallback(
       // General web research: same call limit, deadline and per-round metering as every read. After
       // it, the model is offered no further tools, so nothing in a result page can lead to an action.
       if (request.name === SEARCH_WEB_TOOL.name && webSearchEnabled() && input.actorId) {
-        input.onToolSelected?.(request.name);
-        const outcome = await runWebResearch(args, { actorId: input.actorId, conversationId: input.conversationId, marketId: input.market.id, turnId: input.currentMessageId ?? randomUUID() }, deadlineAt);
-        logger.info({ event: "jassim_web_research", status: outcome.status, ...(outcome.status === "SUCCEEDED" ? { pages: outcome.pages.length, snippets: outcome.snippets.length } : { code: outcome.code }) }, "web research");
-        if (outcome.status === "SUCCEEDED") {
-          researchPages = outcome.pages;
-          researchImages = outcome.images;
-          toolFeedback.push({ tool: SEARCH_WEB_TOOL.name, status: "SUCCEEDED", result: researchFeedback(outcome) });
-        } else toolFeedback.push({ tool: SEARCH_WEB_TOOL.name, status: outcome.status, code: outcome.code });
-        loopContext.modelTools = [];
+        await research(args);
         continue;
       }
 
