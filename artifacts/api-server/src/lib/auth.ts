@@ -63,6 +63,7 @@ import {
   AUTH_RATE_LIMIT_SCOPE,
   createAuthRateLimitMiddleware,
   consumeRateLimit,
+  signupAddress,
 } from "./auth-rate-limiter";
 import { newEmailVerificationCode, sendResendEmail } from "./resend-email";
 import { renderVerificationEmail } from "./resend-notifications";
@@ -112,8 +113,18 @@ const phoneVerificationRequired = () =>
  */
 export const phoneVerificationDeferred = () =>
   process.env.DINAR_PHONE_VERIFICATION_MODE === "DEFERRED_WITH_VERIFIED_EMAIL";
+/**
+ * Owner decision 2027-01-02 («اجعل التسجيل برقم الهاتف والاسم وكلمة السر متاحًا ولكن من غير تحقق»):
+ * DINAR_PHONE_SIGNUP_UNVERIFIED=true (off by default) opens sign-up and sign-in with a name, a phone and a password,
+ * without a code. The phone stays unverified and never links to another account; Google stays as it is. An address
+ * may open SIGNUPS_PER_ADDRESS_A_DAY such accounts. Switched off again, those accounts cannot sign in until verified.
+ */
+export const phoneSignupUnverified = () => process.env.DINAR_PHONE_SIGNUP_UNVERIFIED?.trim().toLowerCase() === "true";
+export const SIGNUPS_PER_ADDRESS_A_DAY = 10;
+/** Whether the phone forms ask for a code. */
+const phoneCodeAsked = () => phoneVerificationRequired() && !phoneSignupUnverified();
 export function canIssueSession(user: { phoneVerified: boolean; emailVerifiedAt: Date | null }): boolean {
-  if (!phoneVerificationRequired() || user.phoneVerified) return true;
+  if (!phoneCodeAsked() || user.phoneVerified) return true;
   return phoneVerificationDeferred() && user.emailVerifiedAt !== null;
 }
 export const digest = (value: string) =>
@@ -175,7 +186,7 @@ export const sessionMiddleware: RequestHandler = async (req, res, next) => {
           eq(sessions.id, digest(token)),
           gt(sessions.expiresAt, new Date()),
           inArray(users.status, [...SESSION_STATUSES]),
-          !phoneVerificationRequired()
+          !phoneCodeAsked()
             ? undefined
             : phoneVerificationDeferred()
               ? or(eq(users.phoneVerified, true), isNotNull(users.emailVerifiedAt))
@@ -295,10 +306,10 @@ router.get("/auth/me", async (req, res): Promise<void> => {
     ...(req.actor ? {} : { marketChosen: typeof cookieMarketId === "string" && cookieMarketId === market.id, guestDefaultMarketId: guestDefaultMarket() }),
     // Whether a new account can be created with a phone number (SMS available, or development).
     // False in deferred mode: new accounts are created with Google instead.
-    phoneSignup: !phoneVerificationRequired() || getPhoneVerificationProvider() !== undefined,
+    phoneSignup: !phoneCodeAsked() || getPhoneVerificationProvider() !== undefined,
     // Whether sign-up and sign-in ask for a phone code (false in development, or in Acceptance
     // with DINAR_ACCEPTANCE_PHONE_VERIFICATION_OFF). It grants nothing; the server decides.
-    phoneVerification: phoneVerificationRequired(),
+    phoneVerification: phoneCodeAsked(),
     // G-13: whether the client may offer PDF catalog upload (DINAR_CATALOG_IMPORT, off by default).
     catalogImport: catalogImportEnabled(),
     sheetImport: sheetImportEnabled(),
@@ -599,6 +610,14 @@ router.post("/auth/register", registrationLimit, async (req, res) => {
     if (!confirmed) { res.status(400).json({ error: "اكتب رقم الهاتف مرتين بالشكل نفسه" }); return; }
     emailSignup = ticket.email;
   }
+  // No code proves this phone: what bounds invented accounts is the address they come from.
+  if (phoneVerificationRequired() && phoneSignupUnverified() && !emailSignup && !b.verificationToken) {
+    const limited = await consumeRateLimit([{ scope: AUTH_RATE_LIMIT_SCOPE.signupAddressDay, value: signupAddress(req.ip || req.socket.remoteAddress || "") }], 86_400, SIGNUPS_PER_ADDRESS_A_DAY);
+    if (limited) {
+      res.set("Retry-After", String(limited.retryAfterSeconds)).status(429).json({ error: "أُنشئت حسابات كثيرة من شبكتك اليوم. سجّل عبر Google، أو حاول غدًا.", code: "SIGNUP_ADDRESS_LIMIT" });
+      return;
+    }
+  }
   const passwordHash = await hashPassword(b.password);
   const user = await db.transaction(async (tx) => {
     const now = new Date();
@@ -608,7 +627,7 @@ router.post("/auth/register", registrationLimit, async (req, res) => {
     } else if (b.verificationToken) {
       if (!(await consumePhoneVerification(tx, b.verificationToken, phone.normalizedPhone, now))) return { kind: "unverified" as const };
       phoneVerified = true;
-    } else if (phoneVerificationRequired()) {
+    } else if (phoneCodeAsked()) {
       return { kind: "unverified" as const };
     }
 
@@ -880,7 +899,7 @@ router.post("/auth/login", loginLimit, async (req, res): Promise<void> => {
   // phone can learn that a number has an account, so sign-in keeps one answer for both mistakes. Where it
   // asks for none, sign-up tells it already and sign-in may be exact. The limits above bound the guessing.
   if (!user || !valid) {
-    if (phoneVerificationRequired()) res.status(401).json({ error: "رقم الهاتف أو كلمة المرور غير صحيحة. راجع رمز الدولة والرقم ثم كلمة المرور." });
+    if (phoneCodeAsked()) res.status(401).json({ error: "رقم الهاتف أو كلمة المرور غير صحيحة. راجع رمز الدولة والرقم ثم كلمة المرور." });
     else if (!user) res.status(401).json({ error: "لا يوجد حساب بهذا الرقم. تأكد من الرقم ورمز الدولة، أو أنشئ حسابًا جديدًا.", code: "PHONE_NOT_REGISTERED", field: "phoneNumber" });
     else res.status(401).json({ error: "كلمة المرور غير صحيحة", code: "WRONG_PASSWORD", field: "password" });
     return;

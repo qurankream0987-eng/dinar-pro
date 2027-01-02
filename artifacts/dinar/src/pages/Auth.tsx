@@ -433,7 +433,7 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
             <p className="text-xs text-muted-foreground">
               {phoneVerificationEnabled
                 ? "نتحقق من ملكية رقم الهاتف قبل إنشاء الحساب."
-                : "رمز التحقق متوقف في هذه البيئة التجريبية؛ ستبقى بعض الصلاحيات التي تتطلب رقمًا موثقًا محدودة."}
+                : "لا نرسل رمزًا إلى هاتفك الآن. تأكد من رقمك واحفظ كلمة المرور."}
             </p>
           )}
 
