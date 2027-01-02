@@ -191,16 +191,30 @@ export async function submitDriverProfile(input: { userId: string; market: Marke
       .where(eq(driverProfiles.id, profile.id))
       .returning();
     await audit(tx, profile.marketId, input.userId, "DRIVER_PROFILE_SUBMITTED", { driverProfileId: profile.id });
-    if (!autoReviewOn() || (await driverPhoneProblem(tx, updated!))) return updated!;
-    // Parcels only: passenger transport has its own review (partner-registry.ts) and stays with a person.
-    const [approved] = await tx
-      .update(driverProfiles)
-      .set({ status: "APPROVED", version: updated!.version + 1, updatedAt: new Date() })
-      .where(eq(driverProfiles.id, profile.id))
-      .returning();
-    await audit(tx, profile.marketId, input.userId, "DRIVER_PROFILE_APPROVED", { driverProfileId: profile.id, from: "PENDING_VERIFICATION", by: "AUTO_REVIEW" });
-    return approved!;
+    return (await approveByCode(tx, updated!)) ?? updated!;
   });
+}
+
+/** A request sent before approval by code was switched on, or before its phone was fixed, is decided when its driver asks. */
+export async function decideWaitingDriver(userId: string, marketId: string): Promise<void> {
+  if (!autoReviewOn()) return;
+  await db.transaction(async (tx) => {
+    const [profile] = await tx.select().from(driverProfiles).where(and(eq(driverProfiles.userId, userId), eq(driverProfiles.marketId, marketId))).for("update");
+    const [owner] = await tx.select({ status: users.status }).from(users).where(eq(users.id, userId));
+    if (profile?.status === "PENDING_VERIFICATION" && owner?.status === "ACTIVE" && !missingDriverFields(profile, { id: marketId }).length) await approveByCode(tx, profile);
+  });
+}
+
+async function approveByCode(tx: any, profile: DriverProfileRow): Promise<DriverProfileRow | undefined> {
+  if (!autoReviewOn() || (await driverPhoneProblem(tx, profile))) return undefined;
+  // Parcels only: passenger transport has its own review (partner-registry.ts) and stays with a person.
+  const [approved] = await tx
+    .update(driverProfiles)
+    .set({ status: "APPROVED", version: profile.version + 1, updatedAt: new Date() })
+    .where(eq(driverProfiles.id, profile.id))
+    .returning();
+  await audit(tx, profile.marketId, profile.userId, "DRIVER_PROFILE_APPROVED", { driverProfileId: profile.id, from: "PENDING_VERIFICATION", by: "AUTO_REVIEW" });
+  return approved;
 }
 
 /** Why the account's phone does not allow an approval, or undefined. */
