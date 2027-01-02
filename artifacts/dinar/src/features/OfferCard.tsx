@@ -67,6 +67,11 @@ function OfferIntegrityBadges({ offerId, summary }: { offerId: string; summary?:
             {tier.minQuantity}+ قطعة: <span dir="ltr" className="ms-1">{tier.unitPrice}</span>
           </span>
         ))}
+        {summary.tradersOnly && (
+          <span className="text-2xs text-muted-foreground" data-testid={`offer-traders-only-${offerId}`}>
+            يظهر لأصحاب ملف نشاط تجاري
+          </span>
+        )}
       </div>
     );
   }

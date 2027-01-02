@@ -29,6 +29,8 @@ export function bulkIntentOf(message: string): { quantity: number; query: string
   return null;
 }
 
+export const TRADERS_ONLY_LINE = "يوجد سعر جملة لأصحاب ملف نشاط تجاري. قل «عندي متجر» لإنشائه، دون سجل موثّق.";
+
 const lineOf = (quote: BulkQuote, index: number, quantity: number) => {
   const limits = [quote.short !== null ? `المتوفر ${quote.short} فقط` : null, quote.minimum > quantity ? `أقل كمية ${quote.minimum}` : null].filter(Boolean).join("، ");
   return `${index + 1}. ${quote.seller}${quote.area ? ` (${quote.area})` : ""}: ${quote.total} ${quote.currency} للكل، ${quote.unit} للقطعة${quote.tier ? " بسعر الجملة" : ""}${quote.delivery ? "، يوصّل" : ""}${limits ? `، ${limits}` : ""}.`;
@@ -38,11 +40,12 @@ export async function executeBulkCompareTurn(input: { message: string; market: M
   if (!bulkCompareOn(env)) return null;
   const intent = bulkIntentOf(input.message);
   if (!intent) return null;
-  const { ranked, looked } = await bulkCompare({ market: input.market, viewerId: input.actorId, ...intent });
+  const { ranked, looked, tradersOnly } = await bulkCompare({ market: input.market, viewerId: input.actorId, ...intent });
   const title = ranked.length ? `${intent.quantity} ${intent.query}: ${ranked.length === 1 ? "مورد واحد" : `${ranked.length} موردين`} من الأرخص` : `لم أجد موردًا لـ«${intent.query}» بسعر معلن`;
   const lines = ranked.length
     ? [...ranked.map((quote, index) => lineOf(quote, index, intent.quantity)), "السعر من صفحة كل بائع الآن، وأجرة التوصيل ليست ضمنه."]
     : [looked ? "وجدت عروضًا بلا سعر ثابت؛ اسأل البائع أو قدّم عرض سعر." : "جرّب اسمًا آخر للمنتج."];
+  if (tradersOnly) lines.push(`${lines.pop()} ${TRADERS_ONLY_LINE}`);
   const control = ProductControlPayload.parse({ view: "CONTROL_NOTICE", tone: ranked.length ? "INFO" : "UNAVAILABLE", title, lines: lines.slice(0, 6) });
   return { tool: "productControl", version: 1, result: { kind: "SURFACE", surface: "CONTROL_NOTICE", resultSetId: randomUUID(), prompt: [title, ...lines].join(" "), query: {}, listings: [], control } };
 }

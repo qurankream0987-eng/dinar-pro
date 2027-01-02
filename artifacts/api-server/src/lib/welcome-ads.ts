@@ -35,6 +35,7 @@ import { interestMatch, interestProfile } from "./ad-interests";
 import { adAudienceFor, frequencyCappedPromotions, notFrequencyCapped } from "./ads/ad-audience";
 import { listingsStoppedByReview } from "./ads/ad-review-store";
 import type { marketFor } from "./markets";
+import { seesQuantityPrices } from "./trader-prices";
 import { listingPromotedOffer, type PromotedOffer } from "./ads/promoted-offer";
 type Market = Awaited<ReturnType<typeof marketFor>>;
 
@@ -148,7 +149,7 @@ async function cardsFor(market: Market, rows: { slot: number; listingId: string;
           now,
         }).catch(() => undefined)
       : undefined;
-    const offer = listingPromotedOffer(found.offer, market);
+    const offer = listingPromotedOffer(found.offer, market, seesQuantityPrices(found.offer.sellerId) ? null : "DISCOUNT");
     out.push({
       slot: row.slot,
       listingId: row.listingId,
