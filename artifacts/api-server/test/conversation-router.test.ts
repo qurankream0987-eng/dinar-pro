@@ -212,7 +212,7 @@ test("the model always receives the whole server guidance, with providers and au
     assert.ok(json.length <= MAX_SERVER_CONTEXT, `${countryCode}: ${json.length} > ${MAX_SERVER_CONTEXT}`);
     const parsed = JSON.parse(json);
     assert.equal(parsed.providers.externalDelivery, "NOT_CONFIGURED");
-    assert.equal(parsed.providers.payments, "SIMULATION_ONLY");
+    assert.match(parsed.providers.payments, /pays the seller directly/, "what really happens, not a test");
     assert.equal(parsed.authority.highImpact, "EXPLICIT_USER_CONFIRMATION_REQUIRED");
     assert.ok(json.indexOf('"providers"') < json.indexOf('"capabilities"'));
   }
