@@ -54,7 +54,7 @@ router.get("/admin/integrations/readiness", requireAuth, requireAdmin, async (re
     })),
     ai: describeAIModelReadiness(),
     aiUsagePolicy: { approved: policy.approved, version: (policy as { version?: number }).version ?? null },
-    aiSpend: { ...(await aiSpendSummary(policy)), required: spendRequired() },
+    aiSpend: { ...(await aiSpendSummary(policy, new Date(), market.id)), required: spendRequired() },
     billing,
     retention: { approved: retentionPolicy().approved },
   });

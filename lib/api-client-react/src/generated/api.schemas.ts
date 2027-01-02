@@ -1258,6 +1258,18 @@ export const ReadinessStatusChecksPremiumAds = {
   unchecked: 'unchecked',
 } as const;
 
+/**
+ * Informational only, present together with premiumAds; over_cap = an Arab market other than Jordan may spend more on the model than the owner's monthly cap. Never affects readiness.
+ */
+export type ReadinessStatusChecksMarketSpend = typeof ReadinessStatusChecksMarketSpend[keyof typeof ReadinessStatusChecksMarketSpend];
+
+
+export const ReadinessStatusChecksMarketSpend = {
+  capped: 'capped',
+  over_cap: 'over_cap',
+  unchecked: 'unchecked',
+} as const;
+
 export type ReadinessStatusChecks = {
   database: ReadinessStatusChecksDatabase;
   migrations: ReadinessStatusChecksMigrations;
@@ -1268,6 +1280,8 @@ export type ReadinessStatusChecks = {
   push?: ReadinessStatusChecksPush;
   /** Informational only, present only while DINAR_PREMIUM_ADS_GATE is on; no_plan_available = the gate is on and an open market sells no active Jassim Go or Jassim Pro plan. Never affects readiness. */
   premiumAds?: ReadinessStatusChecksPremiumAds;
+  /** Informational only, present together with premiumAds; over_cap = an Arab market other than Jordan may spend more on the model than the owner's monthly cap. Never affects readiness. */
+  marketSpend?: ReadinessStatusChecksMarketSpend;
 };
 
 export interface ReadinessStatus {

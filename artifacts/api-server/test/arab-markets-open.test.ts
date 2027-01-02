@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, like } from "drizzle-orm";
 import { db, markets, pool, promotionProducts, users } from "@workspace/db";
 import { convertedAdPriceMinor } from "../src/lib/ads/sandbox-ad-prices";
-import { NO_CEILING_SPEND_MICROS, openArabMarkets } from "../src/lib/arab-markets-open";
+import { MARKET_MONTHLY_SPEND_MICROS, openArabMarkets } from "../src/lib/arab-markets-open";
 import { getCommercialPolicy, startedMarkets } from "../src/lib/commercial-policy";
 import { marketLegalCapabilityOverview } from "../src/lib/d16-readiness";
 import { ARAB_MARKET_IDS } from "../src/lib/market-technical-readiness";
@@ -32,18 +32,20 @@ test("AO-1 a JOD price converts to a price a person reads easily, never below on
   assert.equal(convertedAdPriceMinor(0.01, 0.5, 3), 100, "never below a tenth of a unit");
 });
 
-test("AO-2 opens every Arab market, shares Jordan's AI policy with no ceiling, writes converted prices and records no legal approval", async () => {
+test("AO-2 opens every Arab market, shares Jordan's AI policy under a cap of its own, writes converted prices and records no legal approval", async () => {
   const present = before.map((row) => row.id);
   assert.ok(present.includes("SA") && present.includes("EG") && present.includes("IQ"), "the seed holds the Arab markets");
+  const jordanBefore = (await getCommercialPolicy("JO")).aiUsage;
   const report = await openArabMarkets(adminId, ENV);
   assert.ok(report.opened.includes("SA") && report.opened.includes("EG"));
   const open = await db.select().from(markets).where(inArray(markets.id, present));
   assert.ok(open.every((row) => row.isActive && ["ACTIVE", "LIMITED"].includes(row.status)), "all open");
 
   const jordan = (await getCommercialPolicy("JO")).aiUsage;
-  for (const id of ["JO", "SA", "EG", "IQ"]) {
+  assert.deepEqual(jordan, jordanBefore, "Jordan's own policy is left as it is");
+  for (const id of ["SA", "EG", "IQ"]) {
     const ai = (await getCommercialPolicy(id)).aiUsage;
-    assert.equal(ai.spend.global.limitMicros, NO_CEILING_SPEND_MICROS, `${id} has no practical ceiling`);
+    assert.deepEqual(ai.spend.global, { period: { kind: "CALENDAR_MONTH", timeZone: "UTC" }, limitMicros: MARKET_MONTHLY_SPEND_MICROS }, `${id}: 50 USD a month`);
     assert.deepEqual(ai.tiers, jordan.tiers, `${id} keeps the plan allowances`);
   }
   assert.ok((await startedMarkets(["SA", "EG"]))?.has("SA"), "a market with the guard counts as started");

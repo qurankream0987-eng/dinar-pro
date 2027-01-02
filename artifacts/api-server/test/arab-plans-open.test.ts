@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import { businessSubscriptions, commercialPolicies, db, markets, pool, promotionProducts, users } from "@workspace/db";
-import { NO_CEILING_SPEND_MICROS } from "../src/lib/arab-markets-open";
+import { MARKET_MONTHLY_SPEND_MICROS } from "../src/lib/arab-markets-open";
 import { openPlansInArabMarkets } from "../src/lib/arab-plans-open";
 import { installWhopBilling, type WhopTransport } from "../src/lib/billing/whop";
 import { businessPlans } from "../src/lib/business";
@@ -42,7 +42,7 @@ await appendCommercialPolicy({ marketId: "JO", policy: { subscriptionPlans: DEFA
 const retired = structuredClone(DEFAULT_COMMERCIAL_POLICY.subscriptionPlans);
 retired.plans.DINAR_GO.status = "RETIRED";
 for (const id of USED)
-  await appendCommercialPolicy({ marketId: id, policy: { aiUsage: spend(id === "QA" ? null : NO_CEILING_SPEND_MICROS), subscriptionPlans: id === "OM" ? retired : DEFAULT_COMMERCIAL_POLICY.subscriptionPlans }, actorId: null });
+  await appendCommercialPolicy({ marketId: id, policy: { aiUsage: spend(id === "QA" ? null : MARKET_MONTHLY_SPEND_MICROS), subscriptionPlans: id === "OM" ? retired : DEFAULT_COMMERCIAL_POLICY.subscriptionPlans }, actorId: null });
 const marketOf = async (id: string) => ({ ...(await db.select().from(markets).where(eq(markets.id, id)))[0]!, operationMode: "FULL" }) as any;
 
 test("AP-1 without the approved prices switch nothing is written", async () => {
@@ -60,7 +60,7 @@ test("AP-2 Go 10 USD and Pro 20 USD where they can be sold; the others are named
     const plans = (await businessPlans(await marketOf(id))).filter((plan) => plan.planCode !== null);
     assert.deepEqual(plans.map((plan) => [plan.planCode, plan.priceLabel, plan.planStatus]).sort(), [["DINAR_GO", "10.00 USD", "ACTIVE"], ["DINAR_PRO", "20.00 USD", "ACTIVE"]], id);
   }
-  assert.equal((await getCommercialPolicy("AE")).aiUsage.spend.global.limitMicros, NO_CEILING_SPEND_MICROS, "the spending guard is kept");
+  assert.equal((await getCommercialPolicy("AE")).aiUsage.spend.global.limitMicros, MARKET_MONTHLY_SPEND_MICROS, "the spending guard is kept");
 });
 
 test("AP-3 a buyer in the new market reaches the provider's page for the same plan", async () => {

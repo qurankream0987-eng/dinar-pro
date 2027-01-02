@@ -2,8 +2,8 @@
  * Opens every Arab market in one owner action (owner, 2026-12-29: «اجعل السقف موحد و اجعله غير محدود ولكن نلتزم بحدود
  * الخطط» and «أكمل هكذا»). For each of the 22 markets it:
  *   1. opens the market (ACTIVE), as the admin market page does, with an audit row per market;
- *   2. gives it the same AI usage policy as Jordan with a shared spending guard that has no practical ceiling,
- *      so only the plan allowances (Guest / Free / Go / Pro) limit each person;
+ *   2. gives every market but Jordan the same AI usage policy as Jordan, with its own spending cap of 50 USD a
+ *      month (owner, 2027-01-02: «ضع 50$ لكل سوق … عدا الأردن»); Jordan's policy is left as it is;
  *   3. writes the approved ad price table converted from JOD into the market's currency, where the payment
  *      provider takes that currency and the country is not blocked.
  *
@@ -17,13 +17,15 @@ import { db, marketAudit, markets } from "@workspace/db";
 import { DEFAULT_COMMERCIAL_POLICY, getCommercialPolicy } from "./commercial-policy";
 import { appendCommercialPolicy } from "./commercial-policy-append";
 import { ensureSandboxAdPrices } from "./ads/sandbox-ad-prices";
+import { logger } from "./logger";
 import { WHOP_PROMOTION_CURRENCIES } from "./billing/whop";
 import { parseBlockedCountries } from "./whop/config";
 import { ARAB_MARKET_IDS } from "./market-technical-readiness";
 import { ownerOpenPlatformPayments, stopPlatformPayments } from "./d16-readiness";
 
-/** A spending guard with no practical ceiling: one billion US dollars a period. `null` would mean «not configured» and close paid inference. */
-export const NO_CEILING_SPEND_MICROS = 1_000_000_000_000_000;
+/** What the model may cost in one Arab market a month, Jordan apart; the market's own counter is ai-spend.ts `spendScopeOf`. */
+export const MARKET_MONTHLY_SPEND_MICROS = 50_000_000;
+const MARKET_CAP = { period: { kind: "CALENDAR_MONTH" as const, timeZone: "UTC" }, limitMicros: MARKET_MONTHLY_SPEND_MICROS };
 /** The market whose approved AI usage policy every Arab market shares. */
 const TEMPLATE_MARKET = "JO";
 
@@ -74,10 +76,11 @@ export async function openArabMarkets(actorId: string, env: NodeJS.ProcessEnv = 
     report.opened.push(row.id);
   }
 
-  // 2. One AI usage policy, the guard with no practical ceiling.
+  // 2. One AI usage policy, each market under its own cap.
   const template = (await getCommercialPolicy(TEMPLATE_MARKET)).aiUsage;
-  const aiUsage = { ...template, spend: { ...template.spend, global: { ...template.spend.global, limitMicros: NO_CEILING_SPEND_MICROS } } };
+  const aiUsage = { ...template, spend: { ...template.spend, global: MARKET_CAP } };
   for (const row of rows) {
+    if (row.id === TEMPLATE_MARKET) continue;
     const current = (await getCommercialPolicy(row.id)).aiUsage;
     if (JSON.stringify(current) === JSON.stringify(aiUsage)) continue;
     await appendCommercialPolicy({ marketId: row.id, policy: { aiUsage }, actorId });
@@ -94,6 +97,37 @@ export async function openArabMarkets(actorId: string, env: NodeJS.ProcessEnv = 
     report.adPrices[row.id] = await ensureSandboxAdPrices(row.id, env, rate);
   }
   return report;
+}
+
+const overCap = ({ limitMicros, period }: { limitMicros: number | null; period: { kind: string } }) =>
+  limitMicros !== null && (limitMicros > MARKET_MONTHLY_SPEND_MICROS || period.kind !== "CALENDAR_MONTH");
+
+/** For /readyz: whether every Arab market but Jordan is under the monthly cap. */
+export async function marketSpendStatus(): Promise<"capped" | "over_cap"> {
+  for (const marketId of ARAB_MARKET_IDS)
+    if (marketId !== TEMPLATE_MARKET && overCap((await getCommercialPolicy(marketId)).aiUsage.spend.global)) return "over_cap";
+  return "capped";
+}
+
+/**
+ * At start: a market opened before the cap existed (its policy allowed a billion dollars) gets it. A market where the
+ * model was never started (no limit at all) stays so, and a smaller monthly cap is kept. To allow more, change the constant.
+ */
+export async function ensureMarketSpendCaps(): Promise<string[]> {
+  const capped: string[] = [];
+  try {
+    for (const marketId of ARAB_MARKET_IDS) {
+      if (marketId === TEMPLATE_MARKET) continue;
+      const aiUsage = (await getCommercialPolicy(marketId)).aiUsage;
+      if (!overCap(aiUsage.spend.global)) continue;
+      await appendCommercialPolicy({ marketId, policy: { aiUsage: { ...aiUsage, spend: { ...aiUsage.spend, global: MARKET_CAP } } }, actorId: null });
+      capped.push(marketId);
+    }
+    logger.info({ event: "market_spend_caps", capped }, "Monthly model spending caps of the Arab markets");
+  } catch (error) {
+    logger.warn({ event: "market_spend_caps_failed", capped, reason: error instanceof Error ? error.name : "unknown" }, "Model spending caps were not all written");
+  }
+  return capped;
 }
 
 /**

@@ -1516,7 +1516,7 @@ async function readCommandTurn(context: RuntimeContext, options: RuntimeOptions,
   const policy = await aiUsagePolicyFor(context.market);
   const spend: Array<() => Promise<void>> = [];
   const metered = async (model: ConversationModelGateway) => {
-    const opened = await meteredPlatformGateway(model, { purpose: "PLATFORM_COMMAND_READING", resource: "TEXT_REQUEST", policy });
+    const opened = await meteredPlatformGateway(model, { purpose: "PLATFORM_COMMAND_READING", resource: "TEXT_REQUEST", policy, marketId: context.market.id });
     spend.push(opened.settle);
     return opened.gateway;
   };
@@ -2893,7 +2893,7 @@ async function rememberAfterReply(memory: PersonalContextService, interaction: P
     if (!(await hasAiAllowance(owner, "TEXT_REQUEST")) || !(await globalGuardOpen(market))) return;
     const model = await modelGatewayFor(undefined, { marketId: market.id, countryCode: market.countryCode, currencyCode: market.currencyCode });
     if (!model) return;
-    const metered = await meteredPlatformGateway(model, { purpose: "PLATFORM_MEMORY_EXTRACTION", resource: "TEXT_REQUEST", policy: await aiUsagePolicyFor(market) });
+    const metered = await meteredPlatformGateway(model, { purpose: "PLATFORM_MEMORY_EXTRACTION", resource: "TEXT_REQUEST", policy: await aiUsagePolicyFor(market), marketId: market.id });
     if (!metered.gateway) return;
     try {
       await memory.readWithModel(interaction, metered.gateway);
@@ -2915,7 +2915,7 @@ function meteredListingEditExtractor(market: ConversationMarket, userId: string)
     if (!model) return null;
     const allowed = await hasAiAllowance({ kind: "USER", userId, market }, "TEXT_REQUEST").catch(() => false) && await globalGuardOpen(market).catch(() => false);
     if (!allowed) return null;
-    const metered = await meteredPlatformGateway(model, { purpose: "PLATFORM_LISTING_EDIT_EXTRACTION", resource: "TEXT_REQUEST", policy: await aiUsagePolicyFor(market) });
+    const metered = await meteredPlatformGateway(model, { purpose: "PLATFORM_LISTING_EDIT_EXTRACTION", resource: "TEXT_REQUEST", policy: await aiUsagePolicyFor(market), marketId: market.id });
     if (!metered.gateway) return null;
     try {
       return await modelListingEditExtractor(metered.gateway)(input);

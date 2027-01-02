@@ -92,7 +92,7 @@ const configuredJudge = (marketId: string, actorId: string): CloudLineJudge => a
   const market = await resolveMarket(row);
   const model = await modelGatewayFor(undefined, { marketId: market.id, countryCode: market.countryCode, currencyCode: market.currencyCode }).catch(() => undefined);
   if (!model || !(await usage.hasAiAllowance({ kind: "USER", userId: actorId, market }, "TEXT_REQUEST").catch(() => false))) return null;
-  const metered = await spend.meteredPlatformGateway(model, { purpose: "PLATFORM_BIRD_CLOUD_REVIEW", resource: "TEXT_REQUEST", policy: await usage.aiUsagePolicyFor(market) });
+  const metered = await spend.meteredPlatformGateway(model, { purpose: "PLATFORM_BIRD_CLOUD_REVIEW", resource: "TEXT_REQUEST", policy: await usage.aiUsagePolicyFor(market), marketId: market.id });
   if (!metered.gateway) return null;
   try {
     return await askAboutCloudLine(metered.gateway, text);
