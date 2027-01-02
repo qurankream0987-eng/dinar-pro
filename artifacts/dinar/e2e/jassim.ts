@@ -5,8 +5,8 @@ type Turn = { status: number; ms: number; cost?: { calls: number; input: number;
 
 /** Replies that mean something broke, whatever the question was. */
 const BROKEN = /تعذر إكمال الرد|انقطع الاتصال|تعذر الاتصال|حدث خطأ/u;
-/** Of other sites or the browser, not ours. */
-const NOT_OURS = /Failed to load resource|ERR_BLOCKED|third-party|net::ERR_ABORTED/i;
+/** Of other sites or the browser, not ours. A photo the storage refuses from the browser goes through our server instead (lib/upload-file.ts). */
+const NOT_OURS = /Failed to load resource|ERR_BLOCKED|third-party|net::ERR_ABORTED|Access to fetch at 'https:\/\/[^/']*storageapi\.dev\//i;
 
 export class Jassim {
   readonly turns: Turn[] = [];
@@ -60,9 +60,13 @@ export class Jassim {
   async newConversation() {
     const button = this.page.locator("[data-testid=button-new-conversation-header]:visible, [data-testid=button-new-conversation]:visible").first();
     if (!(await button.isVisible())) await this.page.getByTestId("button-toggle-conversation-history").first().click();
-    const created = this.page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/ai/conversations");
-    await button.click();
-    await created;
+    // The page ignores the button while it is still restoring the last conversation: pressed again, as a person would.
+    await expect(async () => {
+      const created = this.page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/ai/conversations", { timeout: 8_000 });
+      void created.catch(() => undefined);
+      await button.click({ timeout: 5_000 });
+      await created;
+    }).toPass({ timeout: 45_000 });
     await expect(this.page.locator('[data-role="assistant"]')).toHaveCount(0);
     await this.page.waitForTimeout(500);
   }
@@ -105,7 +109,7 @@ export const test = base.extend<{ jassim: Jassim }>({
     if (info.status !== info.expectedStatus)
       await page.screenshot({ path: `${import.meta.dirname}/pictures/${info.project.name}-${info.line}.png`, mask: [page.getByText(/\+?\d{8,}/), page.locator('a[href^="tel:"], input[type="tel"]')] }).catch(() => undefined);
     info.annotations.push({ type: "cost", description: JSON.stringify(jassim.turns) });
-    expect.soft(jassim.faults, "errors on the page").toEqual([]);
+    expect.soft(jassim.faults, `errors on the page: ${[...new Set(jassim.faults)].join(" · ")}`).toEqual([]);
   },
 });
 export { expect };
