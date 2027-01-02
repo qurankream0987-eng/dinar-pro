@@ -42,8 +42,6 @@ test.describe(() => {
   test("زائر: يريد إعلانًا لمنتجه", async ({ jassim }) => {
     await jassim.say("ابي كرسي مكتب");
     const answer = await jassim.say("أريد أعمل إعلان لمنتجي");
-    // Known fault: after a search the request is searched as a product's name. Once fixed, this line fails: remove it.
-    test.fail(true, "بعد البحث يُقرأ طلب الإعلان كاسم منتج");
     await expect(answer.getByTestId("ai-results-empty")).toHaveCount(0, { timeout: 1_000 });
   });
 
