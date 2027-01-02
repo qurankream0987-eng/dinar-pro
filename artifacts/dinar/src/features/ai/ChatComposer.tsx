@@ -7,7 +7,7 @@ const CameraCapture = lazy(() => import("./CameraCapture").then((module) => ({ d
 import { PICK_PHOTO_EVENT, isSearchPhoto, markSearchPhoto } from "./visual-search-photo";
 import { textDirection } from "./rich-text";
 import { CHAT_VIDEO_TYPES, isChatVideoFile } from "@/features/listing-photo-upload";
-import { catalogPdfProblem, isCatalogPdf, isPriceSheet, SHEET_ACCEPT } from "./catalog-import/upload";
+import { catalogPdfProblem, isCatalogPdf, isPhotoZip, isPriceSheet, SHEET_ACCEPT } from "./catalog-import/upload";
 import { transcribeAiVoiceRecording } from "./ai-api";
 import { canDictateLive, LiveDictation, PIECE_MS } from "./live-dictation";
 import { noteQuotaEnded, VoiceQuotaOffer } from "./PaidExtras";
@@ -54,6 +54,7 @@ export const ChatComposer = memo(function ChatComposer({
   allowCatalogPdf = false,
   pdfRead = false,
   sheetImport = false,
+  sheetPhotos = false,
   onCall,
   onEndCall,
   muted = false,
@@ -77,6 +78,8 @@ export const ChatComposer = memo(function ChatComposer({
   pdfRead?: boolean;
   /** An Excel or CSV price list (DINAR_SHEET_IMPORT). */
   sheetImport?: boolean;
+  /** A ZIP of product photos (DINAR_SHEET_PHOTOS). */
+  sheetPhotos?: boolean;
   draft: string;
   onDraftChange: (value: string) => void;
   onSubmit: () => void;
@@ -338,7 +341,7 @@ export const ChatComposer = memo(function ChatComposer({
       setHint(selected.some(isCatalogPdf) ? "استيراد PDF متاح بعد التسجيل. سجّل مجاناً لتستخدمه." : "سجّل الدخول لإرفاق صور في المحادثة.");
       return;
     }
-    const sheets = selected.filter(isPriceSheet);
+    const sheets = selected.filter((file) => isPriceSheet(file) || (sheetPhotos && isPhotoZip(file)));
     if (sheets.length) {
       if (!sheetImport) { setHint("قراءة ملفات Excel غير متاحة حاليًا. أرسل صور المنتج أو اكتب تفاصيله."); return; }
       if (selected.length > 1) { setHint("أرسل ملف أسعار واحدًا في كل رسالة، من دون صور."); return; }
@@ -371,7 +374,7 @@ export const ChatComposer = memo(function ChatComposer({
       onPhotosChange([video]);
       return;
     }
-    if (photos.some((file) => isChatVideoFile(file) || isCatalogPdf(file))) photos = [];
+    if (photos.some((file) => isChatVideoFile(file) || isCatalogPdf(file) || isPriceSheet(file) || isPhotoZip(file))) photos = [];
     const valid = selected.filter(
       (file) =>
         ["image/jpeg", "image/png", "image/webp"].includes(file.type) &&
@@ -441,9 +444,9 @@ export const ChatComposer = memo(function ChatComposer({
               key={`${file.name}-${file.lastModified}-${index}`}
               className="relative h-20 w-20 shrink-0 overflow-hidden rounded-lg border border-border bg-muted"
             >
-              {isCatalogPdf(file) || isPriceSheet(file) ? (
+              {isCatalogPdf(file) || isPriceSheet(file) || isPhotoZip(file) ? (
                 <div className="flex h-full w-full flex-col items-center justify-center gap-0.5 p-1 text-center" data-testid="composer-pdf-preview" title={file.name}>
-                  <span className="text-[11px] font-bold">{isPriceSheet(file) ? "Excel" : "PDF"}</span>
+                  <span className="text-[11px] font-bold">{isPhotoZip(file) ? "ZIP" : isPriceSheet(file) ? "Excel" : "PDF"}</span>
                   <span className="w-full truncate text-[9px]" dir="auto">{file.name}</span>
                 </div>
               ) : isChatVideoFile(file) ? (
@@ -485,7 +488,7 @@ export const ChatComposer = memo(function ChatComposer({
       <input
         ref={fileInput}
         type="file"
-        accept={`image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime${allowCatalogPdf || pdfRead ? ",application/pdf" : ""}${sheetImport ? `,${SHEET_ACCEPT}` : ""}`}
+        accept={`image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime${allowCatalogPdf || pdfRead ? ",application/pdf" : ""}${sheetImport ? `,${SHEET_ACCEPT}` : ""}${sheetPhotos ? ",.zip" : ""}`}
         multiple
         tabIndex={-1}
         aria-hidden="true"

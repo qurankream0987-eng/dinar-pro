@@ -325,6 +325,136 @@ await test("SH-09 stock 0 stops the product and new stock brings it back, but ne
   assert.equal(before.data.code, "CATALOG_SHEET_NO_HEADINGS", "off: as before");
 });
 
+// ─── Photos and shared products ──────────────────────────────────────────────
+
+const { itemByPhotoName, itemsByPrintedWords, isGtin, photoLink, fillCatalogPhotos, photoNetwork } = await import("../src/lib/catalog-import/photos");
+const { ConnectNetwork } = await import("../src/connect/network");
+const { PNG } = await import("pngjs");
+const picture = (shade: number) => {
+  const png = new PNG({ width: 8, height: 8 });
+  png.data.fill(shade);
+  return PNG.sync.write(png);
+};
+const storedZip = (parts: [string, Buffer][]) => {
+  const locals: Buffer[] = [];
+  const central: Buffer[] = [];
+  let at = 0;
+  for (const [name, data] of parts) {
+    const label = Buffer.from(name);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(label.length, 26);
+    const entry = Buffer.alloc(46);
+    entry.writeUInt32LE(0x02014b50, 0);
+    entry.writeUInt32LE(data.length, 20);
+    entry.writeUInt16LE(label.length, 28);
+    entry.writeUInt32LE(at, 42);
+    locals.push(local, label, data);
+    central.push(entry, label);
+    at += 30 + label.length + data.length;
+  }
+  const directory = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(parts.length, 10);
+  end.writeUInt32LE(at, 16);
+  return Buffer.concat([...locals, directory, end]);
+};
+const LIST = "باركود,رمز الصنف,اسم الصنف,السعر (د.أ),رابط الصورة\n6251111111114,A-1,أرز تجريبي 5 كيلو,4.000,\n6251111111121,A-2,زيت تجريبي ذرة 1.8 لتر,3.000,\n,A-3,شاي الواحة تجريبي 100 ظرف,2.000,\n,A-4,قهوة تجريبية كيلو,5.000,https://photos.example.com/missing.png\n,A-5,سكر تجريبي 2 كيلو,1.500,https://photos.example.com/sugar.png?size=large\n";
+const linksRead: string[] = [];
+photoNetwork.open = () => new ConnectNetwork({
+  dns: { lookup: async () => [{ address: "93.184.216.34", family: 4 }], resolveTxt: async () => [] },
+  transport: async (input) => {
+    linksRead.push(input.url);
+    return input.url.includes("sugar") ? new Response(new Uint8Array(picture(60)), { headers: { "content-type": "image/png" } }) : new Response("no", { status: 404 });
+  },
+});
+
+await test("SH-10 which product a photo is: its name decides, printed words need a clear winner, shop codes never join", () => {
+  const items = [
+    { id: "1", state: "PENDING", name: "أرز تجريبي 5 كيلو", trade: { barcode: "6251111111114", sku: "A-1" } },
+    { id: "2", state: "PENDING", name: "أرز تجريبي 10 كيلو", trade: { sku: "A-2" } },
+    { id: "3", state: "PENDING", name: "شاي الواحة 100 ظرف" },
+  ];
+  for (const [name, id] of [["6251111111114.jpg", "1"], ["photos/a-2 (2).PNG", "2"], ["6251111111114-1.webp", "1"], ["شاى الواحة 100 ظرف.jpg", "3"], ["IMG_2041.jpg", undefined], ["A-1", "1"]] as const) assert.equal(itemByPhotoName(items, name)?.id, id, name);
+  assert.equal(itemsByPrintedWords(items, "الواحة شاي فاخر 100 ظرف").match?.id, "3");
+  const unclear = itemsByPrintedWords(items, "أرز تجريبي");
+  assert.equal(unclear.match, undefined, "two sizes of the same rice");
+  assert.deepEqual(unclear.close.map((one) => one.id), ["1", "2"]);
+  assert.deepEqual(["6251111111114", "6251111111117", "2000000000015", "96385074"].map(isGtin), [true, false, false, true]);
+  assert.equal(photoLink("http://photos.example.com/a.jpg"), "https://photos.example.com/a.jpg");
+  for (const bad of ["a.jpg", "https://10.0.0.1/a.jpg", "https://localhost/a.jpg", "javascript:alert(1)", "https://user:pass@photos.example.com/a.jpg"]) assert.equal(photoLink(bad), undefined, bad);
+});
+
+await test("SH-11 a ZIP with the list and photos, a link, and phone photos: each lands on its product or is given back", async () => {
+  const zip = storedZip([["list.csv", Buffer.from(LIST)], ["img/6251111111114.png", picture(10)], ["img/IMG_1.png", picture(20)], ["__MACOSX/img/._6251111111114.png", Buffer.from("x")]]);
+  const refused = await upload(merchant, "all.zip", conversationId, zip, "application/zip");
+  assert.ok(refused.status >= 400, "off: a ZIP is not taken");
+  process.env.DINAR_SHEET_PHOTOS = "true";
+  const sent = await upload(merchant, "all.zip", conversationId, zip, "application/zip");
+  assert.equal(sent.status, 201, sent.raw);
+  let now = CatalogImportView.parse(sent.data);
+  assert.equal(now.fileName, "list.csv");
+  assert.deepEqual(now.items.map((one) => one.hasImage), [true, false, false, false, false]);
+  assert.deepEqual(now.notes.find((note) => note.code === "PHOTOS_UNMATCHED"), { code: "PHOTOS_UNMATCHED", count: 1, text: "IMG_1.png" });
+  // The server reads the two links: one is a photo, the other fails, is said, and is not tried again.
+  await fillCatalogPhotos(now.id);
+  await fillCatalogPhotos(now.id);
+  assert.deepEqual(linksRead.sort(), ["https://photos.example.com/missing.png", "https://photos.example.com/sugar.png?size=large"]);
+  const read = async () => CatalogImportView.parse((await request(`/catalog-imports/${now.id}`, "GET", undefined, merchant.cookie)).data);
+  now = await read();
+  assert.equal(now.items.some((one) => one.photoPending), false);
+  assert.equal(now.notes.find((note) => note.code === "PHOTO_LINKS_FAILED")?.count, 1);
+
+  let asked = 0;
+  app.locals.visualAnalyzer = { analyze: async () => { asked++; return { status: "ANALYZED", analysis: { isProduct: true, brand: "الواحة", keywords: ["شاي", "ظرف", "100"], confidence: 0.9 } }; } };
+  const photo = (name: string, bytes: Buffer, query = "") => request(`/catalog-imports/${now.id}/photos${query}`, "POST", undefined, merchant.cookie, { bytes, name, type: "image/png" });
+  const byName = await photo("a-2.png", picture(30));
+  assert.deepEqual(byName.data.placed.map((one: any) => one.name), ["زيت تجريبي ذرة 1.8 لتر"], byName.raw);
+  assert.equal(asked, 0, "a photo named by its code costs no call");
+  const byLabel = await photo("IMG_7.png", picture(40));
+  assert.deepEqual([byLabel.data.placed.map((one: any) => one.name), asked], [["شاي الواحة تجريبي 100 ظرف"], 1], byLabel.raw);
+  const unknown = await photo("IMG_8.png", picture(50));
+  assert.deepEqual([unknown.data.placed, unknown.data.unmatched], [[], ["IMG_8.png"]]);
+  const coffee = now.items[3]!;
+  const chosen = await photo("IMG_8.png", picture(50), `?itemId=${coffee.id}`);
+  assert.equal(chosen.data.placed[0].itemId, coffee.id);
+  assert.equal(asked, 2, "the merchant's own choice costs no call");
+  assert.equal((await photo("x.png", Buffer.from("not a picture"))).status, 415);
+  const stranger = await register("غريب الصور");
+  assert.equal((await request(`/catalog-imports/${now.id}/photos`, "POST", undefined, stranger.cookie, { bytes: picture(1), name: "a.png", type: "image/png" })).status, 404);
+  now = await read();
+  assert.deepEqual(now.items.map((one) => one.hasImage), [true, true, true, true, true]);
+  const shown = await request(`/catalog-imports/${now.id}/items/${now.items[0]!.id}/image`, "GET", undefined, merchant.cookie);
+  assert.deepEqual([shown.contentType, shown.buffer.equals(picture(10))], ["image/png", true]);
+
+  const set = await send(merchant, now, { type: "SET_DEFAULTS", defaults: { categoryId: "other", area: "خلدا", fulfilmentType: "DELIVERY" } });
+  const done = await send(merchant, set.data.view, { type: "APPROVE", itemIds: "ALL_VALID", sharePhone: true });
+  assert.equal(done.data.report.published.length, 5, done.raw);
+});
+
+await test("SH-12 a second supplier of the same barcode starts from its photo and description, and gives only the price", async () => {
+  const second = await register("مورد ثان");
+  const list = Buffer.from("باركود,اسم الصنف,السعر (د.أ)\n6251111111114,أرز بالجملة,3.800\n6251111111121,زيت ذرة,2.900\n");
+  const plain = CatalogImportView.parse((await upload(second, "second.csv", undefined, list)).data);
+  assert.equal(plain.items.some((one) => one.shared), false, "off: as before");
+  await send(second, plain, { type: "DISCARD" });
+  process.env.DINAR_SHARED_PRODUCT = "true";
+  const sent = CatalogImportView.parse((await upload(second, "second.csv", undefined, list)).data);
+  await fillCatalogPhotos(sent.id);
+  const now = CatalogImportView.parse((await request(`/catalog-imports/${sent.id}`, "GET", undefined, second.cookie)).data);
+  assert.deepEqual(now.items.map((one) => [one.hasImage, one.shared, one.category?.id, one.name, one.price?.amount]), [[true, true, "other", "أرز بالجملة", "3.800"], [true, true, "other", "زيت ذرة", "2.900"]]);
+  const copy = await request(`/catalog-imports/${sent.id}/items/${now.items[0]!.id}/image`, "GET", undefined, second.cookie);
+  assert.ok(copy.buffer.equals(picture(10)));
+  const set = await send(second, now, { type: "SET_DEFAULTS", defaults: { area: "ماركا", fulfilmentType: "DELIVERY" } });
+  const done = await send(second, set.data.view, { type: "APPROVE", itemIds: "ALL_VALID", sharePhone: true });
+  assert.equal(done.data.report.published.length, 2, done.raw);
+  const [listed] = await db.select().from(offers).where(eq(offers.id, done.data.report.published[0].listingId));
+  assert.ok(String(listed!.data.imageUrl).startsWith(`/objects/listing-photos/${second.id}/`), "the copy is the second supplier's own file");
+  delete process.env.DINAR_SHARED_PRODUCT;
+  delete process.env.DINAR_SHEET_PHOTOS;
+});
+
 await closeUploads();
 server.close();
 await pool.end();

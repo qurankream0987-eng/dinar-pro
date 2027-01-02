@@ -22,6 +22,7 @@ import {
 import { OfferCard } from "@/features/OfferCard";
 import { fulfilment, type Offer } from "@/lib/marketplace";
 import { Button } from "@/ui/Button";
+import { PhotoBar } from "./PhotoBar";
 import { cn } from "@/lib/utils";
 import {
   BLOCKER_TEXT,
@@ -90,6 +91,14 @@ export function CatalogImportCard({ importId, active = true }: Props) {
   useEffect(() => {
     void load(true);
   }, [load]);
+
+  // Photos read from the file's links arrive while the card is open.
+  const waiting = view?.status === "REVIEW" && view.items.some((item) => item.photoPending);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => void load(), 3_000);
+    return () => clearInterval(timer);
+  }, [load, waiting]);
 
   const send = useCallback(async (event: Record<string, unknown>) => {
     if (!view || inFlight.current) return false;
@@ -183,6 +192,8 @@ export function CatalogImportCard({ importId, active = true }: Props) {
       {updates.length > 0 && (
         <UpdateList items={updates} currency={view.marketCurrency} open={open} busy={busy} onApply={(itemIds) => void send({ type: "APPLY_UPDATES", itemIds })} />
       )}
+
+      {open && view.photos && <PhotoBar view={view} onView={accept} />}
 
       {open && pending.length > 0 && (
         <PublicationSettings
@@ -278,11 +289,11 @@ export function CatalogImportCard({ importId, active = true }: Props) {
             </span>
           ) : pending.length > 0 && (
             <>
-              <Button size="sm" disabled={busy || chosen.length === 0} onClick={() => setConfirmPublish({ itemIds: chosen, count: chosen.length, drafts: withoutPhoto(chosen) })} data-testid="catalog-import-publish-selected">
+              <Button size="sm" disabled={busy || waiting || chosen.length === 0} onClick={() => setConfirmPublish({ itemIds: chosen, count: chosen.length, drafts: withoutPhoto(chosen) })} data-testid="catalog-import-publish-selected">
                 انشر المختار ({chosen.length})
               </Button>
               {/* «Publish all» never includes a likely duplicate (the server skips it); the count says so. */}
-              <Button size="sm" variant="secondary" disabled={busy || allValid.length === 0} onClick={() => setConfirmPublish({ itemIds: "ALL_VALID", count: allValid.length, drafts: withoutPhoto(allValid.map((item) => item.id)) })} data-testid="catalog-import-publish-all">
+              <Button size="sm" variant="secondary" disabled={busy || waiting || allValid.length === 0} onClick={() => setConfirmPublish({ itemIds: "ALL_VALID", count: allValid.length, drafts: withoutPhoto(allValid.map((item) => item.id)) })} data-testid="catalog-import-publish-all">
                 انشر كل الجاهز ({allValid.length})
               </Button>
             </>
@@ -479,6 +490,7 @@ function ItemTile(props: {
             {group.values.map((value) => (value.price && value.price.amount ? `${value.label} (${group.kind === "ADDON" || !group.pricedVariants ? "+" : ""}${value.price.amount})` : value.label)).join("، ")}
           </p>
         ))}
+        {item.shared && item.state === "PENDING" && <p className="text-[11px] text-muted-foreground" data-testid="catalog-import-shared">الصورة أو الوصف من المنتج نفسه عند مورد آخر بحسب الباركود. تأكد أنه منتجك.</p>}
         {item.trade && <p className="break-words text-xs" data-testid="catalog-import-trade">{tradeText(item.trade)}</p>}
         <p className="text-[11px] text-muted-foreground">
           {/\.(?:xlsx|csv)$/i.test(props.fileName) ? "من الورقة" : "من الصفحة"} {item.source.page}
@@ -651,7 +663,7 @@ function ItemEditor(props: {
       {item.hasImage && (
         <label className="flex items-center gap-2 text-xs">
           <input type="checkbox" checked={removeImage} onChange={(event) => setRemoveImage(event.target.checked)} />
-          لا تستخدم صورة الملف لهذا المنتج (أضف صورته لاحقًا من صفحة المنتج)
+          لا تستخدم هذه الصورة لهذا المنتج (أضف صورته لاحقًا من صفحة المنتج)
         </label>
       )}
       {invalid && <p role="alert" className="text-xs text-destructive">{invalid}</p>}

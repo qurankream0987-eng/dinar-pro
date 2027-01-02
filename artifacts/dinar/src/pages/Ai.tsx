@@ -34,7 +34,7 @@ import type {
 import { ChatComposer, type ReasoningEffort } from "@/features/ai/ChatComposer";
 import { publishCardSync, useCardSync } from "@/features/ai/card-sync";
 import { isChatVideoFile, uploadChatVideo, uploadListingPhoto, uploadVisualSearchPhoto } from "@/features/listing-photo-upload";
-import { isCatalogPdf, isPriceSheet, uploadCatalogPdf, uploadDocumentPdf } from "@/features/ai/catalog-import/upload";
+import { isCatalogPdf, isPhotoZip, isPriceSheet, offerPhotosToCard, uploadCatalogPdf, uploadDocumentPdf } from "@/features/ai/catalog-import/upload";
 import { DEFAULT_PHOTO_SEARCH_MESSAGE, NEUTRAL_PHOTO_MESSAGE, NEUTRAL_PHOTOS_MESSAGE, isSearchPhoto, markSearchPhoto, saleRequested } from "@/features/ai/visual-search-photo";
 import { CardContinuityProvider, migrateCardContinuityScope } from "@/features/ai/surface/card-continuity";
 import {
@@ -167,6 +167,13 @@ type PendingGuestHandoff = {
 const UNSENT_DRAFT_KEY = "dinar-unsent-draft";
 const CALL_NEEDS_ACCOUNT = "المكالمة معي تحتاج حسابًا. أنشئ حسابك من البطاقة أدناه، أو سجّل دخولك إن كان لديك حساب، ثم اضغط زر المكالمة.";
 /** The draft stashed by a cart link before its navigation, removed once read. */
+/** The price file shown last in this conversation, if any; its card says whether it is still under review. */
+function lastCatalogImport(messages: AiMessage[]): string | undefined {
+  for (const message of [...messages].reverse())
+    for (const block of message.blocks)
+      if (block.type === "SURFACE" && block.payload.surface === "CATALOG_IMPORT" && typeof block.payload.importId === "string") return block.payload.importId;
+  return undefined;
+}
 function takeStashedDraft(): string {
   try {
     const value = sessionStorage.getItem(UNSENT_DRAFT_KEY) ?? "";
@@ -381,6 +388,7 @@ export default function AiPage() {
   // «جاسم يقرأ PDF» (DINAR_PDF_READ): any PDF is read and can be asked about.
   const [pdfReadOn, setPdfReadOn] = useState(false);
   const [sheetImportOn, setSheetImportOn] = useState(false);
+  const [sheetPhotosOn, setSheetPhotosOn] = useState(false);
   const [liveOffered, setLiveOffered] = useState(false);
   const [calling, setCalling] = useState(false);
   const [callMuted, setCallMuted] = useState(false);
@@ -400,11 +408,12 @@ export default function AiPage() {
     let alive = true;
     fetch("/api/auth/me", { credentials: "include" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((data: { catalogImport?: boolean; pdfRead?: boolean; sheetImport?: boolean } | null) => {
+      .then((data: { catalogImport?: boolean; pdfRead?: boolean; sheetImport?: boolean; sheetPhotos?: boolean } | null) => {
         if (!alive) return;
         setCatalogImportOn(data?.catalogImport === true);
         setPdfReadOn(data?.pdfRead === true);
         setSheetImportOn(data?.sheetImport === true);
+        setSheetPhotosOn(data?.sheetPhotos === true);
       })
       .catch(() => undefined);
     return () => { alive = false; };
@@ -1927,7 +1936,7 @@ export default function AiPage() {
       setDraft("");
       return;
     }
-    const sheet = selectedPhotos.find(isPriceSheet);
+    const sheet = selectedPhotos.find((file) => isPriceSheet(file) || isPhotoZip(file));
     if (sheet) {
       await submitCatalogPdf(sheet);
       return;
@@ -1936,6 +1945,14 @@ export default function AiPage() {
     if (pdf) {
       await (pdfReadOn ? submitDocumentPdf(pdf, draft.trim()) : submitCatalogPdf(pdf));
       return;
+    }
+    // Photos alone, while a price file is under review here, are its products' photos.
+    if (sheetPhotosOn && selectedPhotos.length && !draft.trim() && !openDraftMessageId && selectedPhotos.every((file) => file.type.startsWith("image/") && !isSearchPhoto(file))) {
+      const importId = lastCatalogImport(messages);
+      if (importId && offerPhotosToCard(importId, selectedPhotos)) {
+        setSelectedPhotos([]);
+        return;
+      }
     }
     // One brain: an attached picture is not assumed to be a product for sale. It is a listing photo
     // only for an open draft or an explicit sale request; otherwise the brain reads it like any image.
@@ -2760,6 +2777,7 @@ export default function AiPage() {
       allowCatalogPdf={catalogImportOn}
       pdfRead={pdfReadOn}
       sheetImport={sheetImportOn}
+      sheetPhotos={sheetPhotosOn}
       calling={calling}
       signedIn={Boolean(user)}
       onCall={!accountLoading && liveOffered && !calling ? startLive : undefined}
