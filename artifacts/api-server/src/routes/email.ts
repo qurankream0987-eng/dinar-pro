@@ -14,7 +14,7 @@ import { requireAuth } from "../lib/auth";
 import { AUTH_RATE_LIMIT_SCOPE, consumeRateLimit } from "../lib/auth-rate-limiter";
 import {
   emailVerificationDigest,
-  isStagingEmailRecipientAllowed,
+  emailRecipientAllowed,
   newEmailVerificationCode,
   resendEmailConfiguration,
   ResendEmailError,
@@ -81,7 +81,7 @@ router.post(
       return;
     }
     const email = parsed.data.email.trim().toLowerCase();
-    if (!isStagingEmailRecipientAllowed(email)) {
+    if (!emailRecipientAllowed(email)) {
       res.status(403).json({ error: "التحقق بالبريد متاح فقط لعناوين الاختبار المصرّح بها في بيئة القبول." });
       return;
     }

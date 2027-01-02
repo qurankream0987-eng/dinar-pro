@@ -36,7 +36,7 @@ export function isStagingEmailRecipientAllowed(to: string, env: NodeJS.ProcessEn
   return stagingEmailAllowlist(env).includes(to.trim().toLowerCase());
 }
 
-/** True where a confirmation code can really be sent: the same conditions as `sendResendEmail`, before an address is known. */
+/** Whether paying asks for a confirmed email first. Acceptance only: production email (codes) does not change how people pay. */
 export const canSendEmail = (env: NodeJS.ProcessEnv = process.env) => Boolean(resendEmailConfiguration(env) && stagingEmailAllowlist(env).length);
 
 export function jassimaiPublicUrl(env: NodeJS.ProcessEnv = process.env) {
@@ -105,14 +105,22 @@ export function verifyEmailUnsubscribeToken(
   return secureDigestEqual(signature, expected);
 }
 
+/** DINAR_EMAIL_PRODUCTION=true: the production deployment may write to any address (sign-up and password codes). Off by default. */
+export const productionEmailEnabled = (env: NodeJS.ProcessEnv = process.env) =>
+  env.DINAR_DEPLOYMENT_ENV?.trim().toLowerCase() === "production" && env.DINAR_EMAIL_PRODUCTION?.trim().toLowerCase() === "true";
+
+/** Whether a code may go to this address: any address in production once it is switched on, the fixed list in acceptance. */
+export const emailRecipientAllowed = (to: string, env: NodeJS.ProcessEnv = process.env) => productionEmailEnabled(env) || isStagingEmailRecipientAllowed(to, env);
+
 export async function sendResendEmail(
   input: ResendEmailInput,
   env: NodeJS.ProcessEnv = process.env,
   fetcher: typeof fetch = fetch,
 ) {
-  if (env.DINAR_DEPLOYMENT_ENV !== "staging")
+  const production = productionEmailEnabled(env);
+  if (!production && env.DINAR_DEPLOYMENT_ENV !== "staging")
     throw new ResendEmailError("RESEND_STAGING_ONLY");
-  if (!isStagingEmailRecipientAllowed(input.to, env))
+  if (!production && !isStagingEmailRecipientAllowed(input.to, env))
     throw new ResendEmailError("RESEND_STAGING_RECIPIENT_NOT_ALLOWED");
   const configuration = resendEmailConfiguration(env);
   if (!configuration) throw new ResendEmailError("RESEND_NOT_CONFIGURED");

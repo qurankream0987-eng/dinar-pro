@@ -433,7 +433,9 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
             <p className="text-xs text-muted-foreground">
               {phoneVerificationEnabled
                 ? "نتحقق من ملكية رقم الهاتف قبل إنشاء الحساب."
-                : "لا نرسل رمزًا إلى هاتفك الآن. تأكد من رقمك واحفظ كلمة المرور."}
+                : emailAuth.reset
+                  ? "لا نرسل رمزًا إلى هاتفك الآن. تأكد من رقمك، ثم أضف بريدك من صفحة الحساب لتستعيد كلمة المرور إن نسيتها."
+                  : "لا نرسل رمزًا إلى هاتفك الآن. تأكد من رقمك واحفظ كلمة المرور."}
             </p>
           )}
 
