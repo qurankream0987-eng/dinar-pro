@@ -605,6 +605,16 @@ export function wholesaleTermsProblem(input: {
   return null;
 }
 
+/**
+ * The running time-limited price exactly as the listing shows it, or null: an order placed while the
+ * card says «عرض مؤقت» is charged that price, and the listed price again once it ends.
+ */
+export function shownTemporaryPrice(listing: { unitPriceMinor: number | null; pricingMode?: string; data?: unknown }, now = new Date()): number | null {
+  if (!listing.data || listing.pricingMode === undefined) return null;
+  const summary = computeServerOfferSummary({ unitPriceMinor: listing.unitPriceMinor, pricingMode: listing.pricingMode, data: listing.data as Record<string, unknown>, minorUnitScale: 0, now });
+  return summary.expired ? null : (summary.temporaryOffer?.priceMinor ?? null);
+}
+
 /** A seller's time-limited offer as stored in listing data (written only by the listing update). */
 export type StoredTemporaryOffer = { priceMinor: number; endsAt: string; startedAt: string };
 

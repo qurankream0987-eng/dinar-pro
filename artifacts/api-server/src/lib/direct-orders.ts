@@ -24,6 +24,7 @@ import { listingOptionsOf, offeredGroups } from "./product-options";
 import { directPurchaseAllowed, priceRepresentationOf } from "@workspace/api-zod/listing-pricing";
 import { savedPlace } from "./my-place";
 import { acceptedAgreementsByListing } from "./negotiations";
+import { shownTemporaryPrice } from "./offer-metadata";
 import { carrierView, orderReadyForCarrier } from "./order-delivery";
 import { autoAcceptOn, savedOrderDetails } from "./order-preferences";
 import { recordSalesEvent, salesAgentAcceptsOrders } from "./sales-agent";
@@ -69,7 +70,7 @@ export async function orderableListing(listingId: string, market: Market, buyerI
   if (available === 0) return null;
   return {
     ...row, data, payments, available, fulfilment: data.fulfilmentType as DirectFulfilment,
-    unitPriceMinor: agreed?.agreedAmountMinor ?? row.offer.unitPriceMinor!,
+    unitPriceMinor: agreed?.agreedAmountMinor ?? shownTemporaryPrice(row.offer) ?? row.offer.unitPriceMinor!,
     agreedQuantity: agreed ? agreed.quantity : null,
     minQuantity: agreed ? 1 : await minimumQuantity(row.offer),
   };

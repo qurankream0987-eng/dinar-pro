@@ -252,6 +252,20 @@ await test("DO-12 a lower price agreed while the order waits: the dearer order e
   assert.equal((await card(buyer!.cookie)).data.reorder, null, "used once");
 });
 
+await test("DO-13 a running temporary offer is the price of the order, and the listed price returns when it ends", async () => {
+  const id = await publish("مدفأة", "PICKUP");
+  const [row] = await db.select().from(offers).where(eq(offers.id, id));
+  const until = (endsAt: number) => db.update(offers).set({ data: { ...row!.data, temporaryOffer: { priceMinor: 7_500, endsAt: new Date(endsAt).toISOString(), startedAt: new Date().toISOString() } } }).where(eq(offers.id, id));
+  await until(Date.now() + 86_400_000);
+  const form = () => request(`/direct-orders/form?listingId=${id}&ref=${randomUUID()}&another=1`, "GET", undefined, buyer!.cookie);
+  assert.equal((await form()).data.listing.unitPriceMinor, 7_500);
+  assert.equal((await request("/direct-orders", "POST", place(id), buyer!.cookie)).status, 409, "the full price is no longer the total");
+  const placed = await request("/direct-orders", "POST", place(id, { expectedSubtotalMinor: 15_000 }), buyer!.cookie);
+  assert.deepEqual([placed.status, placed.data.total], [201, "15.000"], placed.raw);
+  await until(Date.now() - 1_000);
+  assert.equal((await form()).data.listing.unitPriceMinor, 10_000);
+});
+
 await test("DO-09 a connected store's required questions are answered from the saved details only", async () => {
   const schema = { properties: { phone: { type: "string" }, delivery_address: { type: "string" }, customer_name: { type: "string" }, product: { type: "string" }, email: { type: "string" }, notes: { type: "string" } }, required: ["phone", "delivery_address", "customer_name", "product", "email"] };
   const { savedArguments } = await import("../src/connect/pick");
