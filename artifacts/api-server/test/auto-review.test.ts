@@ -206,7 +206,7 @@ await test("AR-05 a business is registered by code and never called verified", a
   assert.equal(view.verificationStatus, "VERIFIED");
   assert.equal(view.statusLabel, "نشاط مسجّل");
   assert.ok(view.documents.every((doc: any) => doc.status === "UPLOADED"), "no document is marked accepted");
-  await db.update(businessProfiles).set({ publicationStatus: "PUBLISHED", contact: { phone: "+962790000123", phoneVisibility: "PUBLIC", phonePublicConsentAt: new Date().toISOString() }, photos: ["/objects/x.jpg"] } as any).where(eq(businessProfiles.id, one.id));
+  await db.update(businessProfiles).set({ publicationStatus: "PUBLISHED", contact: { phone: "+962790000123", phoneVisibility: "PUBLIC", phonePublicConsentAt: new Date().toISOString() }, photos: ["https://jassimai.com/img/x.jpg"] } as any).where(eq(businessProfiles.id, one.id));
   const shown = await publicBusiness(one.id);
   assert.deepEqual([shown.verified, shown.verifiedLabel], [false, "نشاط مسجّل"]);
   assert.equal((await (await applicant("متجر الزاوية")).submit()).verificationStatus, "PENDING_REVIEW", "a taken name waits for a person");
