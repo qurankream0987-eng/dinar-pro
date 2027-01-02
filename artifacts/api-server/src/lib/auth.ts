@@ -67,6 +67,7 @@ import {
 import { newEmailVerificationCode, sendResendEmail } from "./resend-email";
 import { renderVerificationEmail } from "./resend-notifications";
 import { catalogImportEnabled, sheetImportEnabled, sheetPhotosEnabled } from "./catalog-import/flag";
+import { withTestPayer } from "./test-payments";
 import { withPriceViewer } from "./trader-prices";
 import { pdfReadEnabled } from "./pdf-read/flag";
 import { commerceMode, directOrdersEnabled } from "./commerce-mode";
@@ -186,7 +187,7 @@ export const sessionMiddleware: RequestHandler = async (req, res, next) => {
       req.sessionHash = digest(token);
     }
   }
-  await withPriceViewer(req.actor?.id, next);
+  await withPriceViewer(req.actor?.id, () => withTestPayer(req.actor, next));
 };
 export const requireAuth: RequestHandler = (req, res, next) => {
   if (!req.actor) {

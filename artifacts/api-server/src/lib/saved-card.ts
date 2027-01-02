@@ -13,10 +13,11 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import { accountCardCharges, accountSavedCards, db } from "@workspace/db";
-import { activeWhopAdapter, WHOP_PROVIDER_KEY } from "./billing/whop";
+import { activeWhopAdapter } from "./billing/whop";
 import { logger } from "./logger";
 import { chargedPrice, type ChargePrice } from "./promotion-billing";
 import { paymentStatus } from "./payment-status";
+import { assertPayerBelongs } from "./test-payments";
 
 type Env = Record<string, string | undefined>;
 export const jassimPayEnabled = (env: Env = process.env) => env.DINAR_JASSIM_PAY?.trim().toLowerCase() === "true";
@@ -27,7 +28,7 @@ export const payFormEnabled = (env: Env = process.env) => env.DINAR_PAY_FORM?.tr
 export function cardFields(price?: ChargePrice) {
   const active = payFormEnabled() ? activeWhopAdapter() : undefined;
   if (!active) return undefined;
-  const charged = price && chargedPrice(WHOP_PROVIDER_KEY, price);
+  const charged = price && chargedPrice(active.providerKey, price);
   return { ...active.config, ...(charged ? { currency: charged.currencyCode.toLowerCase(), amountMinor: charged.minor } : { currency: "usd" }) };
 }
 /** A charge's row for a card typed in the form: there is no saved card to name. */
@@ -40,8 +41,8 @@ function adapter(enabled = jassimPayEnabled()) {
   return active;
 }
 
-async function cardOf(userId: string) {
-  const [row] = await db.select().from(accountSavedCards).where(and(eq(accountSavedCards.userId, userId), eq(accountSavedCards.providerKey, WHOP_PROVIDER_KEY)));
+async function cardOf(userId: string, providerKey = activeWhopAdapter()?.providerKey ?? "") {
+  const [row] = await db.select().from(accountSavedCards).where(and(eq(accountSavedCards.userId, userId), eq(accountSavedCards.providerKey, providerKey)));
   return row?.paymentMethodId && row.memberId ? { ...row, paymentMethodId: row.paymentMethodId, memberId: row.memberId } : undefined;
 }
 const BRANDS: Record<string, string> = { visa: "Visa", mastercard: "Mastercard", amex: "Amex" };
@@ -60,7 +61,7 @@ export async function startCardSetup(userId: string, typed = false) {
   const fields = typed ? cardFields() : undefined;
   if (await cardOf(userId)) throw fail(409, "لديك بطاقة محفوظة. احذفها أولًا لتحفظ غيرها.", "CARD_ALREADY_SAVED");
   const opened = fields ? { checkoutId: TYPED, checkoutUrl: undefined } : await provider.openCardSetup(userId, randomUUID());
-  const fresh = { providerKey: WHOP_PROVIDER_KEY, setupCheckoutId: opened.checkoutId, createdAt: new Date() };
+  const fresh = { providerKey: provider.providerKey, setupCheckoutId: opened.checkoutId, createdAt: new Date() };
   await db.insert(accountSavedCards).values({ userId, ...fresh }).onConflictDoUpdate({ target: accountSavedCards.userId, set: fresh, setWhere: isNull(accountSavedCards.paymentMethodId) });
   return fields ? { form: fields } : { checkoutUrl: opened.checkoutUrl };
 }
@@ -94,7 +95,7 @@ export async function confirmCardSetup(userId: string) {
 export async function forgetCard(userId: string) {
   const [gone] = await db.delete(accountSavedCards).where(eq(accountSavedCards.userId, userId)).returning();
   if (!gone?.paymentMethodId || !gone.memberId) return { deletedAtProvider: true };
-  const deletedAtProvider = (await activeWhopAdapter()?.deleteCard(gone.paymentMethodId, gone.memberId).catch(() => false)) ?? false;
+  const deletedAtProvider = (await activeWhopAdapter(gone.providerKey)?.deleteCard(gone.paymentMethodId, gone.memberId).catch(() => false)) ?? false;
   if (!deletedAtProvider) logger.warn({ event: "saved_card_left_at_provider" }, "The provider did not delete a forgotten card");
   return { deletedAtProvider };
 }
@@ -135,14 +136,15 @@ export async function chargeSavedCard(input: { userId: string; checkoutId: strin
     if (earlier.state === "SENT" && (Date.now() - earlier.createdAt.getTime() > KEY_LIVES_MS || typed || earlier.paymentMethodId !== method))
       throw fail(409, "لم نتأكد من محاولة دفع سابقة لهذه العملية. راسل الدعم قبل أن تدفع مرة أخرى.", "CHARGE_UNCLEAR");
   }
+  await assertPayerBelongs(userId, provider.providerKey);
   const checkout = await provider.checkoutForCharge(checkoutId);
-  const charged = chargedPrice(WHOP_PROVIDER_KEY, price);
+  const charged = chargedPrice(provider.providerKey, price);
   if (checkout.userId !== userId || checkout.currencyCode !== charged.currencyCode || Math.round(checkout.price * 10 ** charged.scale) !== charged.minor)
     throw fail(409, "لا يطابق هذا الدفع سعره المعتمد؛ لم يُخصم شيء.", "PRICE_CHANGED");
 
   // Written first: of two taps one wins this row, and only the winner asks the provider.
   const now = new Date();
-  const row = { providerKey: WHOP_PROVIDER_KEY, paymentMethodId: method, metadata: checkout.metadata, state: "SENT", updatedAt: now };
+  const row = { providerKey: provider.providerKey, paymentMethodId: method, metadata: checkout.metadata, state: "SENT", updatedAt: now };
   const [mine] = earlier
     ? await db.update(accountCardCharges)
         .set({ ...row, ...(earlier.state === "DECLINED" ? { attempt: earlier.attempt + 1, paymentId: null, createdAt: now } : {}) })

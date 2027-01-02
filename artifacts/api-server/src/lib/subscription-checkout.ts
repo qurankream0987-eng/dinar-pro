@@ -11,7 +11,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { businessSubscriptions, conversations, db, promotionProducts, users } from "@workspace/db";
 import { assertPlanEligibility, businessPlans, cancelBusinessSubscription } from "./business";
 import { planCodeOfProduct } from "./subscription-plans";
-import { getSubscriptionBillingProvider, subscriptionBillingStatus } from "./subscription-billing";
+import { getSubscriptionBillingProvider, subscriptionBillingProviderOf, subscriptionBillingStatus } from "./subscription-billing";
 
 type Market = Parameters<typeof businessPlans>[0];
 
@@ -160,8 +160,8 @@ export async function requestProviderCancellation(input: { actorId: string; mark
     .where(and(eq(businessSubscriptions.userId, input.actorId), eq(businessSubscriptions.marketId, input.market.id), inArray(businessSubscriptions.status, ["ACTIVE", "PAST_DUE"])));
   if (!row) throw fail(404, "لا يوجد اشتراك نشط لإلغائه", "SUBSCRIPTION_REQUIRED");
   if (!row.providerKey || !row.providerSubscriptionId) return { provider: false as const, subscription: row };
-  const provider = getSubscriptionBillingProvider();
-  if (!provider || provider.providerKey !== row.providerKey) throw fail(503, "مزود الفوترة غير موصول الآن؛ لم يتغير شيء.", "BILLING_PROVIDER_NOT_CONNECTED");
+  const provider = subscriptionBillingProviderOf(row.providerKey);
+  if (!provider) throw fail(503, "مزود الفوترة غير موصول الآن؛ لم يتغير شيء.", "BILLING_PROVIDER_NOT_CONNECTED");
   const result = await provider.scheduleCancellation({ providerSubscriptionId: row.providerSubscriptionId, idempotencyKey: `cancel-${row.id}-${row.currentPeriodEnd?.getTime() ?? 0}` });
   return { provider: true as const, subscription: row, effectiveAt: result.effectiveAt };
 }

@@ -34,6 +34,7 @@ import { assertPlatformPaymentAllowed } from "./d16-readiness";
 import { logger } from "./logger";
 import { isPaidAdsPaymentsEnabled } from "./promotion-policy";
 import { sandboxPaymentsEnabled } from "./sandbox-payments";
+import { inTestPayment, TEST_PROVIDER_KEY } from "./test-payments";
 import {
   effectiveProduct,
   expireStalePromotions,
@@ -65,16 +66,17 @@ export type PromotionPaymentAvailability =
 
 /** Whether this market can take a real promotion payment right now, and through which provider. */
 export async function promotionPaymentAvailability(market: Market, tx: any = db): Promise<PromotionPaymentAvailability> {
-  if (!isPaidAdsPaymentsEnabled()) return { available: false, code: "PAYMENTS_OFF", reason: "الدفع الحقيقي للترويج غير مفعّل بعد" };
+  const test = inTestPayment();
+  if (!isPaidAdsPaymentsEnabled() && !(test && process.env.BDINAR_PROMOTIONS_ENABLED === "true")) return { available: false, code: "PAYMENTS_OFF", reason: "الدفع الحقيقي للترويج غير مفعّل بعد" };
   const policy = await getCommercialPolicy(market.id, tx);
-  const provider = promotionBillingProvider(policy.advertisingBillingProvider);
+  const provider = promotionBillingProvider(test ? TEST_PROVIDER_KEY : policy.advertisingBillingProvider);
   if (!provider) return { available: false, code: "PROVIDER_NOT_CONNECTED", reason: "مزود الدفع غير موصول" };
-  if (policy.advertisingBillingActivation !== "PROVIDER_DIRECT" && !sandboxPaymentsEnabled()) return { available: false, code: "POLICY_DISABLED", reason: "الدفع للترويج غير مفعّل في هذا السوق" };
+  if (policy.advertisingBillingActivation !== "PROVIDER_DIRECT" && !sandboxPaymentsEnabled() && !test) return { available: false, code: "POLICY_DISABLED", reason: "الدفع للترويج غير مفعّل في هذا السوق" };
   if (!provider.currencies.has(market.currencyCode))
     return { available: false, code: "CURRENCY_UNSUPPORTED", reason: "الدفع الإلكتروني للترويج غير متاح بعملة هذا السوق" };
   try {
     // Jassim's own service: the owner's recorded approval opens it (2026-12-29); buyer-to-seller payments keep the full gate.
-    if (!sandboxPaymentsEnabled()) await assertPlatformPaymentAllowed(market.id, tx);
+    if (!sandboxPaymentsEnabled() && !test) await assertPlatformPaymentAllowed(market.id, tx);
   } catch {
     return { available: false, code: "MARKET_NOT_APPROVED", reason: "الدفع الإلكتروني غير متاح في هذا السوق قبل اكتمال الاعتماد القانوني" };
   }
@@ -299,6 +301,10 @@ export async function applyPromotionProviderEvent(event: PromotionProviderEvent)
       // The campaign was cancelled before the money arrived: never served on it, the owner reviews
       // the payment for a refund at the provider (nothing here marks money refunded).
       if (row.status !== "PENDING_PAYMENT") return done("REJECTED", "PAID_AFTER_CANCEL_REFUND_REVIEW");
+      if (event.providerKey === TEST_PROVIDER_KEY)
+        return done("APPLIED", "TEST_PAYMENT_NOT_SERVED", async () => {
+          await tx.update(listingPromotions).set({ status: "CANCELLED", paymentStatus: "PROVIDER_PAID", endedAt: now, updatedAt: now }).where(eq(listingPromotions.id, row.id));
+        });
       // Paying is not serving: if the listing was removed (or the seller restricted) while the
       // payment was pending, the payment is recorded as paid but the campaign never starts; the
       // owner reviews it for a refund at the provider.

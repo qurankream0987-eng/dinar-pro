@@ -27,6 +27,7 @@ import { startRenewalReminderSweep } from "./lib/subscription-reminders";
 import { sweepBirdRewardContacts } from "./lib/ads/jassim-bird";
 import { startConnectCatalogRefresh } from "./connect/catalog-refresh";
 import { ensureDemoMarket } from "./lib/demo-market";
+import { startTestPaymentsCleanup } from "./lib/test-payments";
 import { closeTrialAccounts } from "./lib/trial-accounts";
 import { sweepDealThreads } from "./lib/deal-thread";
 import { sweepDealReminders } from "./lib/deal-reminders";
@@ -170,6 +171,8 @@ startOpsWatch();
 let stopSearchIndexMaintenance: (() => void) | undefined;
 let stopNotificationEmailWorker: (() => void) | undefined;
 // Acceptance only: demo products with every kind of ad, after the ad prices exist (lib/demo-market.ts).
+// Test payments (DINAR_TEST_PAYMENTS): what a closed test left is deleted (lib/test-payments.ts).
+startTestPaymentsCleanup();
 void reportPaymentReadiness().then(() => ensureDemoMarket());
 // Owner-approved chat allowances (lib/approved-chat-allowances.ts), only with DINAR_APPROVED_CHAT_ALLOWANCES=true.
 void applyApprovedChatAllowances();

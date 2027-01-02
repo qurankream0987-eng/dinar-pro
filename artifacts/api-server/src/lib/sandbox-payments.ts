@@ -7,6 +7,7 @@
 import { and, eq } from "drizzle-orm";
 import { db, promotionProducts } from "@workspace/db";
 import { logger } from "./logger";
+import { inTestPayment } from "./test-payments";
 
 type Env = Record<string, string | undefined>;
 export function sandboxPaymentsEnabled(env: Env = process.env): boolean {
@@ -27,7 +28,7 @@ export function approvedPricesEnabled(env: Env = process.env): boolean {
 
 /** Electronic payment is refused in a market open only on technical readiness, except for Sandbox tests. */
 export const paymentsClosedBeforeLegal = (market: { operationMode?: string }, env: Env = process.env) =>
-  market.operationMode === "PRE_LEGAL" && !sandboxPaymentsEnabled(env);
+  market.operationMode === "PRE_LEGAL" && !sandboxPaymentsEnabled(env) && !inTestPayment();
 
 const PLANS = { DINAR_GO: "AI_USAGE_BUSINESS_GO", DINAR_PRO: "AI_USAGE_BUSINESS_PRO" } as const;
 

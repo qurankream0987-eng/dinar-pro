@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db, orders, users, whopCheckouts } from "@workspace/db";
 import { commissionRateForOrder } from "../commission-policy";
 import { whopConfig } from "./config";
+import { assertPayerBelongs } from "../test-payments";
 import { whopClient } from "./client";
 import { jodMinorToUsdMinor, selectFeePercent, usdMinorToAmount } from "./commission";
 import { assertCountryAllowed } from "./countries";
@@ -89,6 +90,7 @@ export async function createWhopCheckout(input: {
   // A stranger sees the same 404 a missing order returns.
   if (!order || order.buyerId !== input.buyerUserId)
     throw whopRefusal(404, "الطلب غير موجود", "ORDER_NOT_FOUND");
+  await assertPayerBelongs(order.buyerId, "whop");
 
   const [buyer] = await db.select().from(users).where(eq(users.id, order.buyerId));
 

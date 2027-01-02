@@ -45,6 +45,7 @@ import { frequencyCapFromEnv } from "./ads/ad-audience";
 import { recordAdClick, visitorClicked } from "./ads/ad-click-store";
 import { aggregateCampaignReport, type AdDayRow } from "./ads/reporting";
 import { logger } from "./logger";
+import { TEST_AD_NOTE, TEST_PROVIDER_KEY } from "./test-payments";
 import { chargeNote, paysPrice, promotionBillingProvider, providerMoneyToMinor, type PromotionProviderEvent } from "./promotion-billing";
 import { PROMOTION_PENDING_MINUTES, promotionPaymentAvailability, type PromotionWebhookResult } from "./promotion-payments";
 import {
@@ -702,6 +703,14 @@ export async function applyCampaignProviderEvent(event: PromotionProviderEvent):
       if (campaign.paymentStatus === "PROVIDER_PAID") return done("IGNORED", "ALREADY_PAID_SECOND_PAYMENT_REVIEW");
       if (campaign.paymentStatus === "PROVIDER_DISPUTED" || campaign.paymentStatus === "PROVIDER_REFUNDED") return done("IGNORED", "ALREADY_SETTLED_PAYMENT_REVIEW");
       if (campaign.status !== "PENDING_PAYMENT") return done("REJECTED", "PAID_AFTER_CANCEL_REFUND_REVIEW");
+      // A test payment is recorded and nothing is shown to anybody: no placement and no Bird starts.
+      if (event.providerKey === TEST_PROVIDER_KEY)
+        return done("APPLIED", "TEST_PAYMENT_NOT_SERVED", async () => {
+          for (const [table, rows] of [[listingPromotions, listing], [storePromotions, store]] as const)
+            for (const row of rows as (ListingItem | StoreItem)[])
+              await tx.update(table).set({ status: "CANCELLED", paymentStatus: "PROVIDER_PAID", endedAt: now, updatedAt: now } as any).where(eq(table.id, row.id));
+          await tx.update(promotionCampaigns).set({ paymentStatus: "PROVIDER_PAID", status: "CANCELLED", failureCode: "TEST_PAYMENT_NOT_SERVED", updatedAt: now }).where(eq(promotionCampaigns.id, campaign.id));
+        });
       // PR-A4: a Jassim Bird campaign has no placement rows; the Bird itself starts (or, if it can no
       // longer run, the payment becomes a refund review and the Bird never starts).
       const bird = await import("./ads/jassim-bird");
@@ -1206,7 +1215,9 @@ export async function campaignResults(actorId: string, market: Market, campaignI
       const started = row.paymentStatus === "PROVIDER_PAID" || row.paymentStatus === "PROVIDER_DISPUTED" || row.paymentStatus === "PROVIDER_REFUNDED";
       const running = status === "ACTIVE" || status === "PAUSED";
       const note =
-        status === "CANCELLED" && row.paymentStatus === "PROVIDER_PAID"
+        status === "CANCELLED" && campaign.paymentProviderKey === TEST_PROVIDER_KEY && row.paymentStatus === "PROVIDER_PAID"
+          ? TEST_AD_NOTE
+          : status === "CANCELLED" && row.paymentStatus === "PROVIDER_PAID"
           ? "دُفع ثمن هذا الموضع لكنه لم يبدأ لأنه لم يعد متاحًا؛ سُجّل لمراجعة الاسترداد."
           : status === "CANCELLED" && row.paymentStatus === "PROVIDER_REFUNDED"
             ? "ملغى — أكّد مزود الدفع استرداد المبلغ."

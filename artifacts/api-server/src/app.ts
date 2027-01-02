@@ -7,7 +7,7 @@ import { PHOTO_TYPES, ZIP_TYPE } from "./lib/catalog-import/photos";
 import { catalogImportEnabled, sheetImportEnabled, sheetPhotosEnabled } from "./lib/catalog-import/flag";
 import { acceptanceGate } from "./lib/acceptance-gate";
 import express, { type Express, type Request } from "express";
-import { installWhopBillingFromEnv, whopWebhookHandler } from "./lib/billing/whop";
+import { installWhopBillingFromEnv, testWhopWebhookHandler, whopWebhookHandler } from "./lib/billing/whop";
 import cookieParser from "cookie-parser";
 import { randomUUID } from "node:crypto";
 import { sessionMiddleware } from "./lib/auth";
@@ -25,6 +25,7 @@ import { googleClientId } from "./lib/google-identity";
 import { uploadBucketUrl } from "./lib/s3ObjectStorage";
 import { UPLOAD_RELAY_PATH, UPLOAD_RELAY_TYPES } from "./lib/upload-relay";
 import { driverLocationSharingEnabled, firstPartyTrackingProvider } from "./lib/driver-location";
+import { testPaymentsUntil } from "./lib/test-payments";
 import { receiveWhopWebhook } from "./lib/whop/webhooks";
 import { CONNECT_WEBHOOK_PATH, receiveConnectWebhook } from "./connect/webhook-receiver";
 import { registerSemanticSearch } from "./ai/semantic-embeddings";
@@ -183,8 +184,11 @@ function withGoogleIdentity(directive: string) {
 }
 /** The payment form inside a chat card, allowed only where subscription billing is on. Card data stays in the provider's frame. */
 function paymentFormOrigins() {
-  if (process.env.DINAR_WHOP_BILLING_ENABLED?.trim().toLowerCase() !== "true") return undefined;
-  return { form: " https://cdn.whop.com", api: process.env.DINAR_WHOP_ENVIRONMENT === "production" ? " https://api.whop.com" : " https://sandbox-api.whop.com" };
+  const billing = process.env.DINAR_WHOP_BILLING_ENABLED?.trim().toLowerCase() === "true";
+  const test = Boolean(testPaymentsUntil());
+  if (!billing && !test) return undefined;
+  const real = billing && process.env.DINAR_WHOP_ENVIRONMENT === "production";
+  return { form: " https://cdn.whop.com", api: `${real ? " https://api.whop.com" : ""}${!real || test ? " https://sandbox-api.whop.com" : ""}` };
 }
 function contentSecurityPolicy() {
   const payment = paymentFormOrigins();
@@ -265,7 +269,7 @@ app.use((req, res, next) => {
       contentType === "application/x-www-form-urlencoded";
     // A provider webhook is authenticated by its signature, not by a browser origin or
     // cookie; its raw bytes must still reach the verifier unparsed.
-    const signedWebhook = req.path === "/api/whop/webhooks" || req.path === "/api/billing/whop/webhook" || CONNECT_WEBHOOK_PATH.test(req.path);
+    const signedWebhook = req.path === "/api/whop/webhooks" || req.path === "/api/billing/whop/webhook" || req.path === "/api/billing/whop-test/webhook" || CONNECT_WEBHOOK_PATH.test(req.path);
     if (
       (origin &&
         (!normalizedOrigin || !allowedOrigins.has(normalizedOrigin)) &&
@@ -281,6 +285,7 @@ app.use((req, res, next) => {
 });
 // Whop signs the exact bytes it sends, so its webhook keeps a raw body (same 128 KB bound).
 app.post("/api/billing/whop/webhook", express.raw({ type: "*/*", limit: "128kb" }), whopWebhookHandler);
+app.post("/api/billing/whop-test/webhook", express.raw({ type: "*/*", limit: "128kb" }), testWhopWebhookHandler);
 installWhopBillingFromEnv();
 // Before the JSON parser: the signature covers the exact bytes and a re-serialized body fails.
 app.post(
