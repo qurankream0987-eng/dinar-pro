@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { db, messages } from "@workspace/db";
 import { ProductControlPayload } from "@workspace/api-zod/conversation-runtime";
+import { sheetImportEnabled, sheetTemplateEnabled } from "../lib/catalog-import/flag";
 import { businessIntent } from "./business-intent";
 import { contextText } from "./context-intent";
 import type { ToolResult } from "./tool-registry";
@@ -98,12 +99,12 @@ export function executeSupplierStartTurn(message: string): { tool: string; versi
   if (!journeyWordsOn() || !SUPPLIER_SAYS.test(clean(message))) return null;
   const title = "أهلًا بك موردًا في جاسم";
   const lines = [
-    "ابدأ بأيها أسهل لك: سجّل اسم نشاطك، أو أرسل لي ملف منتجاتك وأسعارك هنا وأجهّزها لك للمراجعة.",
+    sheetImportEnabled() ? "ابدأ بأيها أسهل لك: سجّل اسم نشاطك، أو أرسل لي ملف منتجاتك وأسعارك هنا وأجهّزها لك للمراجعة." : "ابدأ بأيها أسهل لك: سجّل اسم نشاطك، أو اربط متجرك إن كان لك موقع.",
     "لا عمولة، والمحل يدفع لك مباشرة. ولا يُنشر صنف إلا بصورة حقيقية وبموافقتك.",
   ];
   const options = [
     { label: "سجّل نشاطي", message: "سجل نشاطي التجاري" },
-    { label: "نموذج قائمة المنتجات", message: "قالب Excel للمنتجات" },
+    ...(sheetTemplateEnabled() ? [{ label: "نموذج قائمة المنتجات", message: "قالب Excel للمنتجات" }] : []),
     { label: "اربط متجري", message: "اربط متجري" },
   ];
   const control = ProductControlPayload.parse({ view: "CONTROL_NOTICE", tone: "INFO", title, lines, options });

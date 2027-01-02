@@ -112,6 +112,10 @@ await test("JW-02 everyday sentences reach the command that exists", () => {
     assert.equal(journeyCommand(said), said);
   for (const said of ["أنا مورد", "أنا مورد وبدي أبيع جملة على جاسم", "كيف أسجل كمورد؟", "سجلني كموزع"]) assert.ok(executeSupplierStartTurn(said), said);
   for (const said of ["بدي مورد أجهزة", "أنا مورد مشروبات كرتونة 5 دنانير"]) assert.equal(executeSupplierStartTurn(said), null, said);
+  assert.match(JSON.stringify(executeSupplierStartTurn("أنا مورد")), /نموذج قائمة المنتجات/u);
+  delete process.env.DINAR_SHEET_TEMPLATE;
+  assert.doesNotMatch(JSON.stringify(executeSupplierStartTurn("أنا مورد")), /نموذج قائمة المنتجات/u, "no button for a file that is switched off");
+  process.env.DINAR_SHEET_TEMPLATE = "true";
 });
 
 await test("JW-03 a short answer completes the question that was asked", () => {
