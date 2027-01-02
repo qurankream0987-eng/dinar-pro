@@ -44,6 +44,7 @@ import {
 import { getCommercialPolicy, scaleOfCurrency, type CommercialPolicy } from "./commercial-policy";
 import { needCoverage } from "./demand-normalization";
 import { logger } from "./logger";
+import { TEST_AD_NOTE, TEST_PROVIDER_KEY } from "./test-payments";
 import { resolveMarket, type marketFor } from "./markets";
 import {
   categoryIsRestricted,
@@ -454,6 +455,8 @@ export async function promotionViews(rows: PromotionRow[], market: Market, now =
         ? serving
           ? "يظهر الآن مع شارة «إعلان ممول» عندما يطابق بحث المشتري"
           : `لا يظهر حاليًا: ${listingOk && !listingOk.ok ? listingOk.reason : "العرض غير متاح"}`
+        : effectiveStatus === "CANCELLED" && row.paymentProviderKey === TEST_PROVIDER_KEY && row.paymentStatus === "PROVIDER_PAID"
+          ? TEST_AD_NOTE
         : row.paymentMode === "PROVIDER_LIVE" && effectiveStatus === "CANCELLED" && row.paymentStatus === "PROVIDER_PAID"
           ? "وصل دفعك، لكن الإعلان لم يعد متاحًا فلم يبدأ الترويج. سُجّل الطلب لمراجعة الاسترداد."
         : row.paymentMode === "PROVIDER_LIVE" && effectiveStatus === "CANCELLED" && row.paymentStatus === "PROVIDER_REFUNDED"

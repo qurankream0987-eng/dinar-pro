@@ -8,9 +8,10 @@
  * DINAR_SALES_AGENT is on.
  */
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gt, inArray, like, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, like, ne, sql } from "drizzle-orm";
 import { accountExtraPurchases, db, listingPromotions, offers, promotionProducts, users } from "@workspace/db";
 import { logger } from "./logger";
+import { TEST_PROVIDER_KEY } from "./test-payments";
 import { expireStalePromotions, listingPromotionEligibility, LIVE_STATUSES } from "./promotions";
 import { salesAgentEnabled } from "./sales-agent";
 import type { marketFor } from "./markets";
@@ -45,6 +46,7 @@ export function packageWindows<T extends { product: string; paidAt: Date | null 
 export async function currentPackage(sellerId: string, marketId: string, now = new Date(), tx: any = db) {
   const paid: Purchase[] = await tx.select().from(accountExtraPurchases).where(and(
     eq(accountExtraPurchases.userId, sellerId), eq(accountExtraPurchases.marketId, marketId), eq(accountExtraPurchases.status, "PAID"), inArray(accountExtraPurchases.product, STORE_PACKAGES),
+    ne(accountExtraPurchases.providerKey, TEST_PROVIDER_KEY), // a test payment puts nothing in front of buyers
   ));
   const windows = packageWindows(paid);
   const current = windows.find((row) => row.startsAt <= now && row.endsAt > now);
