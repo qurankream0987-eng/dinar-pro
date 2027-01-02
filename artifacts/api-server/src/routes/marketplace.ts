@@ -35,6 +35,8 @@ import { OPEN_ORDER_STATUSES } from "../lib/moderation";
 import { phoneVerificationDeferred } from "../lib/auth";
 /** Owner decision 2026-11-26: open orders allowed to a buyer whose phone is not verified. */
 const UNVERIFIED_PHONE_OPEN_ORDER_LIMIT = 2;
+/** Owner decision 2027-01-02: a shop's combined order sends one order per product, so an account with a business profile may hold two full lists. */
+const TRADER_UNVERIFIED_PHONE_OPEN_ORDER_LIMIT = MAX_SUPPLY_ITEMS * 2;
 import {
   CreateListingBody,
   UpdateListingBody,
@@ -56,6 +58,8 @@ import { requireAuth } from "../lib/auth";
 import { applyTerminalOrderAccounting } from "../lib/order-terminal-accounting";
 import { expireOrderReservation } from "../lib/order-expiry";
 import { openDirectOrder } from "../lib/open-direct-order";
+import { combinedOrderOn, MAX_SUPPLY_ITEMS } from "../lib/supply-order";
+import { isTrader } from "../lib/trader-prices";
 import { recordCourierCommissionAccrual } from "../lib/courier-economics";
 import { EXECUTABLE_ORDER, getDeliveryView, orderHandoff, settleOrderFulfillment } from "../lib/delivery";
 import {
@@ -871,10 +875,14 @@ async function checkout(
         .select({ n: sql<number>`count(*)::int` })
         .from(orders)
         .where(and(eq(orders.buyerId, actor.id), inArray(orders.status, [...OPEN_ORDER_STATUSES])));
-      if ((open?.n ?? 0) + lines.length > UNVERIFIED_PHONE_OPEN_ORDER_LIMIT)
+      const wanted = (open?.n ?? 0) + lines.length;
+      const limit = wanted > UNVERIFIED_PHONE_OPEN_ORDER_LIMIT && combinedOrderOn() && (await isTrader(actor.id))
+        ? TRADER_UNVERIFIED_PHONE_OPEN_ORDER_LIMIT
+        : UNVERIFIED_PHONE_OPEN_ORDER_LIMIT;
+      if (wanted > limit)
         throw fail(
           409,
-          `حسابك برقم هاتف غير موثّق، فيمكنك أن تملك ${UNVERIFIED_PHONE_OPEN_ORDER_LIMIT} طلبات مفتوحة كحد أقصى. أكمل طلباتك الحالية أو ألغِها أولًا.`,
+          `حسابك برقم هاتف غير موثّق، فيمكنك أن تملك ${limit} طلبات مفتوحة كحد أقصى. أكمل طلباتك الحالية أو ألغِها أولًا.`,
         );
     }
     // Contract acceptance before a new order (an idempotent replay above still returns its order).

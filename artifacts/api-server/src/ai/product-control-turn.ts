@@ -13,6 +13,7 @@
  * with that capability's canonical utterance, so a suggestion never executes anything itself.
  */
 import { decideRideStep } from "./ride-turn";
+import { executeSupplyOrderTurn } from "./supply-order-turn";
 import { executeBulkCompareTurn } from "./bulk-compare-turn";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
@@ -442,6 +443,9 @@ export async function executeProductControlTurn(input: Input): Promise<Turn | nu
   // Bulk price comparison across suppliers (DINAR_BULK_COMPARE): search and arithmetic in code, no model.
   const bulk = await executeBulkCompareTurn({ message: actor.message ?? text, market: actor.market, actorId: actor.actorId });
   if (bulk) return bulk;
+  // A shop's list from several suppliers in one card (DINAR_COMBINED_ORDER).
+  const supply = await executeSupplyOrderTurn({ conversationId: actor.conversationId, message: actor.message, market: actor.market, actorId: actor.actorId });
+  if (supply) return supply;
 
   // Delivery steps by typing or voice, before the older courier fare words (DINAR_DELIVERY_CHAT).
   const deliveryStep = await executeDeliveryControlTurn(actor, text);
