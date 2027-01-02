@@ -131,15 +131,19 @@ export type PremiumAdsReadiness = "off" | "ready" | "no_plan_available";
  */
 export async function premiumAdsReadiness(env: NodeJS.ProcessEnv = process.env): Promise<{ status: PremiumAdsReadiness; marketsWithoutPlan: string[] }> {
   if (!premiumAdsGateEnabled(env)) return { status: "off", marketsWithoutPlan: [] };
-  const [{ and, eq }, { db, markets }, { resolveMarket }, { businessPlans }] = await Promise.all([
+  const [{ and, eq }, { db, markets }, { resolveMarket }, { businessPlans }, { getSubscriptionBillingProvider }] = await Promise.all([
     import("drizzle-orm"),
     import("@workspace/db"),
     import("./markets"),
     import("./business"),
+    import("./subscription-billing"),
   ]);
+  const provider = getSubscriptionBillingProvider();
   const open = await db.select().from(markets).where(and(eq(markets.isActive, true), eq(markets.status, "ACTIVE")));
   const missing: string[] = [];
   for (const row of open) {
+    // Nobody can pay there, for a plan or for an ad: no plan is missing.
+    if (provider && !provider.supportsBuyerCountry(row.countryCode)) continue;
     const plans = await businessPlans(await resolveMarket(row));
     const sells = plans.some((plan) => (plan.planCode === "DINAR_GO" || plan.planCode === "DINAR_PRO") && plan.planStatus === "ACTIVE");
     if (!sells) missing.push(row.id);
