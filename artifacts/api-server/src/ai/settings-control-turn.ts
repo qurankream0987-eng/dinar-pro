@@ -268,6 +268,16 @@ async function conversationTurn(input: Input, text: string): Promise<Turn | null
   return notice("غيّرت اسم المحادثة", [`اسمها الآن «${title}».`]);
 }
 
+/** Pure: a settings request that only an account can hold (a visitor asked it). Starting or deleting the visitor's own chat is not one. */
+export function accountSettingAsk(normalizedText: string): boolean {
+  const text = normalizedText.replace(/^(?:جاسم|يا\s+جاسم)\s+/u, "").trim();
+  if (!text || text.split(" ").length > 16) return false;
+  if (RENAME_CONVERSATION.test(text) || CLEAR_INTERESTS.test(text) || NOTIFICATION_SETTINGS.test(text)) return true;
+  if (/^(?:غير|بدل|عدل|حدث|اجعل)\s+(?:مدينتي|منطقتي)\s+\S/u.test(text)) return true;
+  const switching = new RegExp(`^(?:${START}|${STOP})(?:\\s|$)`, "u").test(text);
+  return switching && !MARKETING.test(text) && (new RegExp(`(?:^|\\s)${NOTIFY}(?:\\s|$)`, "u").test(text) || QUIET.test(text) || SMART_ADS.test(text));
+}
+
 /** Claims only the settings it can resolve; everything else returns null. */
 export async function executeSettingsControlTurn(input: Input, normalizedText: string, env: NodeJS.ProcessEnv = process.env): Promise<Turn | null> {
   if (!fullControlEnabled(env)) return null;
