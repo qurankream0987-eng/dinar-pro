@@ -15,6 +15,7 @@ import { checkoutRequests, db, offers, orders, orderFulfillments, transactionLoc
 import { acceptedPaymentsOf } from "./accepted-payments";
 import { attachTransactionLocation, selectDeliveryMethod, transitionDelivery } from "./delivery";
 import { applyDealAction, dealCard, dealInstructions, sellerMethodsView } from "./deal-payments/service";
+import { MAX_ORDER_QUANTITY } from "./market-pricing";
 import { directOrdersEnabled } from "./commerce-mode";
 import { consentedSellerContact } from "./listing-contact-consent";
 import { listingImages, listingPublicPhones, publicListingCompliant, publicPhoneOf } from "./publication-requirements";
@@ -23,6 +24,7 @@ import { contactBlock, minimumQuantity } from "./merchant-policies/enforcement";
 import { listingOptionsOf, offeredGroups } from "./product-options";
 import { directPurchaseAllowed, priceRepresentationOf } from "@workspace/api-zod/listing-pricing";
 import { savedPlace } from "./my-place";
+import { wholesaleTermsOf } from "./wholesale-orders";
 import { acceptedAgreementsByListing } from "./negotiations";
 import { carrierView, orderReadyForCarrier } from "./order-delivery";
 import { autoAcceptOn, savedOrderDetails } from "./order-preferences";
@@ -67,11 +69,15 @@ export async function orderableListing(listingId: string, market: Market, buyerI
   if (!payments.length || (await inactiveBusinessListingIds(market.id)).has(row.offer.id) || (await contactBlock(row.offer))) return null;
   const available = row.offer.inventoryMode === "LIMITED" ? Math.max(0, (row.offer.availableQuantity ?? 0) - row.offer.reservedQuantity) : null;
   if (available === 0) return null;
+  const terms = agreed ? { tiers: [], minimum: 1 } : wholesaleTermsOf(row.offer, market.minorUnitScale);
+  // Less stock than the seller's own minimum, or a minimum no single order can hold: nothing to order here.
+  if (terms.minimum > Math.min(available ?? MAX_ORDER_QUANTITY, MAX_ORDER_QUANTITY)) return null;
   return {
     ...row, data, payments, available, fulfilment: data.fulfilmentType as DirectFulfilment,
     unitPriceMinor: agreed?.agreedAmountMinor ?? row.offer.unitPriceMinor!,
     agreedQuantity: agreed ? agreed.quantity : null,
-    minQuantity: agreed ? 1 : await minimumQuantity(row.offer),
+    minQuantity: agreed ? 1 : Math.max(terms.minimum, await minimumQuantity(row.offer)),
+    tiers: terms.tiers,
   };
 }
 
@@ -110,6 +116,7 @@ export async function directOrderForm(input: { actorId: string; listingId: strin
       currency: input.market.currencyCode,
       available: limits.length ? Math.min(...limits) : null,
       minQuantity: found.minQuantity,
+      ...(found.tiers.length ? { tiers: found.tiers } : {}),
       fulfilment: found.fulfilment,
       // The seller's own words on area and fee (the description's delivery line); never part of the total.
       deliveryNote: found.fulfilment === "DELIVERY" ? /^التوصيل: (.{1,160})$/mu.exec(String(found.data.description ?? ""))?.[1] ?? null : null,
