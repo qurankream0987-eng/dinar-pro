@@ -48,5 +48,5 @@ export async function bulkCompare(input: { market: Market; viewerId: string; que
   const listings = found.filter((listing) => listing.status === "PUBLISHED" && listing.sellerId !== input.viewerId && !listing.isSponsored);
   const quotes = listings.map((listing) => quoteAt(listing, input.quantity)).filter((quote): quote is BulkQuote => Boolean(quote));
   const sellerOf = new Map(listings.map((listing) => [listing.id, listing.sellerId]));
-  return { ranked: rankQuotes(quotes, sellerOf, input.quantity).slice(0, 5), looked: listings.length };
+  return { ranked: rankQuotes(quotes, sellerOf, input.quantity).slice(0, 5), looked: listings.length, tradersOnly: listings.some((listing) => listing.offerSummary?.tradersOnly) };
 }

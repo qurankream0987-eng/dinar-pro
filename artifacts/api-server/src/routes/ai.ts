@@ -1,3 +1,4 @@
+import { withPriceViewer } from "../lib/trader-prices";
 import { withoutEndedTrialLinks } from "../lib/trial-accounts";
 import { recordListingView } from "../lib/listing-views";
 import { quickSellEnabled, sellerBrand } from "../ai/quick-sell";
@@ -3068,7 +3069,8 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
     // The card the user has in view, as its opaque reference; only a claim until resolveReference
     // checks it against this conversation, owner, market and the stored result set.
     const surfaceReference = parseCardReferenceToken(input.surfaceRef);
-    const runTurn = (turnMessage: string) => runInTurn(userMessageId, () => withTurnReadMemo(() => withTurnText(turnMessage, () => withSpokenTurn(input.spoken === true, () => executeAiConversationTurn(
+    // A business profile opened earlier in this request or call counts from this turn on.
+    const runTurn = (turnMessage: string) => withPriceViewer(req.actor!.id, () => runInTurn(userMessageId, () => withTurnReadMemo(() => withTurnText(turnMessage, () => withSpokenTurn(input.spoken === true, () => executeAiConversationTurn(
       {
         conversationId: conversation.id,
         currentMessageId: userMessageId,
@@ -3123,7 +3125,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
           ));
         },
       },
-    )))), surfaceReference ? { surface: surfaceReference } : undefined);
+    )))), surfaceReference ? { surface: surfaceReference } : undefined));
     // G-05: provisional reply text while the model writes; the validated final text replaces it.
     const sendDraft = replyDraftSender((event) => send(res, event));
     const draftTurn = (message: string) =>

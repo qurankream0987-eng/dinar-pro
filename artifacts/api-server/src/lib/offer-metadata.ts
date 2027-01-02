@@ -73,6 +73,8 @@ export type ServerOfferSummary = {
   serverMinOrderTotal: string | null;
   serverMinOrderTotalMinor: number | null;
   wholesaleTiers: ServerWholesaleTier[];
+  /** Present when the seller has quantity prices this viewer may not read (trader-prices.ts). */
+  tradersOnly?: true;
   /** The seller's time-limited offer while it runs (price below the live unit price, until endsAt). */
   temporaryOffer: { price: string; priceMinor: number; endsAt: string; percent: number } | null;
   bundleItems: string[];

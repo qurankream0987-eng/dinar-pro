@@ -1473,6 +1473,9 @@ function ResultBlock({
                         : "سعر جملة حسب البائع"
                       : "عرض حزمة حسب البائع"}
                   </span>
+                  {(listing as { offerSummary?: { tradersOnly?: boolean } }).offerSummary?.tradersOnly && (
+                    <span className="text-muted-foreground">سعر الكميات لأصحاب ملف نشاط تجاري</span>
+                  )}
                 </div>
               )}
               <div className="ai-result-actions">
