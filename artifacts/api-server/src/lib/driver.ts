@@ -9,6 +9,7 @@
  * same transaction. Every later step is a Block D transition or the shared order
  * handoff. There is no driver location, tracking, history or earnings here.
  */
+import { autoReviewOn } from "./auto-review";
 import { publicPhoneOf } from "./publication-requirements";
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
@@ -190,8 +191,24 @@ export async function submitDriverProfile(input: { userId: string; market: Marke
       .where(eq(driverProfiles.id, profile.id))
       .returning();
     await audit(tx, profile.marketId, input.userId, "DRIVER_PROFILE_SUBMITTED", { driverProfileId: profile.id });
-    return updated!;
+    if (!autoReviewOn() || (await driverPhoneProblem(tx, updated!))) return updated!;
+    // Parcels only: passenger transport has its own review (partner-registry.ts) and stays with a person.
+    const [approved] = await tx
+      .update(driverProfiles)
+      .set({ status: "APPROVED", version: updated!.version + 1, updatedAt: new Date() })
+      .where(eq(driverProfiles.id, profile.id))
+      .returning();
+    await audit(tx, profile.marketId, input.userId, "DRIVER_PROFILE_APPROVED", { driverProfileId: profile.id, from: "PENDING_VERIFICATION", by: "AUTO_REVIEW" });
+    return approved!;
   });
+}
+
+/** Why the account's phone does not allow an approval, or undefined. */
+async function driverPhoneProblem(tx: any, profile: DriverProfileRow): Promise<readonly [string, string] | undefined> {
+  const [owner] = await tx.select({ phoneVerified: users.phoneVerified, phone: users.normalizedPhone }).from(users).where(eq(users.id, profile.userId));
+  if (driverPolicy({ id: profile.marketId }).requiresVerifiedPhone && !owner?.phoneVerified) return ["رقم هاتف الحساب غير موثق", "PHONE_UNVERIFIED"];
+  if (!owner?.phoneVerified && !publicPhoneOf(owner?.phone, profile.marketId)) return ["لا يوجد رقم هاتف صالح في الحساب", "PHONE_MISSING"];
+  return undefined;
 }
 
 /**
@@ -208,10 +225,8 @@ export async function reviewDriverProfile(input: { adminId: string; profileId: s
     if (input.decision === "APPROVE") {
       if (!["PENDING_VERIFICATION", "SUSPENDED"].includes(profile.status)) throw fail(409, "لا يمكن اعتماد الملف في حالته الحالية", "INVALID_STATUS");
       if (missingDriverFields(profile, { id: profile.marketId }).length) throw fail(409, "الملف ناقص", "MISSING_FIELDS");
-      const [owner] = await tx.select({ phoneVerified: users.phoneVerified, phone: users.normalizedPhone, status: users.status }).from(users).where(eq(users.id, profile.userId));
-      if (driverPolicy({ id: profile.marketId }).requiresVerifiedPhone && !owner?.phoneVerified)
-        throw fail(409, "رقم هاتف الحساب غير موثق", "PHONE_UNVERIFIED");
-      if (!owner?.phoneVerified && !publicPhoneOf(owner?.phone, profile.marketId)) throw fail(409, "لا يوجد رقم هاتف صالح في الحساب", "PHONE_MISSING");
+      const problem = await driverPhoneProblem(tx, profile);
+      if (problem) throw fail(409, problem[0], problem[1]);
       next = { status: "APPROVED" };
     } else {
       if (!["PENDING_VERIFICATION", "APPROVED"].includes(profile.status)) throw fail(409, "لا يمكن إيقاف الملف في حالته الحالية", "INVALID_STATUS");

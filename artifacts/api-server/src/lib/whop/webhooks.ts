@@ -1,3 +1,4 @@
+import { tellOwnerSomethingWaits } from "../auto-review";
 import { createHash, randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { unwrapWebhook, WebhookVerificationError } from "@whop/sdk/helpers";
@@ -370,6 +371,7 @@ async function handleDispute(tx: any, dispute: Json): Promise<string> {
         updatedAt: new Date(),
       },
     });
+  tellOwnerSomethingWaits();
   return "dispute_recorded";
 }
 

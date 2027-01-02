@@ -51,6 +51,7 @@ import { deleteDealPhotosForOwner } from "../lib/deal-photos";
 import { deletePlanAdvisorStateForUser } from "../lib/plan-advisor";
 import { deleteChatVideosForOwner } from "../lib/chat-video";
 import { deleteCatalogImportFilesForOwner, deleteCatalogImportRecordsForOwner } from "../lib/catalog-import/retention";
+import { settleWithdrawal, tellOwnerSomethingWaits, withdrawReportedListing } from "../lib/auto-review";
 import { logger } from "../lib/logger";
 import { recordPrivacyRequest } from "../lib/privacy-rights";
 import { notifyUserAfterDecision } from "../lib/notifications";
@@ -321,8 +322,10 @@ router.post("/reports", requireAuth, async (req, res) => {
         note: body.note?.trim() ?? "",
       })
       .returning();
+    await withdrawReportedListing(tx, row!);
     return { duplicate: false as const, row };
   });
+  if (!result.duplicate) tellOwnerSomethingWaits();
   res
     .status(result.duplicate ? 200 : 201)
     .json({ report: reportView(result.row), duplicate: result.duplicate });
@@ -611,13 +614,15 @@ router.post("/admin/reports/:id/resolve", async (req, res) => {
       } else if (body.action === "HIDE_LISTING" || body.action === "REMOVE_LISTING") {
         if (row.targetType !== "LISTING")
           throw fail(400, "هذا الإجراء يخص بلاغات العروض فقط");
-        await moderateListing(tx, {
-          actor,
-          listingId: row.targetId,
-          action: body.action === "HIDE_LISTING" ? "HIDE" : "REMOVE",
-          reason: body.reason,
-          reportId: row.id,
-        });
+        // Already withdrawn when the report arrived: hiding it only records who decided.
+        if (body.action !== "HIDE_LISTING" || !(await settleWithdrawal(tx, { actor, report: row, outcome: "KEEP", reason: body.reason })))
+          await moderateListing(tx, {
+            actor,
+            listingId: row.targetId,
+            action: body.action === "HIDE_LISTING" ? "HIDE" : "REMOVE",
+            reason: body.reason,
+            reportId: row.id,
+          });
       } else {
         let subject: string;
         if (row.targetType === "USER") subject = row.targetId;
@@ -657,6 +662,7 @@ router.post("/admin/reports/:id/resolve", async (req, res) => {
         });
       }
     }
+    if (body.decision === "DISMISS") await settleWithdrawal(tx, { actor, report: row, outcome: "RESTORE", reason: body.reason });
     const now = new Date();
     const status = body.decision === "DISMISS" ? "DISMISSED" : "ACTIONED";
     const [updated] = await tx

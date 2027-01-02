@@ -16,6 +16,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { approvedByCode, autoReviewOn, standingAdmin, wordsAreClean } from "./auto-review";
 import { z } from "zod";
 import { parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js";
 import {
@@ -419,6 +420,9 @@ export function businessOwnerView(profile: Profile, documents: readonly Document
     updatedAt: profile.updatedAt.toISOString(),
   };
 }
+/** A business code accepted from a complete application; nobody checked its papers, so it is never «موثّق». */
+export const REGISTERED_LABEL = "نشاط مسجّل";
+
 export type BusinessOwnerView = ReturnType<typeof businessOwnerView>;
 
 /** What anyone may see: a published, verified business only. No legal or registration data. */
@@ -437,7 +441,7 @@ export function businessPublicView(profile: Profile) {
     photos: businessPhotos(profile),
     openingHours: profile.openingHours,
     servicePreferences: profile.servicePreferences,
-    verified: true as const,
+    verified: true,
     verifiedLabel: "نشاط تجاري موثّق",
   };
 }
@@ -469,7 +473,8 @@ async function ownerViewOf(profile: Profile) {
     .where(and(eq(businessVerificationEvents.businessId, profile.id), eq(businessVerificationEvents.actorKind, "REVIEWER")))
     .orderBy(desc(businessVerificationEvents.createdAt))
     .limit(1);
-  return businessOwnerView(profile, documents, { listingCount: count, lastDecisionReason: decision?.reason ?? null });
+  const view = businessOwnerView(profile, documents, { listingCount: count, lastDecisionReason: decision?.reason ?? null });
+  return profile.verificationStatus === "VERIFIED" && (await approvedByCode([profile.id])).size ? { ...view, statusLabel: REGISTERED_LABEL } : view;
 }
 
 export async function listOwnBusinesses(actorId: string, market: MarketRef) {
@@ -512,7 +517,7 @@ export async function publicBusiness(businessId: string) {
     .where(and(eq(businessProfiles.id, businessId), eq(businessProfiles.publicationStatus, "PUBLISHED"), eq(businessProfiles.verificationStatus, "VERIFIED")));
   // Published before the contact-first rule without a photo or a consented phone: not public.
   if (!row || publicationRequirements(row).length) throw notFound();
-  return businessPublicView(row);
+  return (await approvedByCode([row.id])).size ? { ...businessPublicView(row), verified: false, verifiedLabel: REGISTERED_LABEL } : businessPublicView(row);
 }
 
 // ─── Writes (owner) ──────────────────────────────────────────────────────────
@@ -764,7 +769,53 @@ export async function submitBusinessForReview(actorId: string, market: MarketRef
       throw error;
     }
   });
-  return ownerViewOf(profile);
+  return ownerViewOf((autoReviewOn() && (await registerByCode(profile.id))) || profile);
+}
+
+/**
+ * DINAR_AUTO_REVIEW: a complete application is accepted by code, without a person. The documents are
+ * not read, opened or marked accepted, so the business is shown as registered, never as verified
+ * (approvedByCode). Anything unusual stays in the reviewer's queue: an infected file, a name another
+ * business already holds, words the filter doubts, or an application a reviewer already touched.
+ */
+async function registerByCode(businessId: string): Promise<Profile | null> {
+  return db.transaction(async (tx) => {
+    const [current] = await tx.select().from(businessProfiles).where(eq(businessProfiles.id, businessId)).for("update");
+    if (current?.verificationStatus !== "PENDING_REVIEW") return null;
+    const documents = await documentsOf(current.id, tx);
+    if (documents.some((doc) => doc.scanStatus === "INFECTED")) return null;
+    const [touched] = await tx.select({ id: businessVerificationEvents.id }).from(businessVerificationEvents)
+      .where(and(eq(businessVerificationEvents.businessId, current.id), eq(businessVerificationEvents.actorKind, "REVIEWER"))).limit(1);
+    if (touched || (await nameHolder(tx, current))) return null;
+    if (!(await wordsAreClean(current.marketId, `${current.displayName} ${current.description}`, tx))) return null;
+    const admin = await standingAdmin(tx, current.ownerUserId);
+    if (!admin) return null;
+    const now = new Date();
+    await grantVerifiedOwner(tx, current, admin, now);
+    const [row] = await tx
+      .update(businessProfiles)
+      .set({ verificationStatus: "VERIFIED", verifiedAt: now, verifiedBy: admin, revision: current.revision + 1, updatedAt: now })
+      .where(eq(businessProfiles.id, current.id))
+      .returning();
+    await recordEvent(tx, { businessId: current.id, actorKind: "SYSTEM", actorId: null, action: "VERIFIED", fromStatus: "PENDING_REVIEW", toStatus: "VERIFIED", reason: "AUTO_REVIEW" });
+    return row!;
+  });
+}
+
+/** Another owner's verified or suspended business with the same name in the market. */
+async function nameHolder(tx: Tx, current: Profile) {
+  const [twin] = await tx
+    .select({ id: businessProfiles.id })
+    .from(businessProfiles)
+    .where(and(eq(businessProfiles.marketId, current.marketId), eq(businessProfiles.normalizedName, current.normalizedName), ne(businessProfiles.ownerUserId, current.ownerUserId), inArray(businessProfiles.verificationStatus, ["VERIFIED", "SUSPENDED"])));
+  return twin;
+}
+
+async function grantVerifiedOwner(tx: Tx, current: Profile, grantedBy: string, now: Date) {
+  await tx
+    .insert(businessMemberships)
+    .values({ id: randomUUID(), businessId: current.id, userId: current.ownerUserId, role: "VERIFIED_OWNER", status: "ACTIVE", grantedBy })
+    .onConflictDoUpdate({ target: [businessMemberships.businessId, businessMemberships.userId], set: { role: "VERIFIED_OWNER", status: "ACTIVE", grantedBy, updatedAt: now } });
 }
 
 /** Publication is the owner's choice, and only for a VERIFIED business (also a DB CHECK). */
@@ -832,17 +883,11 @@ export async function decideBusinessVerification(reviewer: { id: string; role: s
       const unmet = documentRequirements(current.marketId, current.legalForm).filter((group) => !clean.some((doc) => (group as string[]).includes(doc.kind)));
       if (unmet.length)
         throw fail(409, scanner ? "لا توجد مستندات مفحوصة وسليمة تغطي كل المتطلبات" : "لا يمكن التوثيق: لا يوجد فاحص للمستندات موصول؛ تبقى المستندات في الحجر", scanner ? "DOCUMENTS_NOT_CLEAN" : "SCANNER_NOT_CONNECTED");
-      const [twin] = await tx
-        .select({ id: businessProfiles.id })
-        .from(businessProfiles)
-        .where(and(eq(businessProfiles.marketId, current.marketId), eq(businessProfiles.normalizedName, current.normalizedName), ne(businessProfiles.ownerUserId, current.ownerUserId), inArray(businessProfiles.verificationStatus, ["VERIFIED", "SUSPENDED"])));
+      const twin = await nameHolder(tx, current);
       if (twin) throw fail(409, "يوجد نشاط موثّق آخر بالاسم نفسه في هذا السوق؛ تحقّق من انتحال محتمل قبل التوثيق", "NAME_ALREADY_VERIFIED");
       acceptedIds = clean.map((doc) => doc.id);
       await tx.update(businessVerificationDocuments).set({ status: "ACCEPTED", retainUntil: new Date(now.getTime() + BUSINESS_DOCUMENT_POLICY.retentionDaysAfterDecision * 86_400_000), updatedAt: now }).where(inArray(businessVerificationDocuments.id, acceptedIds));
-      await tx
-        .insert(businessMemberships)
-        .values({ id: randomUUID(), businessId: current.id, userId: current.ownerUserId, role: "VERIFIED_OWNER", status: "ACTIVE", grantedBy: reviewer.id })
-        .onConflictDoUpdate({ target: [businessMemberships.businessId, businessMemberships.userId], set: { role: "VERIFIED_OWNER", status: "ACTIVE", grantedBy: reviewer.id, updatedAt: now } });
+      await grantVerifiedOwner(tx, current, reviewer.id, now);
     }
     if (input.decision === "REJECT" || input.decision === "REQUEST_DOCUMENTS") {
       const reviewed = documents.filter((doc) => doc.status === "UPLOADED").map((doc) => doc.id);

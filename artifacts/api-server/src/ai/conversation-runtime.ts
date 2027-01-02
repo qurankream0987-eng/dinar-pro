@@ -1,3 +1,4 @@
+import { executeWaitingTurn } from "./waiting-turn";
 import { fastCall } from "./fast-call";
 import { asksAboutDocument, pdfReadEnabled } from "../lib/pdf-read/document";
 import { lastDayReport } from "../lib/ops-watch";
@@ -880,6 +881,14 @@ export async function executeAiConversationTurn(
         query: { kind: "CONVERSATION", ownerId: context.actorId },
         advice: { kind: "GROUNDED_ADVICE", scope: "CONVERSATION", authority: "SERVER" }, prompt: await lastDayReport(),
       } };
+    }
+  }
+  // «ما ينتظرني»: what only the administrator decides (DINAR_AUTO_REVIEW); anyone else's words go on.
+  if (context.actorId && !options.planStep && !context.imageObjectPaths?.length) {
+    const waiting = await executeWaitingTurn({ actorId: context.actorId, marketId: context.market.id, message: context.message });
+    if (waiting) {
+      options.onToolSelected?.(waiting.tool);
+      return waiting as never;
     }
   }
   // «احكي زرقاوي»، «إعدادات الصوت»: the voice that speaks, never the answer's author or context.

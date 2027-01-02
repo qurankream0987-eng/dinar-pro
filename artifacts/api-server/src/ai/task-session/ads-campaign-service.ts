@@ -52,7 +52,8 @@ import {
   type AdsPendingStop,
 } from "./ads-stop-confirmation.ts";
 import { campaignResults, quoteCampaign, startCampaignCheckout, stopStorePlacementsWithRefund, type CampaignResult } from "../../lib/promotion-campaigns.ts";
-import { gateCampaignCreative } from "./ads-creative-gate.ts";
+import { mayServe } from "../../lib/ads/moderation.ts";
+import { approveCleanCreative, gateCampaignCreative } from "./ads-creative-gate.ts";
 import { recordCreativeSubmission } from "../../lib/ads/ad-review-store.ts";
 import { clickTotalsForCampaign } from "../../lib/ads/ad-click-store.ts";
 import { clickSummaryLine } from "../../lib/ads/click-summary.ts";
@@ -1649,8 +1650,10 @@ export async function adsCampaignConversationTurn(input: {
     if (gate?.ok) {
       // The record is stored, not only computed: serving reads it, and only a reviewer can move it
       // to APPROVED. A listing with a record is not shown until then.
-      await recordCreativeSubmission({ listingId: draft.subjectId, advertiserId: input.actorId, review: gate.review });
-      review = { state: gate.review.state, servable: gate.servable };
+      // With DINAR_AUTO_REVIEW the word filter is that reviewer; anything it doubts waits as before.
+      const decided = await approveCleanCreative(input.market.id, draft.subjectId, gate.review);
+      await recordCreativeSubmission({ listingId: draft.subjectId, advertiserId: input.actorId, review: decided });
+      review = { state: decided.state, servable: mayServe(decided) };
     }
   }
   const turn = applyAdsCampaignTurn({

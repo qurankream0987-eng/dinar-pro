@@ -8,6 +8,7 @@
  * result sets of kind DRIVER so «الثاني» keeps meaning what was shown; reviews are F0
  * pending actions. No location is read: work is matched by coarse city only.
  */
+import { autoReviewOn } from "../lib/auto-review";
 import { directOrdersEnabled } from "../lib/commerce-mode";
 import { myPlaceEnabled, savedPlace } from "../lib/my-place";
 import { setDriverPublicContact } from "../lib/driver-directory";
@@ -156,7 +157,7 @@ function profileView(profile: DriverProfileRow | undefined, phoneVerified: boole
   const remaining = [
     ...missing.map((field) => DRIVER_FIELD_LABELS[field]!),
     ...(!phoneVerified && driverPolicy(market).requiresVerifiedPhone ? ["توثيق رقم هاتف الحساب"] : []),
-    ...(["DRAFT", "PENDING_VERIFICATION"].includes(profile.status) ? ["مراجعة إدارة جاسم"] : []),
+    ...(["DRAFT", "PENDING_VERIFICATION"].includes(profile.status) ? [autoReviewOn() ? "إرسال الطلب" : "مراجعة إدارة جاسم"] : []),
   ];
   return {
     id: profile.id,
@@ -210,7 +211,7 @@ async function statusTurn(ctx: Context, lead = ""): Promise<Turn> {
     profile.status === "APPROVED"
       ? `أنت ${profile.availability === "AVAILABLE" ? "متاح" : "غير متاح"} حاليًا${active.length ? `، ولديك ${active.length} مهمة توصيل نشطة` : ""}.`
       : profile.status === "PENDING_VERIFICATION"
-        ? "طلبك بانتظار مراجعة إدارة جاسم؛ لا يُعتمد تلقائيًا."
+        ? autoReviewOn() ? "طلبك محفوظ ولم يُعتمد بعد؛ تأكد أن رقم هاتف حسابك صحيح." : "طلبك بانتظار مراجعة إدارة جاسم؛ لا يُعتمد تلقائيًا."
         : profile.status === "SUSPENDED"
           ? "لا يمكنك استلام مهام توصيل حاليًا."
           : `بقي: ${view.remaining.join("، ")}.`;
@@ -243,7 +244,7 @@ async function onboardingStep(ctx: Context, text: string, lead = "", companyName
   if (missing.length) {
     const ask =
       missing[0] === "documentsDeclaredAt"
-        ? "هل تملك رخصة قيادة سارية ورخصة مركبة وتأمينًا؟ إن كان نعم اكتب «أملك الرخصة والتأمين». تراجعها الإدارة قبل الاعتماد، ولا يحفظ جاسم أرقامها. ويمكنك إضافة «مناطق عملي: …» و«أوقات عملي: …» و«أنواع الشحنات: …»."
+        ? `هل تملك رخصة قيادة سارية ورخصة مركبة وتأمينًا؟ إن كان نعم اكتب «أملك الرخصة والتأمين». ${autoReviewOn() ? "هذا إقرار منك على مسؤوليتك" : "تراجعها الإدارة قبل الاعتماد"}، ولا يحفظ جاسم أرقامها. ويمكنك إضافة «مناطق عملي: …» و«أوقات عملي: …» و«أنواع الشحنات: …».`
         : missing[0] === "vehicleType"
         ? "ما نوع مركبتك؟ سيارة، دراجة نارية، أو دراجة هوائية."
         : `في أي مدينة ستعمل؟${known.length ? ` مثل: ${known.slice(0, 4).join("، ")}.` : ""}`;
@@ -262,7 +263,7 @@ function reviewTurn(ctx: Context, profile: DriverProfileRow, verified: boolean, 
   const view = profileView(profile, verified, ctx.market)!;
   return turn(
     "DRIVER_ONBOARDING_REVIEW",
-    `${lead}راجع ${profile.companyName ? "تسجيل" : "تسجيلك كسائق:"} ${view.vehicleLabel}، مدينة العمل ${view.serviceCity}، السوق ${ctx.market.id}، الهاتف ${verified ? "موثق" : "غير موثق"}. بعد الإرسال يراجعه فريق جاسم ولا يُعتمد تلقائيًا.${myPlaceEnabled() ? " وبموافقتك يظهر رقم هاتف حسابك للمشترين بعد الاعتماد." : ""} اكتب «نعم» للإرسال، أو عدّل المركبة أو المدينة، أو «إلغاء».`.trim(),
+    `${lead}راجع ${profile.companyName ? "تسجيل" : "تسجيلك كسائق:"} ${view.vehicleLabel}، مدينة العمل ${view.serviceCity}، السوق ${ctx.market.id}، الهاتف ${verified ? "موثق" : "غير موثق"}. ${autoReviewOn() ? "يُعتمد تسجيلك فور إرساله." : "بعد الإرسال يراجعه فريق جاسم ولا يُعتمد تلقائيًا."}${myPlaceEnabled() ? " وبموافقتك يظهر رقم هاتف حسابك للمشترين بعد الاعتماد." : ""} اكتب «نعم» للإرسال، أو عدّل المركبة أو المدينة، أو «إلغاء».`.trim(),
     { profile: view, actionId: review.actionId, status: "PENDING", actions: ["SUBMIT", "EDIT", "CANCEL"], expiresAt: review.expiresAt },
     undefined,
     review.actionId,
@@ -424,11 +425,11 @@ export async function executeDriverTurn(input: { conversationId: string; message
   if (driverPending && (CONFIRM.test(text) || CANCEL.test(text))) {
     const outcome = await confirmPendingAction({ actionId: latest!.id, actorId: ctx.actorId, market: ctx.market, decision: CANCEL.test(text) ? "CANCEL" : "CONFIRM" });
     if (driverPending === "SUBMIT_DRIVER_PROFILE") {
-      if (outcome.status === "CONFIRMED" && outcome.result?.status === "PENDING_VERIFICATION") {
+      if (outcome.status === "CONFIRMED" && ["PENDING_VERIFICATION", "APPROVED"].includes(String(outcome.result?.status))) {
         // The review they said yes to names the account's number as the one buyers will see.
         if (myPlaceEnabled() && !(await driverProfileFor(ctx.actorId, ctx.market.id))?.publicPhone)
           await setDriverPublicContact({ userId: ctx.actorId, market: ctx.market, publish: true }).catch(() => undefined);
-        return statusTurn(ctx, "أُرسل طلب تسجيلك كسائق للمراجعة. ");
+        return statusTurn(ctx, outcome.result?.status === "APPROVED" ? "اكتمل تسجيلك كسائق. " : "أُرسل طلب تسجيلك كسائق للمراجعة. ");
       }
       if (outcome.status === "REVIEW_REQUIRED") {
         const profile = (await driverProfileFor(ctx.actorId, ctx.market.id))!;
@@ -469,7 +470,7 @@ export async function executeDriverTurn(input: { conversationId: string; message
     const name = companyNameIn(input.message);
     if (!name) return notice("ما اسم الشركة؟ اكتبه في جملة واحدة مع المدينة، مثل: «سجّل شركة توصيل باسم السهم في عمان». لم يُنشأ أي تسجيل بعد.");
     const licence = licenceIn(input.message);
-    if (directOrdersEnabled() && !licence) return notice(`ما رقم رخصة الشركة؟ اكتب الجملة كاملة، مثل: «سجّل شركة توصيل باسم ${name} رخصة 12345 في عمان». تراجعه الإدارة قبل الاعتماد. لم يُنشأ أي تسجيل بعد.`);
+    if (directOrdersEnabled() && !licence) return notice(`ما رقم رخصة الشركة؟ اكتب الجملة كاملة، مثل: «سجّل شركة توصيل باسم ${name} رخصة 12345 في عمان».${autoReviewOn() ? "" : " تراجعه الإدارة قبل الاعتماد."} لم يُنشأ أي تسجيل بعد.`);
     return onboardingStep(ctx, text, "", name, licence);
   }
   if (!EMPLOYMENT_WORDS.test(text) && ONBOARD.some((pattern) => pattern.test(text))) return onboardingStep(ctx, text);
