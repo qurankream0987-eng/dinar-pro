@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { ProductControlPayload } from "@workspace/api-zod/conversation-runtime";
 import { aiResultSets, db } from "@workspace/db";
+import { autoReviewOn } from "../lib/auto-review";
 import type { marketFor } from "../lib/markets";
 import { carrierOptions, chatDeliveryTargets, deliveryChatOn, deliveryProblemsOn, dispatchPlan, clearFixedDriver, combinedPlan, compoundTasksOn, driverDayOf, fixedDriverOn, fixedDriverView, merchantDay, merchantDispatchOn, setFixedDriver, type ChatDeliveryTarget } from "../lib/order-delivery";
 import { confirmPendingAction, createPendingAction } from "./action-foundation";
@@ -233,7 +234,7 @@ async function driverWorkTurn(input: Input, intent: WorkIntent): Promise<Turn | 
   try {
     const profile = await setDriverWork({ userId: input.actorId, market: input.market, patch });
     const lines = [
-      WORK_SAID[intent.kind],
+      intent.kind === "DOCUMENTS" && autoReviewOn() ? "سجّلت إقرارك بأنك تملك رخصة سارية وتأمينًا، على مسؤوليتك. لا يحفظ جاسم أرقامها." : WORK_SAID[intent.kind],
       `مناطقك: ${profile.serviceAreas?.length ? profile.serviceAreas.join("، ") : profile.serviceCity ?? "لم تُحدَّد"}${profile.zoneOnly ? " (فقط)" : ""}.`,
       ...(profile.workingHoursNote ? [`أوقاتك: ${profile.workingHoursNote}.`] : []),
       ...(profile.shipmentTypes?.length ? [`تنقل: ${(profile.shipmentTypes as OrderType[]).map((kind) => ORDER_TYPE_LABELS[kind] ?? kind).join("، ")}.`] : []),

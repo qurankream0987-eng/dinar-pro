@@ -10,6 +10,7 @@
  * voided by a newer conversation step, claimed once, and re-authorized by the service inside its
  * transaction. The model never picks a business, a listing, a price or an action.
  */
+import { autoReviewOn } from "../lib/auto-review";
 import { traderPricesOn } from "../lib/trader-prices";
 import { createHash, randomUUID } from "node:crypto";
 import { isOwnedListingPhotoPath } from "../lib/listing-photos";
@@ -685,7 +686,9 @@ async function reviewSetup(input: {
         `الوصف: ${business.description || "بدون وصف"}`,
         `المنطقة: ${typeof state.area === "string" ? state.area : "غير محددة"}`,
         "التشغيل داخل جاسم فقط (بدون موقع خارجي أو متجر منفصل)",
-        "هوية النشاط التجاري تبقى قيد الاعتماد؛ النشر للجمهور يحتاج اعتمادًا مستقلًا",
+        autoReviewOn()
+          ? "يُسجَّل نشاطك تلقائيًا حين ترسل بيانات السجل التجاري كاملة"
+          : "هوية النشاط التجاري تبقى قيد الاعتماد؛ النشر للجمهور يحتاج اعتمادًا مستقلًا",
       ],
       pendingActionId: reviewId,
       expiresAt: expiresAt.toISOString(),
