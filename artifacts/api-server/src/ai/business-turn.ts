@@ -10,7 +10,6 @@
  * voided by a newer conversation step, claimed once, and re-authorized by the service inside its
  * transaction. The model never picks a business, a listing, a price or an action.
  */
-import { businessPaperwork } from "./journey-words";
 import { traderPricesOn } from "../lib/trader-prices";
 import { createHash, randomUUID } from "node:crypto";
 import { isOwnedListingPhotoPath } from "../lib/listing-photos";
@@ -51,6 +50,7 @@ import {
 } from "../lib/business-profiles";
 import { buildListingUpdateBody, parseListingPriceMinor } from "../lib/listing-management";
 import type { ToolResult } from "./tool-registry";
+import { businessPaperwork } from "./journey-words";
 import { STORE_THEMES, storeThemeLabel, storeThemeOf, storeThemeRequest } from "../lib/store-theme";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
