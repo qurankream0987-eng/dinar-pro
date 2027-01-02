@@ -31,7 +31,7 @@ import {
   listingDraft,
 } from "./listing-draft";
 import { shopCommand } from "./shop-words-turn";
-import { executeSupplierStartTurn, journeyAnswerIn, journeyCommand, journeyWordsOn, verifyBusinessCommand } from "./journey-words";
+import { executeSupplierStartTurn, platformFactTurn, journeyAnswerIn, journeyCommand, journeyWordsOn, verifyBusinessCommand } from "./journey-words";
 import { listOwnBusinesses } from "../lib/business-profiles";
 import { spokenCommand } from "./spoken-commands";
 import { namesListingTitle } from "../lib/listing-title";
@@ -847,7 +847,7 @@ export async function executeAiConversationTurn(
   if (addressed !== context.message) context = { ...context, message: addressed };
   // «وين الطلبات اللي عندي؟», «متجري على شوبيفاي»: the everyday wording of a command Jassim has.
   if (!options.planStep && !context.imageObjectPaths?.length && context.location === undefined) {
-    const supplier = executeSupplierStartTurn(context.message);
+    const supplier = executeSupplierStartTurn(context.message) ?? platformFactTurn(context.message);
     if (supplier) return supplier;
     if (journeyWordsOn() && context.actorId) {
       const { actorId, market } = context;

@@ -86,7 +86,7 @@ await db.update(markets).set({ isActive: true, status: "ACTIVE" }).where(eq(mark
 
 const calls: string[] = [];
 (app as any).locals.conversationModelGateway = { async proposeToolCall() { calls.push("model"); throw new Error("no model"); } };
-const { businessPaperwork, executeSupplierStartTurn, journeyAnswer, journeyCommand } = await import("../src/ai/journey-words");
+const { businessPaperwork, executeSupplierStartTurn, journeyAnswer, journeyCommand, platformFactTurn } = await import("../src/ai/journey-words");
 
 await test("JW-01 off: nothing changes", () => {
   process.env.DINAR_JOURNEY_WORDS = "false";
@@ -110,6 +110,8 @@ await test("JW-02 everyday sentences reach the command that exists", () => {
     ["بكم إعلان الواجهة", "ما فائدة الإعلان الرئيسي"],
     ["كم سعر الإعلان الجانبي؟", "ما فائدة الإعلان الجانبي"],
     ["عندي شركة توصيل وبدي أنضم", "سجل شركة توصيل"],
+    ["بدي ألغي طلبي", "الغ طلبي"],
+    ["بدي أشتكي على بائع", "افتح لي شكوى على الطلب"],
     ["شو وضع طلبي كسائق", "حالة تسجيلي كسائق"],
   ] as const) assert.equal(journeyCommand(said), command, said);
   for (const said of ["بدي سيارة في عمان", "كم سعر الطاولة؟", "بدي طير كناري", "بدي أبيع قالب كيك", "وين وصل طلبي؟", "بدي أتوظف محاسب", "كم سعر واجهة زجاج؟", "بدي شركة توصيل لطرد"])
@@ -120,6 +122,12 @@ await test("JW-02 everyday sentences reach the command that exists", () => {
   delete process.env.DINAR_SHEET_TEMPLATE;
   assert.doesNotMatch(JSON.stringify(executeSupplierStartTurn("أنا مورد")), /نموذج قائمة المنتجات/u, "no button for a file that is switched off");
   process.env.DINAR_SHEET_TEMPLATE = "true";
+});
+
+await test("JW-02b what Jassim charges, holds and deletes is answered the same way every time", () => {
+  for (const [said, title] of [["كم عمولة جاسم", "لا عمولة"], ["هل جاسم بياخذ نسبة؟", "لا عمولة"], ["هل جاسم يمسك فلوسي", "لا يمسك مالك"], ["كيف أدفع؟", "كيف تدفع"], ["احذف حسابي", "حذف الحساب"], ["بدي أحذف حسابي", "حذف الحساب"]] as const)
+    assert.match(JSON.stringify(platformFactTurn(said)), new RegExp(title, "u"), said);
+  for (const said of ["كيف أدفع للبائع عند الاستلام اليوم", "احذف إعلاني", "كم نسبة الخصم", "حذف حساب الموظف"]) assert.equal(platformFactTurn(said), null, said);
 });
 
 await test("JW-03 a short answer completes the question that was asked", () => {
