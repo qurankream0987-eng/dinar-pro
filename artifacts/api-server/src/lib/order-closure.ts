@@ -36,6 +36,7 @@ import {
 import { applyTerminalOrderAccounting } from "./order-terminal-accounting";
 import { recordCourierCommissionAccrual } from "./courier-economics";
 import { EXECUTABLE_ORDER, recordOrderHandoff } from "./delivery";
+import { tellOwnerSomethingWaits } from "./auto-review";
 import { recordOrderDisputeOpened, recordOrderDisputeResolved } from "./payments/disputes";
 
 export const HANDOVER_CODE_MAX_ATTEMPTS = 5;
@@ -345,6 +346,7 @@ export async function reportNotCompleted(
     .returning();
   if (!dispute) throw fail(409, "توجد مراجعة مفتوحة لهذا الطلب");
   await recordOrderDisputeOpened(tx, order, dispute);
+  tellOwnerSomethingWaits();
   const [updated] = await tx
     .update(orders)
     .set({ status: "DISPUTED", data: { ...order.data, closure: { ...closure, notCompleted: claims } }, updatedAt: now })

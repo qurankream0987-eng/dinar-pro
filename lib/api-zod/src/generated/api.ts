@@ -8388,7 +8388,7 @@ export const GetPublicBusinessResponse = zod.object({
   "area": zod.string().nullish(),
   "openingHours": zod.array(zod.record(zod.string(), zod.unknown())).optional(),
   "servicePreferences": zod.record(zod.string(), zod.unknown()).optional(),
-  "verified": zod.literal(true),
+  "verified": zod.boolean(),
   "verifiedLabel": zod.string()
 })
 
@@ -8459,7 +8459,7 @@ export const GetBusinessStorefrontResponse = zod.object({
   "operatingMode": zod.enum(['INTERNAL_DINAR']),
   "marketId": zod.string(),
   "currency": zod.string(),
-  "verified": zod.literal(true),
+  "verified": zod.boolean(),
   "verificationStatus": zod.enum(['VERIFIED']),
   "profile": zod.object({
   "area": zod.string().optional(),
@@ -10622,6 +10622,18 @@ export const syncConnectCatalogResponseBatchIdRegExp = new RegExp('^[A-Za-z0-9][
 export const syncConnectCatalogResponseAcceptedMin = 0;
 export const syncConnectCatalogResponseAcceptedMax = 100;
 
+export const syncConnectCatalogResponsePricesUpdatedMin = 0;
+export const syncConnectCatalogResponsePricesUpdatedMax = 9007199254740991;
+
+export const syncConnectCatalogResponsePricesUnchangedMin = 0;
+export const syncConnectCatalogResponsePricesUnchangedMax = 9007199254740991;
+
+export const syncConnectCatalogResponsePricesHeldMin = 0;
+export const syncConnectCatalogResponsePricesHeldMax = 9007199254740991;
+
+export const syncConnectCatalogResponsePricesUnknownMin = 0;
+export const syncConnectCatalogResponsePricesUnknownMax = 9007199254740991;
+
 export const syncConnectCatalogResponseHiddenCountMin = 0;
 export const syncConnectCatalogResponseHiddenCountMax = 9007199254740991;
 
@@ -10633,6 +10645,12 @@ export const SyncConnectCatalogResponse = zod.object({
   "accepted": zod.int().min(syncConnectCatalogResponseAcceptedMin).max(syncConnectCatalogResponseAcceptedMax),
   "duplicate": zod.boolean(),
   "internalListingsCreated": zod.literal(0),
+  "prices": zod.object({
+  "updated": zod.int().min(syncConnectCatalogResponsePricesUpdatedMin).max(syncConnectCatalogResponsePricesUpdatedMax),
+  "unchanged": zod.int().min(syncConnectCatalogResponsePricesUnchangedMin).max(syncConnectCatalogResponsePricesUnchangedMax),
+  "held": zod.int().min(syncConnectCatalogResponsePricesHeldMin).max(syncConnectCatalogResponsePricesHeldMax),
+  "unknown": zod.int().min(syncConnectCatalogResponsePricesUnknownMin).max(syncConnectCatalogResponsePricesUnknownMax)
+}).optional(),
   "source": zod.literal("WEBSITE").optional(),
   "websiteStatus": zod.enum(['OBSERVED', 'NO_VERIFIABLE_DATA']).optional(),
   "hiddenCount": zod.int().min(syncConnectCatalogResponseHiddenCountMin).max(syncConnectCatalogResponseHiddenCountMax).optional(),
@@ -10947,6 +10965,20 @@ export const importConnectOwnerCatalogBodyItemsItemImageUrlMax = 1000;
 
 
 export const importConnectOwnerCatalogBodyItemsItemImageUrlRegExp = new RegExp('^https:\\/\\/[^\\s"\'<>\\\\]+$');
+export const importConnectOwnerCatalogBodyItemsItemTradeBarcodeRegExp = new RegExp('^\\d{8,14}$');
+export const importConnectOwnerCatalogBodyItemsItemTradeSkuMax = 60;
+
+export const importConnectOwnerCatalogBodyItemsItemTradeStockMin = 0;
+export const importConnectOwnerCatalogBodyItemsItemTradeStockMax = 1000000;
+
+export const importConnectOwnerCatalogBodyItemsItemTradeMinOrderMax = 1000000;
+
+export const importConnectOwnerCatalogBodyItemsItemTradeTiersItemMinQuantityMin = 2;
+export const importConnectOwnerCatalogBodyItemsItemTradeTiersItemMinQuantityMax = 1000000;
+
+export const importConnectOwnerCatalogBodyItemsItemTradeTiersItemUnitPriceRegExp = new RegExp('^\\d{1,9}(?:\\.\\d{1,3})?$');
+export const importConnectOwnerCatalogBodyItemsItemTradeTiersMax = 5;
+
 export const importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceAmountMinorMin = 0;
 export const importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceAmountMinorMax = 9007199254740991;
 
@@ -10986,6 +11018,16 @@ export const ImportConnectOwnerCatalogBody = zod.object({
   "values": zod.array(zod.string().min(1).max(importConnectOwnerCatalogBodyItemsItemOptionsItemValuesItemMax)).min(1).max(importConnectOwnerCatalogBodyItemsItemOptionsItemValuesMax)
 })).max(importConnectOwnerCatalogBodyItemsItemOptionsMax).optional(),
   "imageUrl": zod.string().max(importConnectOwnerCatalogBodyItemsItemImageUrlMax).regex(importConnectOwnerCatalogBodyItemsItemImageUrlRegExp).optional(),
+  "trade": zod.object({
+  "barcode": zod.string().regex(importConnectOwnerCatalogBodyItemsItemTradeBarcodeRegExp).optional(),
+  "sku": zod.string().min(1).max(importConnectOwnerCatalogBodyItemsItemTradeSkuMax).optional(),
+  "stock": zod.int().min(importConnectOwnerCatalogBodyItemsItemTradeStockMin).max(importConnectOwnerCatalogBodyItemsItemTradeStockMax).optional(),
+  "minOrder": zod.int().min(1).max(importConnectOwnerCatalogBodyItemsItemTradeMinOrderMax).optional(),
+  "tiers": zod.array(zod.object({
+  "minQuantity": zod.int().min(importConnectOwnerCatalogBodyItemsItemTradeTiersItemMinQuantityMin).max(importConnectOwnerCatalogBodyItemsItemTradeTiersItemMinQuantityMax),
+  "unitPrice": zod.string().regex(importConnectOwnerCatalogBodyItemsItemTradeTiersItemUnitPriceRegExp)
+})).min(1).max(importConnectOwnerCatalogBodyItemsItemTradeTiersMax).optional()
+}).optional(),
   "deal": zod.union([zod.object({
   "regularPrice": zod.object({
   "amountMinor": zod.int().min(importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceAmountMinorMin).max(importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceAmountMinorMax),
@@ -11002,6 +11044,18 @@ export const importConnectOwnerCatalogResponseBatchIdRegExp = new RegExp('^[A-Za
 export const importConnectOwnerCatalogResponseAcceptedMin = 0;
 export const importConnectOwnerCatalogResponseAcceptedMax = 100;
 
+export const importConnectOwnerCatalogResponsePricesUpdatedMin = 0;
+export const importConnectOwnerCatalogResponsePricesUpdatedMax = 9007199254740991;
+
+export const importConnectOwnerCatalogResponsePricesUnchangedMin = 0;
+export const importConnectOwnerCatalogResponsePricesUnchangedMax = 9007199254740991;
+
+export const importConnectOwnerCatalogResponsePricesHeldMin = 0;
+export const importConnectOwnerCatalogResponsePricesHeldMax = 9007199254740991;
+
+export const importConnectOwnerCatalogResponsePricesUnknownMin = 0;
+export const importConnectOwnerCatalogResponsePricesUnknownMax = 9007199254740991;
+
 export const importConnectOwnerCatalogResponseHiddenCountMin = 0;
 export const importConnectOwnerCatalogResponseHiddenCountMax = 9007199254740991;
 
@@ -11013,6 +11067,12 @@ export const ImportConnectOwnerCatalogResponse = zod.object({
   "accepted": zod.int().min(importConnectOwnerCatalogResponseAcceptedMin).max(importConnectOwnerCatalogResponseAcceptedMax),
   "duplicate": zod.boolean(),
   "internalListingsCreated": zod.literal(0),
+  "prices": zod.object({
+  "updated": zod.int().min(importConnectOwnerCatalogResponsePricesUpdatedMin).max(importConnectOwnerCatalogResponsePricesUpdatedMax),
+  "unchanged": zod.int().min(importConnectOwnerCatalogResponsePricesUnchangedMin).max(importConnectOwnerCatalogResponsePricesUnchangedMax),
+  "held": zod.int().min(importConnectOwnerCatalogResponsePricesHeldMin).max(importConnectOwnerCatalogResponsePricesHeldMax),
+  "unknown": zod.int().min(importConnectOwnerCatalogResponsePricesUnknownMin).max(importConnectOwnerCatalogResponsePricesUnknownMax)
+}).optional(),
   "source": zod.literal("WEBSITE").optional(),
   "websiteStatus": zod.enum(['OBSERVED', 'NO_VERIFIABLE_DATA']).optional(),
   "hiddenCount": zod.int().min(importConnectOwnerCatalogResponseHiddenCountMin).max(importConnectOwnerCatalogResponseHiddenCountMax).optional(),
@@ -11063,6 +11123,20 @@ export const importConnectProviderCatalogBodyItemsItemImageUrlMax = 1000;
 
 
 export const importConnectProviderCatalogBodyItemsItemImageUrlRegExp = new RegExp('^https:\\/\\/[^\\s"\'<>\\\\]+$');
+export const importConnectProviderCatalogBodyItemsItemTradeBarcodeRegExp = new RegExp('^\\d{8,14}$');
+export const importConnectProviderCatalogBodyItemsItemTradeSkuMax = 60;
+
+export const importConnectProviderCatalogBodyItemsItemTradeStockMin = 0;
+export const importConnectProviderCatalogBodyItemsItemTradeStockMax = 1000000;
+
+export const importConnectProviderCatalogBodyItemsItemTradeMinOrderMax = 1000000;
+
+export const importConnectProviderCatalogBodyItemsItemTradeTiersItemMinQuantityMin = 2;
+export const importConnectProviderCatalogBodyItemsItemTradeTiersItemMinQuantityMax = 1000000;
+
+export const importConnectProviderCatalogBodyItemsItemTradeTiersItemUnitPriceRegExp = new RegExp('^\\d{1,9}(?:\\.\\d{1,3})?$');
+export const importConnectProviderCatalogBodyItemsItemTradeTiersMax = 5;
+
 export const importConnectProviderCatalogBodyItemsItemDealOneRegularPriceAmountMinorMin = 0;
 export const importConnectProviderCatalogBodyItemsItemDealOneRegularPriceAmountMinorMax = 9007199254740991;
 
@@ -11102,6 +11176,16 @@ export const ImportConnectProviderCatalogBody = zod.object({
   "values": zod.array(zod.string().min(1).max(importConnectProviderCatalogBodyItemsItemOptionsItemValuesItemMax)).min(1).max(importConnectProviderCatalogBodyItemsItemOptionsItemValuesMax)
 })).max(importConnectProviderCatalogBodyItemsItemOptionsMax).optional(),
   "imageUrl": zod.string().max(importConnectProviderCatalogBodyItemsItemImageUrlMax).regex(importConnectProviderCatalogBodyItemsItemImageUrlRegExp).optional(),
+  "trade": zod.object({
+  "barcode": zod.string().regex(importConnectProviderCatalogBodyItemsItemTradeBarcodeRegExp).optional(),
+  "sku": zod.string().min(1).max(importConnectProviderCatalogBodyItemsItemTradeSkuMax).optional(),
+  "stock": zod.int().min(importConnectProviderCatalogBodyItemsItemTradeStockMin).max(importConnectProviderCatalogBodyItemsItemTradeStockMax).optional(),
+  "minOrder": zod.int().min(1).max(importConnectProviderCatalogBodyItemsItemTradeMinOrderMax).optional(),
+  "tiers": zod.array(zod.object({
+  "minQuantity": zod.int().min(importConnectProviderCatalogBodyItemsItemTradeTiersItemMinQuantityMin).max(importConnectProviderCatalogBodyItemsItemTradeTiersItemMinQuantityMax),
+  "unitPrice": zod.string().regex(importConnectProviderCatalogBodyItemsItemTradeTiersItemUnitPriceRegExp)
+})).min(1).max(importConnectProviderCatalogBodyItemsItemTradeTiersMax).optional()
+}).optional(),
   "deal": zod.union([zod.object({
   "regularPrice": zod.object({
   "amountMinor": zod.int().min(importConnectProviderCatalogBodyItemsItemDealOneRegularPriceAmountMinorMin).max(importConnectProviderCatalogBodyItemsItemDealOneRegularPriceAmountMinorMax),
@@ -11118,6 +11202,18 @@ export const importConnectProviderCatalogResponseBatchIdRegExp = new RegExp('^[A
 export const importConnectProviderCatalogResponseAcceptedMin = 0;
 export const importConnectProviderCatalogResponseAcceptedMax = 100;
 
+export const importConnectProviderCatalogResponsePricesUpdatedMin = 0;
+export const importConnectProviderCatalogResponsePricesUpdatedMax = 9007199254740991;
+
+export const importConnectProviderCatalogResponsePricesUnchangedMin = 0;
+export const importConnectProviderCatalogResponsePricesUnchangedMax = 9007199254740991;
+
+export const importConnectProviderCatalogResponsePricesHeldMin = 0;
+export const importConnectProviderCatalogResponsePricesHeldMax = 9007199254740991;
+
+export const importConnectProviderCatalogResponsePricesUnknownMin = 0;
+export const importConnectProviderCatalogResponsePricesUnknownMax = 9007199254740991;
+
 export const importConnectProviderCatalogResponseHiddenCountMin = 0;
 export const importConnectProviderCatalogResponseHiddenCountMax = 9007199254740991;
 
@@ -11129,6 +11225,12 @@ export const ImportConnectProviderCatalogResponse = zod.object({
   "accepted": zod.int().min(importConnectProviderCatalogResponseAcceptedMin).max(importConnectProviderCatalogResponseAcceptedMax),
   "duplicate": zod.boolean(),
   "internalListingsCreated": zod.literal(0),
+  "prices": zod.object({
+  "updated": zod.int().min(importConnectProviderCatalogResponsePricesUpdatedMin).max(importConnectProviderCatalogResponsePricesUpdatedMax),
+  "unchanged": zod.int().min(importConnectProviderCatalogResponsePricesUnchangedMin).max(importConnectProviderCatalogResponsePricesUnchangedMax),
+  "held": zod.int().min(importConnectProviderCatalogResponsePricesHeldMin).max(importConnectProviderCatalogResponsePricesHeldMax),
+  "unknown": zod.int().min(importConnectProviderCatalogResponsePricesUnknownMin).max(importConnectProviderCatalogResponsePricesUnknownMax)
+}).optional(),
   "source": zod.literal("WEBSITE").optional(),
   "websiteStatus": zod.enum(['OBSERVED', 'NO_VERIFIABLE_DATA']).optional(),
   "hiddenCount": zod.int().min(importConnectProviderCatalogResponseHiddenCountMin).max(importConnectProviderCatalogResponseHiddenCountMax).optional(),

@@ -87,6 +87,7 @@ import {
   getOwnBusiness,
   listOwnBusinesses,
   startBusinessVerification,
+  REGISTERED_LABEL,
   submitBusinessForReview,
   updateBusinessProfile,
   businessVerificationReadiness,
@@ -1716,7 +1717,7 @@ function businessStatusPrompt(view: BusinessOwnerView): string {
     case "PENDING_REVIEW":
       return `طلب توثيق ${name} بانتظار مراجع جاسم. لم يُوثَّق بعد.${view.verification.scanner === "NOT_CONNECTED" ? " تنبيه: فحص المستندات غير موصول بعد، لذلك لا يمكن إكمال التوثيق الآن؛ طلبك محفوظ." : ""}`;
     case "VERIFIED":
-      return `${name} نشاط موثّق من مراجع جاسم.${view.publicationStatus === "PUBLISHED" ? " صفحته منشورة." : " صفحته غير منشورة بعد."}`;
+      return `${name} ${view.statusLabel === REGISTERED_LABEL ? "نشاط مسجّل في جاسم، ولم يتحقق جاسم من وثائقه." : "نشاط موثّق من مراجع جاسم."}${view.publicationStatus === "PUBLISHED" ? " صفحته منشورة." : " صفحته غير منشورة بعد."}`;
     case "REJECTED":
       return `طلب ${name} مرفوض${view.lastDecisionReason ? `: ${view.lastDecisionReason}` : ""}. يمكنك تقديم طلب جديد بالبيانات الصحيحة.`;
     case "SUSPENDED":

@@ -4,6 +4,7 @@
  * from the owner's private records (contact numbers, verification documents, analytics,
  * audit, internal notes) is exposed. A suspended, closed or unpublished business is a 404.
  */
+import { approvedByCode } from "../lib/auto-review";
 import { Router } from "express";
 import { GetBusinessStorefrontResponse } from "@workspace/api-zod";
 import { searchMarketplaceListings } from "../lib/marketplace-listings";
@@ -73,7 +74,8 @@ router.get("/businesses/:id/storefront", async (req, res) => {
     operatingMode: business.operatingMode,
     marketId: market.id,
     currency: market.currencyCode,
-    verified: true,
+    // Accepted by code, not by a person: shown as a business on Jassim, without the badge.
+    verified: !(await approvedByCode([business.d2BusinessId!])).size,
     verificationStatus: "VERIFIED",
     profile: publicProfile(business.profile ?? {}),
     // Only published listings of an ACTIVE business; publicBusiness already enforced ACTIVE.

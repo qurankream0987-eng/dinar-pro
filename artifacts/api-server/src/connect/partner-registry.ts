@@ -16,6 +16,7 @@
  * Passenger transport is a capability a partner declares, never a separate system: it is offered to
  * customers only after an admin verified the partner's licence and insurance references.
  */
+import { tellOwnerSomethingWaits } from "../lib/auto-review";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { businessProfiles, connectIntegrations, connectPartners, db, driverProfiles, partnerRegistryEntries, users, type PartnerPrice } from "@workspace/db";
@@ -443,7 +444,7 @@ export async function declareRide(actorId: string, subject: Subject, refs: { lic
   const licenceRef = clean(refs.licenceRef, 60);
   const insuranceRef = clean(refs.insuranceRef, 60);
   if (!licenceRef || licenceRef.length < 3 || !insuranceRef || insuranceRef.length < 3) throw connectError(400, "RIDE_REFS_REQUIRED", "نقل الركاب يحتاج رقم الترخيص ورقم وثيقة التأمين");
-  return db.transaction(async (tx) => {
+  const declared = await db.transaction(async (tx) => {
     const { entry, own } = await lockedEntry(tx, actorId, subject);
     if (entry.rideStatus === "VERIFIED") throw connectError(409, "RIDE_ALREADY_VERIFIED", "نقل الركاب معتمد لهذا الشريك");
     await tx
@@ -453,6 +454,8 @@ export async function declareRide(actorId: string, subject: Subject, refs: { lic
     if (own.auditPartner) await connectAudit(tx, own.auditPartner, actorId, "OWNER", "PARTNER_RIDE_DECLARED", {});
     return { entryId: entry.id, rideStatus: "PENDING" as const };
   });
+  tellOwnerSomethingWaits();
+  return declared;
 }
 
 /** An active admin verifies or rejects a declared passenger transport, or suspends a verified one. */

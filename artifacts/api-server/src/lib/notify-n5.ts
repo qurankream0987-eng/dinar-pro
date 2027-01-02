@@ -36,7 +36,8 @@ export type AdminNotifyEvent =
   | "admin.webhook_errors"
   | "admin.server_errors"
   | "admin.daily_health"
-  | "admin.report_new";
+  | "admin.report_new"
+  | "admin.waiting";
 
 function ownerIds(env: NodeJS.ProcessEnv = process.env): string[] {
   return (env.OWNER_IDS || "")

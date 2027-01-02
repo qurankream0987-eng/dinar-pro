@@ -49,6 +49,7 @@ import {
 } from "@workspace/db";
 import { WebsiteObservationSchema, type WebsiteObservation } from "./website-observation";
 import { retireConnectSecrets } from "./secret-lifecycle";
+import { autoReviewOn } from "../lib/auto-review";
 import { assertMarketLegalCapability } from "../lib/d16-readiness";
 import { resolveBusinessDelegationAuthorityTx } from "../lib/business-delegations";
 import { getOwnBusiness } from "../lib/business-profiles";
@@ -738,11 +739,43 @@ async function readyPartner(tx: any, partnerId: string, exclusive = false) {
     );
   return row;
 }
+/** The verified sites of a partner whose host answers on a public address (the reviewer's own network check). */
+async function publicSiteIds(partnerId: string, dns: ConnectDns, creating = false): Promise<Set<string>> {
+  // A lookup only when there is a request to approve.
+  const [waiting] = creating ? [{}] : await db.select({ id: connectIntegrations.id }).from(connectIntegrations)
+    .where(and(eq(connectIntegrations.partnerId, partnerId), eq(connectIntegrations.status, "PENDING_REVIEW"))).limit(1);
+  if (!waiting) return new Set();
+  const rows = await db
+    .select({ id: connectSites.id, hostname: connectSites.hostname })
+    .from(connectSites)
+    .where(and(eq(connectSites.partnerId, partnerId), eq(connectSites.status, "VERIFIED"), gt(connectSites.validUntil, new Date())));
+  const checked = await Promise.all(rows.map((row) => publicConnectAddresses(row.hostname, dns).then(() => row.id, () => null)));
+  return new Set(checked.filter((id): id is string => id !== null));
+}
+/** DINAR_AUTO_REVIEW: first-time requests of an approved partner on a proven, public site need no reviewer. */
+async function approveWaitingIntegrations(tx: any, partnerId: string, siteIds: string[]) {
+  if (!siteIds.length) return;
+  const rows = await tx
+    .update(connectIntegrations)
+    .set({ status: "APPROVED", revision: sql`${connectIntegrations.revision} + 1`, approvedRevision: sql`${connectIntegrations.revision} + 1`, updatedAt: new Date() })
+    .where(and(eq(connectIntegrations.partnerId, partnerId), eq(connectIntegrations.status, "PENDING_REVIEW"), inArray(connectIntegrations.siteId, siteIds)))
+    .returning();
+  for (const row of rows)
+    await connectAudit(tx, partnerId, null, "SYSTEM", "INTEGRATION_APPROVED", { integrationId: row.id, revision: row.revision - 1, reason: "AUTO_REVIEW", capabilities: row.capabilities });
+}
 export async function submitConnectPartner(
   actorId: string,
   market: ConnectMarket,
   partnerId: string,
+  dns: ConnectDns = defaultConnectDns,
 ) {
+  const autoApproves =
+    autoReviewOn() &&
+    (await assertMarketLegalCapability(market.id, "BUSINESS_ONBOARDING").then(
+      () => true,
+      () => false,
+    ));
+  const publicSites = autoApproves ? await publicSiteIds(partnerId, dns) : new Set<string>();
   return db.transaction(async (tx) => {
     const access = await connectAccess(
       actorId,
@@ -791,6 +824,15 @@ export async function submitConnectPartner(
     await connectAudit(tx, partnerId, actorId, "OWNER", "PARTNER_SUBMITTED", {
       revision: access.partner.revision + 1,
     });
+    // Owner decision 2027-01-02: no review for Connect. The checks above are the reviewer's own; a
+    // partner an admin rejected or suspended before stays with the admin.
+    if (!autoApproves || access.partner.status !== "DRAFT") return;
+    await tx
+      .update(connectPartners)
+      .set({ status: "APPROVED", revision: access.partner.revision + 2, updatedAt: new Date() })
+      .where(eq(connectPartners.id, partnerId));
+    await connectAudit(tx, partnerId, null, "SYSTEM", "PARTNER_APPROVED", { reason: "AUTO_REVIEW", revision: access.partner.revision + 1 });
+    await approveWaitingIntegrations(tx, partnerId, sites.filter((site) => publicSites.has(site.id)).map((site) => site.id));
   });
 }
 export async function reviewConnectPartner(
@@ -944,6 +986,7 @@ export async function createConnectIntegration(
   market: ConnectMarket,
   partnerId: string,
   raw: unknown,
+  dns: ConnectDns = defaultConnectDns,
 ) {
   const input = ConnectIntegrationInput.parse(raw);
   const [site] = await db
@@ -986,6 +1029,7 @@ export async function createConnectIntegration(
       : {}),
     ...(input.reviewedTools ? { reviewedTools: input.reviewedTools } : {}),
   };
+  const publicSites = autoReviewOn() ? await publicSiteIds(partnerId, dns, true) : new Set<string>();
   return db.transaction(async (tx) => {
     const access = await connectAccess(
       actorId,
@@ -1031,6 +1075,11 @@ export async function createConnectIntegration(
         revision: 1,
       },
     );
+    if (publicSites.has(site.id) && access.partner.status === "APPROVED") {
+      await approveWaitingIntegrations(tx, partnerId, [site.id]);
+      const [approved] = await tx.select().from(connectIntegrations).where(eq(connectIntegrations.id, row!.id));
+      return integrationView(approved!);
+    }
     return integrationView(row!);
   });
 }

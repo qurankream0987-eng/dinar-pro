@@ -782,7 +782,7 @@ export interface BusinessPublicView {
   area?: string | null;
   openingHours?: BusinessPublicViewOpeningHoursItem[];
   servicePreferences?: BusinessPublicViewServicePreferences;
-  verified: true;
+  verified: boolean;
   verifiedLabel: string;
 }
 
@@ -1079,7 +1079,7 @@ export interface BusinessStorefront {
   operatingMode: BusinessStorefrontOperatingMode;
   marketId: string;
   currency: string;
-  verified: true;
+  verified: boolean;
   verificationStatus: BusinessStorefrontVerificationStatus;
   profile: BusinessStorefrontProfile;
   /** @maxItems 48 */
@@ -6402,6 +6402,41 @@ export type ConnectCatalogImportInputItemsItemOptionsItem = {
   values: string[];
 };
 
+export type ConnectCatalogImportInputItemsItemTradeTiersItem = {
+  /**
+     * @minimum 2
+     * @maximum 1000000
+     */
+  minQuantity: number;
+  /** @pattern ^\d{1,9}(?:\.\d{1,3})?$ */
+  unitPrice: string;
+};
+
+export type ConnectCatalogImportInputItemsItemTrade = {
+  /** @pattern ^\d{8,14}$ */
+  barcode?: string;
+  /**
+     * @minLength 1
+     * @maxLength 60
+     */
+  sku?: string;
+  /**
+     * @minimum 0
+     * @maximum 1000000
+     */
+  stock?: number;
+  /**
+     * @minimum 1
+     * @maximum 1000000
+     */
+  minOrder?: number;
+  /**
+     * @minItems 1
+     * @maxItems 5
+     */
+  tiers?: ConnectCatalogImportInputItemsItemTradeTiersItem[];
+};
+
 export type ConnectCatalogImportInputItemsItemDealRegularPrice = {
   /**
      * @minimum 0
@@ -6461,6 +6496,7 @@ export type ConnectCatalogImportInputItemsItem = {
      * @pattern ^https:\/\/[^\s"'<>\\]+$
      */
   imageUrl?: string;
+  trade?: ConnectCatalogImportInputItemsItemTrade;
   deal?: ConnectCatalogImportInputItemsItemDeal;
 };
 
@@ -7138,6 +7174,29 @@ export interface ConnectOAuthStatus {
   grantedScopes?: string[];
 }
 
+export type ConnectCatalogReceiptPrices = {
+  /**
+     * @minimum 0
+     * @maximum 9007199254740991
+     */
+  updated: number;
+  /**
+     * @minimum 0
+     * @maximum 9007199254740991
+     */
+  unchanged: number;
+  /**
+     * @minimum 0
+     * @maximum 9007199254740991
+     */
+  held: number;
+  /**
+     * @minimum 0
+     * @maximum 9007199254740991
+     */
+  unknown: number;
+};
+
 export type ConnectCatalogReceiptWebsiteStatus = typeof ConnectCatalogReceiptWebsiteStatus[keyof typeof ConnectCatalogReceiptWebsiteStatus];
 
 
@@ -7156,6 +7215,7 @@ export interface ConnectCatalogReceipt {
   accepted: number;
   duplicate: boolean;
   internalListingsCreated: 0;
+  prices?: ConnectCatalogReceiptPrices;
   source?: 'WEBSITE';
   websiteStatus?: ConnectCatalogReceiptWebsiteStatus;
   /**

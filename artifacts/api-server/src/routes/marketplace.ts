@@ -122,6 +122,7 @@ import { assertCheckoutAvailable, cartDealsEnabled, directOrdersEnabled } from "
 import { getAuthorizedSellerContacts } from "../lib/contact-release";
 import { assertCheckoutPolicies, contactBlock } from "../lib/merchant-policies/enforcement";
 import { assertPoliciesAccepted } from "../lib/policy-gate";
+import { tellOwnerSomethingWaits } from "../lib/auto-review";
 import { recordOrderDisputeOpened } from "../lib/payments/disputes";
 import {
   activePolicyRules,
@@ -1629,6 +1630,7 @@ export async function runOrderAction(req: any) {
           })
           .returning();
         await recordOrderDisputeOpened(tx, row, openedDispute);
+        tellOwnerSomethingWaits();
       } else {
         await tx.insert(deliveryProgressEvents).values({
           id: randomUUID(),

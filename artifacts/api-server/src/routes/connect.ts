@@ -279,6 +279,7 @@ router.post("/connect/partners/:id/submit", requireAuth, async (req, res) =>
       req.actor!.id,
       await marketFor(req),
       idParam(req.params.id),
+      dnsFor(req),
     ),
   ),
 );
@@ -307,6 +308,7 @@ router.post(
           await marketFor(req),
           idParam(req.params.id),
           req.body,
+          dnsFor(req),
         ),
       ),
 );

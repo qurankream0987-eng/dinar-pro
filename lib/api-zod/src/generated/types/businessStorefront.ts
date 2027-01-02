@@ -20,7 +20,7 @@ export interface BusinessStorefront {
   operatingMode: BusinessStorefrontOperatingMode;
   marketId: string;
   currency: string;
-  verified: true;
+  verified: boolean;
   verificationStatus: BusinessStorefrontVerificationStatus;
   profile: BusinessStorefrontProfile;
   /** @maxItems 48 */

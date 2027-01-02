@@ -9,6 +9,7 @@
  * action is scoped to actor, action, resource, expected server state and expiry; any
  * newer conversation step or changed state invalidates it.
  */
+import { autoReviewOn } from "../lib/auto-review";
 import { announceOrder } from "../lib/order-events";
 import { randomUUID } from "node:crypto";
 import { and, count, desc, eq, gt, isNull, ne, sql } from "drizzle-orm";
@@ -949,7 +950,7 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
           : snapshot.resourceStatus !== "DRAFT"
             ? `طلب التسجيل ${DRIVER_STATUS_LABELS[snapshot.resourceStatus] ?? ""} بالفعل`
             : undefined,
-    reviewLines: () => ["يُرسل الطلب لمراجعة إدارة جاسم؛ لا يُعتمد تلقائيًا"],
+    reviewLines: () => [autoReviewOn() ? "يُعتمد الطلب فور إرساله إن اكتملت بياناته" : "يُرسل الطلب لمراجعة إدارة جاسم؛ لا يُعتمد تلقائيًا"],
     execute: async ({ actorId, market, resourceId }) => {
       const profile = await submitDriverProfile({ userId: actorId, market, profileId: resourceId });
       return { driverProfileId: profile.id, status: profile.status };

@@ -143,7 +143,7 @@ const previewPrompt = (preview: PublicPreview | undefined) =>
 const UNLOCK = "وثّق ملكية موقعك بضغطة لتفتح الطلب داخل جاسم والدفع عند الاستلام وCliQ.";
 
 /** What the owner would otherwise request on another page: their business to review, and the product sync. */
-type Advance = { submitted: boolean; sync: boolean };
+type Advance = { submitted: boolean; sync: boolean; approved?: boolean };
 const refused = (error: unknown) => {
   const status = (error as { status?: number }).status;
   if (!status || status >= 500) throw error;
@@ -170,11 +170,14 @@ async function advanceAfterProof(actorId: string, market: Market, site: { id: st
     siteId: site.id, kind: "WEBSITE", name: `منتجات ${site.hostname}`.slice(0, 100), endpointUrl: catalog.pageUrl, websiteCategoryId: "other",
     capabilities: ["CATALOG_READ", "CATALOG_IMPORT", "EXTERNAL_REFERRAL"], mode: "SIMULATION_ONLY", allowedPathPrefixes: ["/"],
   }).then(() => true, refused);
-  return { submitted, sync };
+  const [now] = await db.select({ status: connectPartners.status }).from(connectPartners).where(eq(connectPartners.id, site.partnerId));
+  return { submitted, sync, approved: now?.status === "APPROVED" };
 }
 
 const advanceLine = (advance?: Advance) =>
-  advance?.submitted
+  advance?.submitted && advance.approved
+    ? `صار نشاطك شريكًا معتمدًا في جاسم كونيكت${advance.sync ? "، ومنتجاتك تتحدّث من صفحتك وحدها" : ""}؛ لا يلزمك شيء الآن. أبقِ رمز التحقق في موقعك ليتجدد التوثيق وحده.`
+    : advance?.submitted
     ? `أرسلت نشاطك إلى مراجعة جاسم${advance.sync ? "، ومعه طلب مزامنة منتجاتك من صفحتك لتتحدّث وحدها بعد الاعتماد" : ""}؛ لا يلزمك شيء الآن. أبقِ رمز التحقق في موقعك ليتجدد التوثيق وحده.`
     : `${NOT_APPROVAL} الخطوة التالية: أعرض لك ما يقدّمه نشاطك لتؤكده.`;
 
